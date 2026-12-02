@@ -110,7 +110,8 @@ internal sealed class GridFSIndexes
                                                            },
                                                            new CreateIndexOptions
                                                            {
-                                                               Name = GridFSWireFormat.FilesIndexName
+                                                               Name = GridFSWireFormat.FilesIndexName,
+                                                               Collation = Collation.Simple
                                                            });
             await _files.Indexes.CreateOneAsync(model, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
@@ -128,7 +129,8 @@ internal sealed class GridFSIndexes
                                                            new CreateIndexOptions
                                                            {
                                                                Name = GridFSWireFormat.ChunksIndexName,
-                                                               Unique = true
+                                                               Unique = true,
+                                                               Collation = Collation.Simple
                                                            });
             await _chunks.Indexes.CreateOneAsync(model, cancellationToken: cancellationToken).ConfigureAwait(false);
             hasUniqueChunksIndex = true;

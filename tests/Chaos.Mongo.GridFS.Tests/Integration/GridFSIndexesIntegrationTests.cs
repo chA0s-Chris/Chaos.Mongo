@@ -110,6 +110,30 @@ public class GridFSIndexesIntegrationTests
     }
 
     [Test]
+    public async Task EnsureIndexesAsync_CollectionsWithCaseInsensitiveDefaultCollation_CreatesIndexesWithTheSimpleCollation()
+    {
+        var databaseName = TestDatabases.NewName("GridFSIndexesCollation");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var caseInsensitive = new CreateCollectionOptions
+        {
+            Collation = new Collation("en", strength: CollationStrength.Secondary)
+        };
+        await database.CreateCollectionAsync("bucket.files", caseInsensitive);
+        await database.CreateCollectionAsync("bucket.chunks", caseInsensitive);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, String>("bucket");
+
+        await bucket.EnsureIndexesAsync();
+
+        (await ListIndexesAsync(database, "bucket.files")).Single(i => i["name"] == "filename_1_uploadDate_1").Contains("collation").Should().BeFalse();
+        (await ListIndexesAsync(database, "bucket.chunks")).Single(i => i["name"] == "files_id_1_n_1").Contains("collation").Should().BeFalse();
+        var chunks = database.GetCollection<BsonDocument>("bucket.chunks");
+        await chunks.InsertOneAsync(GridFSChunkDocument("File"));
+        var act = () => chunks.InsertOneAsync(GridFSChunkDocument("file"));
+        await act.Should().NotThrowAsync();
+    }
+
+    [Test]
     public async Task EnsureIndexesAsync_NonUniqueAndUniqueChunksIndexesInEitherOrder_RecordsTheUniqueIndex(
         [Values] Boolean uniqueFirst)
     {
@@ -217,6 +241,14 @@ public class GridFSIndexesIntegrationTests
         recorder.Commands.Where(c => c.Name == "createIndexes").Should().HaveCount(2)
                 .And.OnlyContain(c => c.Command["writeConcern"]["w"] == "majority");
     }
+
+    private static BsonDocument GridFSChunkDocument(String filesId)
+        => new()
+        {
+            { "files_id", filesId },
+            { "n", 0 },
+            { "data", new BsonBinaryData([1]) }
+        };
 
     private static async Task<IReadOnlyList<String>> IndexNamesAsync(IMongoDatabase database, String collectionName)
         => (await ListIndexesAsync(database, collectionName)).Select(i => i["name"].AsString).ToList();

@@ -99,6 +99,30 @@ public class GridFSSerializationSetupTests
     }
 
     [Test]
+    public void GetBucket_FileClassMapWithFilenameAsObjectId_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<FilenameSerializerMetadata>(cm => cm.GetMemberMap(f => f.Filename).SetSerializer(new StringSerializer(BsonType.ObjectId)));
+
+        AssertResolutionThrows<FilenameSerializerMetadata>("*'Filename'*'filename'*serializer*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapThatWritesNullFilename_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<NullFilenameMetadata>(cm => cm.GetMemberMap(f => f.Filename).SetIgnoreIfNull(false));
+
+        AssertResolutionThrows<NullFilenameMetadata>("*'Filename'*IgnoreIfNull*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapThatWritesNullMetadata_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<NullMetadataMetadata>(cm => cm.GetMemberMap(f => f.Metadata).SetIgnoreIfNull(false));
+
+        AssertResolutionThrows<NullMetadataMetadata>("*'Metadata'*IgnoreIfNull*");
+    }
+
+    [Test]
     public void GetBucket_FileClassMapWithoutIdMember_ThrowsInvalidOperationException()
     {
         BsonClassMap.RegisterClassMap<GridFSFile<MissingIdMetadata, ObjectId>>(cm =>
@@ -250,6 +274,8 @@ public sealed class ElementNameMetadata;
 
 public sealed class ExtraElementsMetadata;
 
+public sealed class FilenameSerializerMetadata;
+
 public sealed class IgnoreIfDefaultMetadata;
 
 public sealed class InjectedMismatchMetadata;
@@ -257,6 +283,10 @@ public sealed class InjectedMismatchMetadata;
 public sealed class MatchingMetadata;
 
 public sealed class MissingIdMetadata;
+
+public sealed class NullFilenameMetadata;
+
+public sealed class NullMetadataMetadata;
 
 public sealed class SerializerMetadata;
 

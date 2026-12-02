@@ -88,15 +88,18 @@ internal static class GridFSSerializationSetup
                                     String memberName,
                                     String elementName,
                                     Boolean pinned,
-                                    Func<IBsonSerializer, Boolean>? serializerMatches)
+                                    Func<IBsonSerializer, Boolean>? serializerMatches,
+                                    Boolean omittedWhenNull = false)
     {
         var memberMap = classMap.GetMemberMap(memberName);
         if (memberMap is null || !String.Equals(memberMap.ElementName, elementName, StringComparison.Ordinal) ||
             (pinned && memberMap.IgnoreIfDefault) ||
+            (omittedWhenNull && !memberMap.IgnoreIfNull) ||
             (serializerMatches is not null && !serializerMatches(memberMap.GetSerializer())))
         {
             throw Mismatch(classMap.ClassType, $"member '{memberName}' must be mapped to the element '{elementName}'" +
                                                (pinned ? " with IgnoreIfDefault disabled" : String.Empty) +
+                                               (omittedWhenNull ? " with IgnoreIfNull enabled" : String.Empty) +
                                                (serializerMatches is null ? String.Empty : " and the GridFS serializer"));
         }
     }
@@ -142,14 +145,15 @@ internal static class GridFSSerializationSetup
             var existing = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
             CheckIgnoreExtraElements(existing);
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Id), GridFSWireFormat.IdElement, true, null);
-            CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Filename), GridFSWireFormat.FileFilenameElement, false, null);
+            CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Filename), GridFSWireFormat.FileFilenameElement, false,
+                        s => s is StringSerializer { Representation: BsonType.String }, true);
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Length), GridFSWireFormat.FileLengthElement, true,
                         s => s is Int64Serializer { Representation: BsonType.Int64 });
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.ChunkSizeBytes), GridFSWireFormat.FileChunkSizeElement, true,
                         s => s is Int32Serializer { Representation: BsonType.Int32 });
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.UploadDateUtc), GridFSWireFormat.FileUploadDateElement, true,
                         s => s is DateTimeSerializer { Kind: DateTimeKind.Utc, Representation: BsonType.DateTime });
-            CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Metadata), GridFSWireFormat.FileMetadataElement, false, null);
+            CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Metadata), GridFSWireFormat.FileMetadataElement, false, null, true);
             if (existing.IdMemberMap is null)
                 throw Mismatch(existing.ClassType, $"member '{nameof(GridFSFile<TMetadata, TFileId>.Id)}' must be its ID member");
 
