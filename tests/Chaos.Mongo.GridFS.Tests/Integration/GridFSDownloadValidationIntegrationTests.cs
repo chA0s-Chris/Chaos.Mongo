@@ -224,6 +224,35 @@ public class GridFSDownloadValidationIntegrationTests
     }
 
     [Test]
+    public async Task OpenDownloadStreamAsync_ReadAgainAfterTheCorruptionCheckWasCancelled_ThrowsTheCorruption()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadRetryCancelled");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var id = ObjectId.GenerateNewId();
+        var content = GridFSUploads.Content(10);
+        await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(GridFSDownloadIntegrationTests.FilesDocument(id, 10, 4));
+        await database.GetCollection<BsonDocument>("bucket.chunks").InsertManyAsync([
+            GridFSDownloadIntegrationTests.Chunk(id, 0, content[..4]),
+            GridFSDownloadIntegrationTests.Chunk(id, 0, content[..4]),
+            GridFSDownloadIntegrationTests.Chunk(id, 1, content[4..8]),
+            GridFSDownloadIntegrationTests.Chunk(id, 2, content[8..])
+        ]);
+        await using var stream = await bucket.OpenDownloadStreamAsync(id);
+        (await stream.ReadAsync(new Byte[4])).Should().Be(4);
+        using var cancellation = new CancellationTokenSource();
+        await cancellation.CancelAsync();
+        var cancelled = cancellation.Token;
+
+        // The duplicate chunk comes from the batch already fetched, so only the version lookup sees the cancellation.
+        await stream.Invoking(s => s.ReadAsync(new Byte[4], cancelled).AsTask()).Should().ThrowAsync<OperationCanceledException>();
+        var readAgain = stream.Invoking(s => s.ReadAsync(new Byte[4]).AsTask());
+
+        await readAgain.Should().ThrowAsync<GridFSCorruptFileException>().WithMessage("*chunk 0 is out of order where chunk 1 was expected*");
+    }
+
+    [Test]
     public async Task OpenDownloadStreamAsync_ReadAgainAfterTheFileChanged_ThrowsAgain()
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadRetryChanged");

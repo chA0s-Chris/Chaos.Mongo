@@ -7,6 +7,7 @@ using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Time.Testing;
 using MongoDB.Bson;
+using MongoDB.Driver;
 using NUnit.Framework;
 using DriverGridFSBucket = MongoDB.Driver.GridFS.GridFSBucket;
 using DriverGridFSBucketOptions = MongoDB.Driver.GridFS.GridFSBucketOptions;
@@ -91,6 +92,8 @@ public class GridFSDownloadIntegrationTests
         ]);
 
         result.ExitCode.Should().Be(0, result.Stderr);
+        var id = (await bucket.Files.Find(f => f.Filename == "tool.bin").SingleAsync()).Id;
+        (await GridFSDownloads.DownloadAsync(bucket, method, id)).Should().Equal(content);
         (await GridFSDownloads.DownloadByNameAsync(bucket, method, "tool.bin")).Should().Equal(content);
     }
 

@@ -28,6 +28,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     private Boolean _disposed;
     private ExceptionDispatchInfo? _failure;
     private Boolean _isFullRead = true;
+    private String? _pendingCorruption;
     private Int64 _position;
 
     public GridFSBucketDownloadStream(GridFSBucket<TMetadata, TFileId> bucket, GridFSStoredFile stored, IClientSessionHandle? session)
@@ -121,6 +122,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         {
             _isFullRead = false;
             _failure = null;
+            _pendingCorruption = null;
         }
 
         _position = position;
@@ -172,6 +174,10 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     /// </summary>
     private async Task<GridFSCorruptFileException> CorruptAsync(String reason, CancellationToken cancellationToken)
     {
+        // The corruption is kept before the version lookup, because the failed check may have consumed chunks from the
+        // cursor: when the lookup is cancelled or fails, the next read runs it again instead of reading on.
+        _pendingCorruption = reason;
+        DisposeCursor();
         await EnsureUnchangedAsync(cancellationToken).ConfigureAwait(false);
         return GridFSStoredFile.Corrupt(_stored.Id, _bucket.BucketName, reason);
     }
@@ -311,7 +317,9 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         Byte[] data;
         try
         {
-            data = await GetChunkAsync(chunkNumber, cancellationToken).ConfigureAwait(false);
+            data = _pendingCorruption is { } reason
+                ? throw await CorruptAsync(reason, cancellationToken).ConfigureAwait(false)
+                : await GetChunkAsync(chunkNumber, cancellationToken).ConfigureAwait(false);
         }
         catch (Exception exception) when (exception is GridFSCorruptFileException or GridFSFileChangedException)
         {
