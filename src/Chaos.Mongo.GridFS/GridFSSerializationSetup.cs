@@ -89,13 +89,13 @@ internal static class GridFSSerializationSetup
         var memberMap = classMap.GetMemberMap(memberName);
         if (memberMap is null || !String.Equals(memberMap.ElementName, elementName, StringComparison.Ordinal) ||
             (pinned && memberMap.IgnoreIfDefault) ||
-            (omittedWhenNull && !memberMap.IgnoreIfNull) ||
+            (omittedWhenNull && (!memberMap.IgnoreIfNull || memberMap.IsRequired)) ||
             memberMap.ShouldSerializeMethod is not null ||
             (serializerMatches is not null && !serializerMatches(memberMap.GetSerializer())))
         {
             throw Mismatch(classMap.ClassType, $"member '{memberName}' must be mapped to the element '{elementName}'" +
                                                (pinned ? " with IgnoreIfDefault disabled," : String.Empty) +
-                                               (omittedWhenNull ? " with IgnoreIfNull enabled," : String.Empty) +
+                                               (omittedWhenNull ? " with IgnoreIfNull enabled and IsRequired disabled," : String.Empty) +
                                                " without a ShouldSerialize method" +
                                                (serializerMatches is null ? String.Empty : " and with the GridFS serializer"));
         }

@@ -153,6 +153,14 @@ public class GridFSSerializationSetupTests
     }
 
     [Test]
+    public void GetBucket_FileClassMapWithRequiredFilename_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<RequiredFilenameMetadata>(cm => cm.GetMemberMap(f => f.Filename).SetIsRequired(true));
+
+        AssertResolutionThrows<RequiredFilenameMetadata>("*'Filename'*IsRequired disabled*");
+    }
+
+    [Test]
     public void GetBucket_FileClassMapThatWritesNullMetadata_ThrowsInvalidOperationException()
     {
         RegisterFileClassMap<NullMetadataMetadata>(cm => cm.GetMemberMap(f => f.Metadata).SetIgnoreIfNull(false));
@@ -325,6 +333,8 @@ public sealed class MissingIdMetadata;
 public sealed class NullFilenameMetadata;
 
 public sealed class NullMetadataMetadata;
+
+public sealed class RequiredFilenameMetadata;
 
 public sealed class SerializerMetadata;
 
