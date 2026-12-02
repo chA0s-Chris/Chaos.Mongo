@@ -87,22 +87,22 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 
 ### Layer 3: Lazy indexes
 
-- [ ] The lazy check under Indexes runs before the first upload per service provider while automatic index creation is enabled:
+- [x] The lazy check under Indexes runs before the first upload per service provider while automatic index creation is enabled:
   - an empty files collection gets its indexes;
   - a populated registered bucket also gets its indexes;
   - a populated unregistered bucket gets a warning instead.
 
   Turning automatic creation off, globally or per bucket, skips index creation. Unregistered buckets follow the global setting.
-- [ ] Uploads with a caller-supplied ID are confirmed as described under Upload › Caller-supplied IDs:
+- [x] Uploads with a caller-supplied ID are confirmed as described under Upload › Caller-supplied IDs:
   - with automatic index creation off and indexes created beforehand, the upload succeeds without sending `createIndexes`;
   - on a bucket without a non-partial unique chunks index, the upload throws `InvalidOperationException` before writing, while an upload with a generated `ObjectId` succeeds;
   - with a unique index, a duplicate-ID upload run to completion fails and the original file stays byte-identical;
   - a non-empty upload that reuses the ID of a stored zero-length file throws before writing, and the bucket's raw chunk count does not change.
-- [ ] Inside `ExecuteInTransactionAsync`, a callback that first writes another document and then uploads to a new, unregistered bucket commits both writes after at least one retry of the callback.
-- [ ] Inside a transaction that has already read an existing, empty, index-less files collection, an upload throws the `InvalidOperationException` described under Indexes, saying that the indexes must exist first. The `createIndexes` command carries `maxTimeMS: 5000`.
-- [ ] Inside an acknowledged transaction, an upload to a bucket registered with `w: 0` that still needs its indexes succeeds, and the indexes exist afterwards.
-- [ ] Tests cover these behaviours.
-- [ ] On this branch:
+- [x] Inside `ExecuteInTransactionAsync`, a callback that first writes another document and then uploads to a new, unregistered bucket commits both writes after at least one retry of the callback.
+- [x] Inside a transaction that has already read an existing, empty, index-less files collection, an upload throws the `InvalidOperationException` described under Indexes, saying that the indexes must exist first. The `createIndexes` command carries `maxTimeMS: 5000`.
+- [x] Inside an acknowledged transaction, an upload to a bucket registered with `w: 0` that still needs its indexes succeeds, and the indexes exist afterwards.
+- [x] Tests cover these behaviours.
+- [x] On this branch:
   - `bash ./build.sh PackCheck` passes;
   - `bash ./build.sh Test` passes on Primary, including the coverage gate;
   - the GridFS test project also passes with `CHAOSMONGO_MONGODB_IMAGE=MinimumSupported` and with `CHAOSMONGO_MONGODB_IMAGE=Latest`, without any test starting its own container;

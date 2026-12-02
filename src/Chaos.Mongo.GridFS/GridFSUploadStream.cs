@@ -29,6 +29,11 @@ namespace Chaos.Mongo.GridFS;
 ///     session was idle when the stream opened, a transaction that started and ended between checks can therefore go
 ///     undetected.
 ///     </para>
+///     <para>
+///     Before its first write to the server, the stream checks the bucket's indexes. For a caller-supplied ID it also
+///     requires a non-partial unique chunks index and checks that no file with the ID exists. A failed check throws
+///     <see cref="InvalidOperationException"/> and aborts the upload before anything is written.
+///     </para>
 /// </remarks>
 public abstract class GridFSUploadStream<TMetadata, TFileId> : Stream
     where TMetadata : class
@@ -66,8 +71,8 @@ public abstract class GridFSUploadStream<TMetadata, TFileId> : Stream
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The stored file.</returns>
     /// <exception cref="InvalidOperationException">
-    /// The stream is completed, aborted or faulted, or the session's transaction state changed since the stream was
-    /// opened.
+    /// The stream is completed, aborted or faulted, the session's transaction state changed since the stream was opened,
+    /// or a check before the first write failed.
     /// </exception>
     /// <exception cref="ObjectDisposedException">The stream is disposed.</exception>
     public abstract Task<GridFSFile<TMetadata, TFileId>> CompleteAsync(CancellationToken cancellationToken = default);

@@ -1,0 +1,306 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS.Tests.Integration;
+
+using Chaos.Mongo.TestSupport;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using NUnit.Framework;
+
+public enum IndexCreationSetting
+{
+    GloballyOff,
+    OffForTheBucket
+}
+
+[Category("Integration")]
+public class GridFSLazyIndexesIntegrationTests
+{
+    private const Int32 ChunkSize = 1024;
+    private String _connectionString = null!;
+
+    [OneTimeSetUp]
+    public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
+
+    [Test]
+    public async Task Upload_EmptyFilesCollection_CreatesTheIndexesOnce([Values] Boolean registered)
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyEmpty");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder: recorder);
+        var bucket = GetBucket(serviceProvider, registered);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucketName = registered ? "bucket" : "unregistered";
+
+        await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(10));
+        await bucket.UploadFromBytesAsync(ObjectId.GenerateNewId(), "b.bin", GridFSUploads.Content(10));
+
+        recorder.Commands.Count(c => c.Name == "listIndexes").Should().Be(2);
+        recorder.Commands.Count(c => c.Name == "createIndexes").Should().Be(2);
+        await AssertIndexesExistAsync(database, bucketName);
+        serviceProvider.GetRequiredService<GridFSIndexCache>().TryGet(databaseName, bucketName).Should().Be(new GridFSIndexState(true));
+    }
+
+    [Test]
+    public async Task Upload_NewServiceProvider_ChecksTheIndexesAgain()
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyPerProvider");
+        await using (var first = CreateServices(databaseName))
+            await GetBucket(first, true).UploadFromBytesAsync("a.bin", GridFSUploads.Content(10));
+
+        var recorder = new CommandRecorder();
+        await using var second = CreateServices(databaseName, recorder: recorder);
+
+        await GetBucket(second, true).UploadFromBytesAsync("b.bin", GridFSUploads.Content(10));
+
+        recorder.Commands.Count(c => c.Name == "listIndexes").Should().Be(2);
+        recorder.Commands.Should().NotContain(c => c.Name == "createIndexes");
+    }
+
+    [Test]
+    public async Task Upload_PopulatedRegisteredBucket_CreatesTheIndexes()
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyPopulatedReg");
+        await using var serviceProvider = CreateServices(databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        await InsertForeignFileAsync(database, "bucket");
+
+        await GetBucket(serviceProvider, true).UploadFromBytesAsync("a.bin", GridFSUploads.Content(10));
+
+        await AssertIndexesExistAsync(database, "bucket");
+    }
+
+    [Test]
+    public async Task Upload_PopulatedUnregisteredBucket_LogsAWarningAndCreatesNoIndexes()
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyPopulatedUnreg");
+        var recorder = new CommandRecorder();
+        var logger = new RecordingLogger<GridFSBucketProvider>();
+        await using var serviceProvider = CreateServices(databaseName, recorder: recorder, logger: logger);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        await InsertForeignFileAsync(database, "unregistered");
+        var bucket = GetBucket(serviceProvider, false);
+
+        await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(10));
+
+        recorder.Commands.Should().NotContain(c => c.Name == "createIndexes");
+        (await IndexNamesAsync(database, "unregistered.files")).Should().Equal("_id_");
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("is not registered and its files collection has documents"));
+    }
+
+    [Test]
+    public async Task Upload_AutomaticIndexCreationOff_CreatesNoIndexes([Values] IndexCreationSetting setting, [Values] Boolean registered)
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyOff");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName,
+                                                         setting == IndexCreationSetting.GloballyOff ? false : null,
+                                                         setting == IndexCreationSetting.OffForTheBucket ? false : null,
+                                                         recorder);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucketName = registered ? "bucket" : "unregistered";
+
+        await GetBucket(serviceProvider, registered).UploadFromBytesAsync("a.bin", GridFSUploads.Content(10));
+
+        var expectsIndexes = setting == IndexCreationSetting.OffForTheBucket && !registered;
+        recorder.Commands.Count(c => c.Name == "listIndexes").Should().Be(2);
+        recorder.Commands.Any(c => c.Name == "createIndexes").Should().Be(expectsIndexes);
+        (await IndexNamesAsync(database, bucketName + ".chunks")).Should().HaveCount(expectsIndexes ? 2 : 1);
+    }
+
+    [Test]
+    public async Task Upload_CallerIdWithIndexesCreatedBeforehandAndAutomaticCreationOff_SucceedsWithoutCreateIndexes([Values] UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyCallerIdOff");
+        await using (var setup = CreateServices(databaseName))
+            await GetBucket(setup, true).EnsureIndexesAsync();
+
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, false, recorder: recorder);
+        var id = ObjectId.GenerateNewId();
+
+        var file = await GridFSUploads.UploadAsync(GetBucket(serviceProvider, true), method, id, "a.bin", GridFSUploads.Content(3 * ChunkSize));
+
+        file.Id.Should().Be(id);
+        recorder.Commands.Should().NotContain(c => c.Name == "createIndexes");
+        recorder.For("find", "bucket.files").Should().ContainSingle().Which.Command["filter"]
+                .Should().Be(new BsonDocument("_id", new BsonDocument("$eq", id)));
+    }
+
+    [Test]
+    public async Task Upload_CallerIdWithoutAUniqueChunksIndex_ThrowsBeforeWritingWhileAGeneratedIdSucceeds([Values] UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyNoUnique");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, false, recorder: recorder);
+        var bucket = GetBucket(serviceProvider, true);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+
+        var act = () => GridFSUploads.UploadAsync(bucket, method, ObjectId.GenerateNewId(), "a.bin", GridFSUploads.Content(20 * ChunkSize));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no non-partial unique index*");
+        recorder.Commands.Should().NotContain(c => c.Name == "insert");
+        await GridFSUploads.UploadAsync(bucket, method, "b.bin", GridFSUploads.Content(20 * ChunkSize));
+        (await database.GetCollection<BsonDocument>("bucket.files").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+    }
+
+    [Test]
+    public async Task Upload_DuplicateIdRunToCompletion_FailsAndTheOriginalStaysByteIdentical([Values] UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyDuplicate");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = GetBucket(serviceProvider, true);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var id = ObjectId.GenerateNewId();
+        var content = GridFSUploads.Content((3 * ChunkSize) + 7);
+        await bucket.UploadFromBytesAsync(id, "original.bin", content);
+
+        var act = () => GridFSUploads.UploadAsync(bucket, method, id, "second.bin", GridFSUploads.Content(20 * ChunkSize));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*already has a file with the ID {id}*");
+        (await GridFSUploadTransactionIntegrationTests.DownloadAsync(database, id)).Should().Equal(content);
+        (await bucket.Files.Find(f => f.Id == id).SingleAsync()).Filename.Should().Be("original.bin");
+    }
+
+    [Test]
+    public async Task Upload_IdOfAStoredZeroLengthFile_ThrowsBeforeWriting([Values] UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyZeroLength");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder: recorder);
+        var bucket = GetBucket(serviceProvider, true);
+        var chunks = serviceProvider.GetRequiredService<IMongoHelper>().Database.GetCollection<BsonDocument>("bucket.chunks");
+        var id = ObjectId.GenerateNewId();
+        await bucket.UploadFromBytesAsync(id, "empty.bin", ReadOnlyMemory<Byte>.Empty);
+        var chunksBefore = await chunks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty);
+        recorder.Clear();
+
+        var act = () => GridFSUploads.UploadAsync(bucket, method, id, "second.bin", GridFSUploads.Content(3 * ChunkSize));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*already has a file*");
+        recorder.Commands.Should().NotContain(c => c.Name == "insert");
+        (await chunks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(chunksBefore);
+    }
+
+    [Test]
+    public async Task Upload_NewUnregisteredBucketInExecuteInTransactionAsync_CommitsBothWritesAfterARetry()
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyFirstTxn");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var documents = helper.Database.GetCollection<BsonDocument>("documents");
+        await helper.Database.CreateCollectionAsync("documents");
+        var bucket = GetBucket(serviceProvider, false);
+        var content = GridFSUploads.Content((2 * ChunkSize) + 1);
+        var passes = 0;
+
+        var file = await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            passes++;
+            await documents.InsertOneAsync(session, new BsonDocument("_id", "first"), cancellationToken: token);
+            return await bucket.UploadFromBytesAsync("a.bin", content, session: session, cancellationToken: token);
+        });
+
+        passes.Should().BeGreaterThan(1);
+        (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+        var driverBucket = new MongoDB.Driver.GridFS.GridFSBucket(helper.Database, new MongoDB.Driver.GridFS.GridFSBucketOptions
+        {
+            BucketName = "unregistered"
+        });
+        (await driverBucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+    }
+
+    [Test]
+    public async Task Upload_InATransactionThatReadTheExistingFilesCollection_ThrowsThatTheIndexesMustExistFirst()
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyTxnBlocked");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder: recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = GetBucket(serviceProvider, true);
+        await helper.Database.CreateCollectionAsync("bucket.files");
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        (await bucket.Files.Find(session, FilterDefinition<GridFSFile<TestMetadata, ObjectId>>.Empty).AnyAsync()).Should().BeFalse();
+
+        var act = session.Invoking(s => bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(10), session: s));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*indexes of GridFS bucket 'bucket' must exist before a transaction uses it*");
+        await session.AbortTransactionAsync();
+        recorder.Commands.Where(c => c.Name == "createIndexes").Should().NotBeEmpty()
+                .And.OnlyContain(c => c.Command["maxTimeMS"].ToInt64() == 5000);
+        serviceProvider.GetRequiredService<GridFSIndexCache>().TryGet(databaseName, "bucket").Should().BeNull();
+    }
+
+    [Test]
+    public async Task Upload_UnacknowledgedBucketThatNeedsItsIndexesInAnAcknowledgedTransaction_SucceedsAndCreatesTheIndexes()
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyW0Txn");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithWriteConcern(WriteConcern.Unacknowledged)));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(10);
+
+        var file = await helper.ExecuteInTransactionAsync((_, session, token) => bucket.UploadFromBytesAsync("a.bin", content, session: session, cancellationToken: token),
+                                                          new TransactionOptions(writeConcern: WriteConcern.WMajority));
+
+        await AssertIndexesExistAsync(helper.Database, "bucket");
+        (await bucket.Files.CountDocumentsAsync(f => f.Id == file.Id)).Should().Be(1);
+    }
+
+    private static async Task AssertIndexesExistAsync(IMongoDatabase database, String bucketName)
+    {
+        (await IndexNamesAsync(database, bucketName + ".files")).Should().BeEquivalentTo("_id_", "filename_1_uploadDate_1");
+        var chunksIndexes = await (await database.GetCollection<BsonDocument>(bucketName + ".chunks").Indexes.ListAsync()).ToListAsync();
+        chunksIndexes.Should().ContainSingle(i => i["name"] == "files_id_1_n_1").Which["unique"].ToBoolean().Should().BeTrue();
+    }
+
+    private static IGridFSBucket<TestMetadata> GetBucket(IServiceProvider serviceProvider, Boolean registered)
+        => serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>(registered ? "bucket" : "unregistered");
+
+    private static async Task<List<String>> IndexNamesAsync(IMongoDatabase database, String collectionName)
+    {
+        var indexes = await (await database.GetCollection<BsonDocument>(collectionName).Indexes.ListAsync()).ToListAsync();
+        return indexes.Select(i => i["name"].AsString).ToList();
+    }
+
+    /// <summary>
+    /// Inserts a files document that another writer stored, so the files collection is populated.
+    /// </summary>
+    private static Task InsertForeignFileAsync(IMongoDatabase database, String bucketName)
+        => database.GetCollection<BsonDocument>(bucketName + ".files").InsertOneAsync(new BsonDocument
+        {
+            { "_id", ObjectId.GenerateNewId() },
+            { "length", 0L },
+            { "chunkSize", ChunkSize },
+            { "uploadDate", DateTime.UtcNow },
+            { "filename", "foreign.bin" }
+        });
+
+    private ServiceProvider CreateServices(String databaseName,
+                                           Boolean? globalIndexCreation = null,
+                                           Boolean? bucketIndexCreation = null,
+                                           CommandRecorder? recorder = null,
+                                           RecordingLogger<GridFSBucketProvider>? logger = null)
+        => GridFSTestServices.Create(_connectionString, databaseName, gridFS =>
+                                     {
+                                         if (globalIndexCreation is { } global)
+                                             gridFS.WithAutomaticIndexCreation(global);
+
+                                         gridFS.WithBucket<TestMetadata>("bucket", b =>
+                                         {
+                                             b.WithChunkSize(ChunkSize);
+                                             if (bucketIndexCreation is { } perBucket)
+                                                 b.WithAutomaticIndexCreation(perBucket);
+                                         });
+                                     }, recorder,
+                                     services =>
+                                     {
+                                         if (logger is not null)
+                                             services.AddSingleton<ILogger<GridFSBucketProvider>>(logger);
+                                     });
+}

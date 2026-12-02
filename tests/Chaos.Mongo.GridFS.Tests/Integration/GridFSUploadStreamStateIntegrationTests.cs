@@ -47,7 +47,8 @@ public class GridFSUploadStreamStateIntegrationTests
         await stream.Invoking(s => s.CompleteAsync()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*faulted*");
         await stream.AbortAsync();
         await stream.DisposeAsync();
-        recorder.Commands.Should().ContainSingle().Which.Name.Should().Be("insert");
+        recorder.For("insert", "bucket.chunks").Should().ContainSingle();
+        recorder.Commands.Should().NotContain(c => c.Name == "delete");
         (await database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(new BsonDocument("files_id", id))).Should().Be(1);
     }
 
@@ -302,7 +303,7 @@ public class GridFSUploadStreamStateIntegrationTests
     }
 
     [Test]
-    public async Task AbortAsync_CallerIdWithoutAConfirmedUniqueChunksIndex_KeepsTheChunksAndLogsAWarning()
+    public async Task AbortAsync_CallerIdAfterTheIndexCacheWasInvalidated_KeepsTheChunksAndLogsAWarning()
     {
         var databaseName = TestDatabases.NewName("GridFSStreamAbortUnconfirmed");
         var recorder = new CommandRecorder();
@@ -314,6 +315,7 @@ public class GridFSUploadStreamStateIntegrationTests
         IGridFSBucket<TestMetadata, ObjectId> bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
         var stream = await bucket.OpenUploadStreamAsync(ObjectId.GenerateNewId(), "a.bin");
         await stream.WriteAsync(GridFSUploads.Content(17 * ChunkSize));
+        serviceProvider.GetRequiredService<GridFSIndexCache>().Invalidate(databaseName, "bucket");
         recorder.Clear();
 
         await stream.AbortAsync();

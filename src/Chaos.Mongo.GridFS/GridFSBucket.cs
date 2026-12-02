@@ -32,6 +32,7 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         insertSettings.AssignIdOnInsert = false;
         FilesForInsert = context.Database.GetCollection<BsonDocument>($"{options.BucketName}{GridFSWireFormat.FilesCollectionSuffix}", insertSettings);
         DatabaseName = context.Database.DatabaseNamespace.DatabaseName;
+        FilesOnPrimary = Files.WithReadPreference(ReadPreference.Primary);
 
         var fileClassMap = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
         IdSerializer = fileClassMap.IdMemberMap.GetSerializer();
@@ -53,6 +54,11 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
     /// Gets the files collection for inserts, which writes the ID as given, even when it holds a default value.
     /// </summary>
     internal IMongoCollection<BsonDocument> FilesForInsert { get; }
+
+    /// <summary>
+    /// Gets the files collection with a primary read preference, for reads that must see the latest writes.
+    /// </summary>
+    internal IMongoCollection<GridFSFile<TMetadata, TFileId>> FilesOnPrimary { get; }
 
     /// <summary>
     /// Gets the serializer of the file ID, which <c>_id</c> and <c>files_id</c> share.
@@ -116,6 +122,32 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         reader.ReadStartDocument();
         reader.ReadName();
         return (TFileId)IdSerializer.Deserialize(BsonDeserializationContext.CreateRoot(reader));
+    }
+
+    /// <summary>
+    /// Runs the lazy index check of the bucket, outside <paramref name="session"/>, unless the cache already has a valid
+    /// entry.
+    /// </summary>
+    internal Task<GridFSIndexState> EnsureIndexesLazilyAsync(IClientSessionHandle? session, CancellationToken cancellationToken)
+        => _indexes.EnsureLazilyAsync(Context.GridFSOptions.IsAutomaticIndexCreationEnabled(Context.Options),
+                                      Context.Options.IsRegistered,
+                                      session?.IsInTransaction == true,
+                                      cancellationToken);
+
+    /// <summary>
+    /// Returns whether a files document with <paramref name="id"/> exists, reading from the primary or in the caller's
+    /// transaction.
+    /// </summary>
+    internal async Task<Boolean> FileExistsAsync(TFileId id, IClientSessionHandle? session, CancellationToken cancellationToken)
+    {
+        var filter = CreateIdFilter<GridFSFile<TMetadata, TFileId>>(GridFSWireFormat.IdElement, id);
+        var options = new FindOptions
+        {
+            Collation = Collation.Simple
+        };
+        var projection = Builders<GridFSFile<TMetadata, TFileId>>.Projection.Include(GridFSWireFormat.IdElement);
+        var find = session is null ? FilesOnPrimary.Find(filter, options) : FilesOnPrimary.Find(session, filter, options);
+        return await find.Project(projection).Limit(1).AnyAsync(cancellationToken).ConfigureAwait(false);
     }
 
     // A BSON deep clone still shares the byte arrays inside binary values.

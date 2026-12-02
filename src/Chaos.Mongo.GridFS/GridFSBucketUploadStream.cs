@@ -34,6 +34,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     private Boolean _disposed;
     private Boolean _insertedFirstChunk;
     private Int64 _length;
+    private Boolean _prepared;
     private UploadState _state;
     private Boolean _transactionStateChanged;
 
@@ -352,6 +353,56 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
             await _chunks.DeleteManyAsync(_session, filter, options, cancellationToken).ConfigureAwait(false);
     }
 
+    /// <summary>
+    /// Runs the checks that precede the first write of this upload: the lazy index check and, for a caller-supplied ID,
+    /// the confirmation of a non-partial unique chunks index and the check that no file with this ID exists. A failed
+    /// driver call faults the stream; a failed check aborts it. Both happen before anything is written.
+    /// </summary>
+    private async Task EnsurePreparedAsync(CancellationToken cancellationToken)
+    {
+        if (_prepared)
+            return;
+
+        GridFSIndexState indexState;
+        var fileExists = false;
+        try
+        {
+            indexState = await _bucket.EnsureIndexesLazilyAsync(_session, cancellationToken).ConfigureAwait(false);
+            if (!_idGenerated && indexState.HasUniqueChunksIndex)
+                fileExists = await _bucket.FileExistsAsync(Id, _session, cancellationToken).ConfigureAwait(false);
+        }
+        catch (InvalidOperationException)
+        {
+            _state = UploadState.Aborted;
+            ReleaseBuffers();
+            throw;
+        }
+        catch
+        {
+            _state = UploadState.Faulted;
+            ReleaseBuffers();
+            throw;
+        }
+
+        if (!_idGenerated && !indexState.HasUniqueChunksIndex)
+        {
+            _state = UploadState.Aborted;
+            ReleaseBuffers();
+            throw new InvalidOperationException(
+                $"GridFS bucket '{_bucket.BucketName}' has no non-partial unique index on {{ files_id: 1, n: 1 }}, which an upload with a " +
+                "caller-supplied ID requires. Create it with EnsureIndexesAsync, or upload with a generated ID.");
+        }
+
+        if (fileExists)
+        {
+            _state = UploadState.Aborted;
+            ReleaseBuffers();
+            throw new InvalidOperationException($"GridFS bucket '{_bucket.BucketName}' already has a file with the ID {Id}.");
+        }
+
+        _prepared = true;
+    }
+
     private void EnsureTransactionStateUnchanged()
     {
         if (TransactionStateChanged)
@@ -389,6 +440,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         // written, because it would be committed on its own outside the transaction.
         EnsureTransactionStateUnchanged();
         await AbortIfCancellationRequestedAsync(cancellationToken).ConfigureAwait(false);
+        await EnsurePreparedAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (_session is null)
@@ -428,6 +480,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
 
             await FlushBatchAsync(cancellationToken).ConfigureAwait(false);
             cancellationToken.ThrowIfCancellationRequested();
+            await EnsurePreparedAsync(cancellationToken).ConfigureAwait(false);
 
             var now = _bucket.Context.TimeProvider.GetUtcNow().UtcDateTime;
             var document = new BsonDocument

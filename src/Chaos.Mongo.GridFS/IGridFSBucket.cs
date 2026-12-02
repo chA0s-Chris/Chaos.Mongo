@@ -59,8 +59,17 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// fields disallowed in <c>_id</c>. The metadata does not serialize to a BSON document.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
-    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
-    /// <remarks>The stream is bound to the session's transaction state when it is opened.</remarks>
+    /// <exception cref="InvalidOperationException">
+    /// Outside a transaction, the bucket's write concern is unacknowledged. For a caller-supplied ID, the chunks collection
+    /// has no non-partial unique index on <c>{ files_id: 1, n: 1 }</c>, or a file with the ID exists. Inside a transaction
+    /// that has already used the bucket, its missing indexes could not be created.
+    /// </exception>
+    /// <remarks>
+    /// The stream is bound to the session's transaction state when it is opened. The index and ID checks of an upload run
+    /// before the stream's first write to the server, so their <see cref="InvalidOperationException"/> comes from
+    /// <see cref="Stream.WriteAsync(ReadOnlyMemory{Byte},CancellationToken)"/> or
+    /// <see cref="GridFSUploadStream{TMetadata,TFileId}.CompleteAsync"/>.
+    /// </remarks>
     Task<GridFSUploadStream<TMetadata, TFileId>> OpenUploadStreamAsync(TFileId id,
                                                                        String filename,
                                                                        GridFSUploadOptions<TMetadata>? options = null,
@@ -83,7 +92,11 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// fields disallowed in <c>_id</c>. The metadata does not serialize to a BSON document.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
-    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Outside a transaction, the bucket's write concern is unacknowledged. For a caller-supplied ID, the chunks collection
+    /// has no non-partial unique index on <c>{ files_id: 1, n: 1 }</c>, or a file with the ID exists. Inside a transaction
+    /// that has already used the bucket, its missing indexes could not be created.
+    /// </exception>
     Task<GridFSFile<TMetadata, TFileId>> UploadFromBytesAsync(TFileId id,
                                                               String filename,
                                                               ReadOnlyMemory<Byte> content,
@@ -109,15 +122,26 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <exception cref="InvalidOperationException">
-    /// Outside a transaction, the bucket's write concern is unacknowledged, or reading the source ended or replaced the
-    /// session's transaction. The upload then writes no further chunks.
+    /// Outside a transaction, the bucket's write concern is unacknowledged. For a caller-supplied ID, the chunks collection
+    /// has no non-partial unique index on <c>{ files_id: 1, n: 1 }</c>, or a file with the ID exists. Inside a transaction
+    /// that has already used the bucket, its missing indexes could not be created.
+    /// Reading the source ended or replaced the session's transaction; the upload then writes no further chunks.
     /// </exception>
     /// <exception cref="IOException">Rewinding after a successful read failed with a retryable transaction error.</exception>
     /// <exception cref="AggregateException">The upload failed and the transactional source could not be rewound.</exception>
     /// <remarks>
-    /// Inside a transaction the source must be seekable: the upload returns it to its starting position afterwards, so
-    /// a callback of <c>ExecuteInTransactionAsync</c> that is retried after a transient error reads the same content.
-    /// The upload holds at most one chunk plus one batch of chunks in memory. An error of the source aborts the upload.
+    ///     <para>
+    ///     Inside a transaction the source must be seekable: the upload returns it to its starting position afterwards, so
+    ///     a callback of <c>ExecuteInTransactionAsync</c> that is retried after a transient error reads the same content.
+    ///     The upload holds at most one chunk plus one batch of chunks in memory. An error of the source aborts the upload.
+    ///     </para>
+    ///     <para>
+    ///     Before its first write, an upload checks the bucket's indexes once per service provider, outside the session. With
+    ///     automatic index creation, missing indexes are created when the files collection is empty or the bucket is
+    ///     registered. Inside a transaction, index creation is limited to five seconds, because it waits for a transaction
+    ///     that has already used the bucket; create the indexes with <see cref="EnsureIndexesAsync"/> before such a
+    ///     transaction starts.
+    ///     </para>
     /// </remarks>
     Task<GridFSFile<TMetadata, TFileId>> UploadFromStreamAsync(TFileId id,
                                                                String filename,
