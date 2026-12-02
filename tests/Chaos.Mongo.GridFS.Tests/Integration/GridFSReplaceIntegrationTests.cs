@@ -322,6 +322,59 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task Replace_StoredMetadataThatCannotBeReadAndTheCallerCatches_WritesNothingAndKeepsTheTransactionUsable([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceUnreadable");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(3 * ChunkSize));
+        await SetUnreadableMetadataAsync(helper, file.Id);
+        var files = helper.Database.GetCollection<BsonDocument>("bucket.files");
+        var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+        var filesBefore = await files.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync();
+        var chunksBefore = await chunks.Find(FilterDefinition<BsonDocument>.Empty).SortBy(c => c["n"]).ToListAsync();
+        var documents = helper.Database.GetCollection<BsonDocument>("documents");
+        await helper.Database.CreateCollectionAsync("documents");
+
+        await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            await documents.InsertOneAsync(session, new BsonDocument("_id", "other"), cancellationToken: token);
+            var replace = () => Replace(bucket, method, session, file.Id, new MemoryStream(GridFSUploads.Content(5 * ChunkSize)), null);
+            await replace.Should().ThrowAsync<FormatException>();
+        });
+
+        (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+        (await files.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync()).Should().Equal(filesBefore);
+        (await chunks.Find(FilterDefinition<BsonDocument>.Empty).SortBy(c => c["n"]).ToListAsync()).Should().Equal(chunksBefore);
+    }
+
+    [Test]
+    public async Task Replace_NewMetadataForStoredMetadataThatCannotBeRead_StoresTheNewContentAndMetadata([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceUnreadableNew");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(3 * ChunkSize));
+        await SetUnreadableMetadataAsync(helper, file.Id);
+        var content = GridFSUploads.Content(5 * ChunkSize);
+        var options = new GridFSUploadOptions<TestMetadata>
+        {
+            Metadata = new TestMetadata
+            {
+                Revision = 2
+            }
+        };
+
+        var replaced = await helper.ExecuteInTransactionAsync((_, session, _) => Replace(bucket, method, session, file.Id, new MemoryStream(content), options));
+
+        replaced.Metadata!.Revision.Should().Be(2);
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await bucket.Files.Find(f => f.Id == file.Id).SingleAsync()).Metadata!.Revision.Should().Be(2);
+    }
+
+    [Test]
     public async Task Download_OverlappingACommittedReplace_ThrowsGridFSFileChangedException([Values] DownloadMethod method, [Values] Boolean sameLength)
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceOverlap");
@@ -375,6 +428,10 @@ public class GridFSReplaceIntegrationTests
                                                                                           GridFSUploadOptions<TMetadata>? options)
         where TMetadata : class
         => bucket.ReplaceFromBytesAsync(session, id, source is MemoryStream memory ? memory.ToArray() : new Byte[10], options);
+
+    private static Task SetUnreadableMetadataAsync(IMongoHelper helper, ObjectId id)
+        => helper.Database.GetCollection<BsonDocument>("bucket.files")
+                 .UpdateOneAsync(new BsonDocument("_id", id), new BsonDocument("$set", new BsonDocument("metadata.Revision", "not a number")));
 
     private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null, Action<IServiceCollection>? configureServices = null)
         => GridFSTestServices.Create(_connectionString, databaseName,

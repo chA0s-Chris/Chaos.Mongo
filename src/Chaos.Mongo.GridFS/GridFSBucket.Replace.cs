@@ -18,6 +18,16 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     /// </summary>
     internal Func<GridFSReplaceStep, CancellationToken, Task>? ReplaceHook { get; set; }
 
+    /// <summary>
+    /// Builds the replaced file from the existing files document and the fields the replace sets, without <c>md5</c>.
+    /// </summary>
+    private static GridFSFile<TMetadata, TFileId> BuildReplacedFile(BsonDocument existing, BsonDocument set)
+    {
+        var replaced = new BsonDocument(existing).Merge(set, true);
+        replaced.Remove(GridFSWireFormat.FileMd5Element);
+        return BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(replaced);
+    }
+
     private async Task AbortCallerTransactionAsync(IClientSessionHandle session)
     {
         try
@@ -46,8 +56,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
     /// <summary>
     /// Deletes the old chunks, promotes the staged chunks to <paramref name="id"/> one by one, filtered on the full
-    /// <c>{ files_id, n }</c>, and updates the files document. It ignores cancellation, and on any failure it aborts the
-    /// caller's transaction before rethrowing, so the previous content stays readable.
+    /// <c>{ files_id, n }</c>, updates the files document and builds the result. It ignores cancellation, and on any
+    /// failure it aborts the caller's transaction before rethrowing, so the previous content stays readable.
     /// </summary>
     private async Task<GridFSFile<TMetadata, TFileId>> PromoteAsync(IClientSessionHandle session,
                                                                     TFileId id,
@@ -55,7 +65,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                     ObjectId stagingId,
                                                                     Staged staged,
                                                                     Int32 chunkSizeBytes,
-                                                                    TMetadata? metadata)
+                                                                    BsonValue? metadataValue)
     {
         var idValue = SerializeValue(IdSerializer, id);
         var previousUploadDate = existing.GetValue(GridFSWireFormat.FileUploadDateElement, BsonNull.Value) is BsonDateTime previous
@@ -68,8 +78,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             { GridFSWireFormat.FileChunkSizeElement, new BsonInt32(chunkSizeBytes) },
             { GridFSWireFormat.FileUploadDateElement, uploadDate }
         };
-        if (metadata is not null)
-            set.Add(GridFSWireFormat.FileMetadataElement, SerializeValue(MetadataSerializer, metadata));
+        if (metadataValue is not null)
+            set.Add(GridFSWireFormat.FileMetadataElement, metadataValue);
 
         var update = new BsonDocument
         {
@@ -88,12 +98,12 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             if (ReplaceHook is { } hook)
                 await hook(GridFSReplaceStep.AfterOldChunksDeleted, CancellationToken.None).ConfigureAwait(false);
 
-            for (var chunkNumber = 0; chunkNumber < staged.ChunkCount; chunkNumber++)
+            for (var chunkNumber = 0L; chunkNumber < staged.ChunkCount; chunkNumber++)
             {
                 var chunkFilter = new BsonDocument
                 {
                     { GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", stagingId) },
-                    { GridFSWireFormat.ChunkNumberElement, new BsonDocument("$eq", chunkNumber) }
+                    { GridFSWireFormat.ChunkNumberElement, new BsonDocument("$eq", (Int32)chunkNumber) }
                 };
                 var promote = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, idValue));
                 await ChunksRaw.UpdateOneAsync(session, chunkFilter, promote, cancellationToken: CancellationToken.None).ConfigureAwait(false);
@@ -105,16 +115,13 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             };
             await FilesRaw.UpdateOneAsync(session, CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), update, updateOptions, CancellationToken.None)
                           .ConfigureAwait(false);
+            return BuildReplacedFile(existing, set);
         }
         catch
         {
             await AbortCallerTransactionAsync(session).ConfigureAwait(false);
             throw;
         }
-
-        var replaced = new BsonDocument(existing).Merge(set, true);
-        replaced.Remove(GridFSWireFormat.FileMd5Element);
-        return BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(replaced);
     }
 
     private async Task<GridFSFile<TMetadata, TFileId>> ReplaceCoreAsync(IClientSessionHandle session,
@@ -129,9 +136,14 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                            .ConfigureAwait(false)
                        ?? throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
 
+        // The result is built from the stored document after the destructive phase. A stored document that cannot be
+        // read as the bucket's file type fails here, before anything is written, so the transaction stays usable.
+        var metadataValue = metadata is null ? null : SerializeValue(MetadataSerializer, metadata);
+        _ = BuildReplacedFile(existing, metadataValue is null ? new BsonDocument() : new BsonDocument(GridFSWireFormat.FileMetadataElement, metadataValue));
+
         var stagingId = ObjectId.GenerateNewId();
         var staged = await StageAsync(session, stagingId, chunkSizeBytes, read, cancellationToken).ConfigureAwait(false);
-        return await PromoteAsync(session, id, existing, stagingId, staged, chunkSizeBytes, metadata).ConfigureAwait(false);
+        return await PromoteAsync(session, id, existing, stagingId, staged, chunkSizeBytes, metadataValue).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -185,7 +197,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             await AddChunkAsync(buffer.AsSpan(0, buffered).ToArray()).ConfigureAwait(false);
 
         await FlushAsync().ConfigureAwait(false);
-        return new Staged(length, (Int32)chunkCount);
+        return new Staged(length, chunkCount);
 
         async Task AddChunkAsync(Byte[] data)
         {
@@ -302,7 +314,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     /// <summary>
     /// The content written by the staging phase.
     /// </summary>
-    private readonly record struct Staged(Int64 Length, Int32 ChunkCount);
+    private readonly record struct Staged(Int64 Length, Int64 ChunkCount);
 }
 
 /// <summary>

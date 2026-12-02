@@ -298,7 +298,10 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The replaced file.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="session"/> or <paramref name="id"/> is <c>null</c>.</exception>
-    /// <exception cref="InvalidOperationException">The session is not in a transaction.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session is not in a transaction; the transaction has already used the bucket and its missing indexes could not
+    /// be created; or the new content needs a chunk number beyond <see cref="Int32.MaxValue"/> at its chunk size.
+    /// </exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
     /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
@@ -342,7 +345,10 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="ArgumentNullException">
     /// <paramref name="session"/>, <paramref name="id"/> or <paramref name="source"/> is <c>null</c>.
     /// </exception>
-    /// <exception cref="InvalidOperationException">The session is not in a transaction.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session is not in a transaction; the transaction has already used the bucket and its missing indexes could not
+    /// be created; or the new content needs a chunk number beyond <see cref="Int32.MaxValue"/> at its chunk size.
+    /// </exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
     /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document, or the source cannot seek.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
