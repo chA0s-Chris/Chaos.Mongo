@@ -42,4 +42,74 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// for example because a non-unique one already existed.
     /// </remarks>
     Task EnsureIndexesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Opens a stream that uploads a file with the given ID. The file is stored when
+    /// <see cref="GridFSUploadStream{TMetadata,TFileId}.CompleteAsync"/> is called.
+    /// </summary>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="filename">The file's name.</param>
+    /// <param name="options">The upload options, or <c>null</c> for the defaults.</param>
+    /// <param name="session">The session for every write, or <c>null</c> to write without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The upload stream.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="filename"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <remarks>The stream is bound to the session's transaction state when it is opened.</remarks>
+    Task<GridFSUploadStream<TMetadata, TFileId>> OpenUploadStreamAsync(TFileId id,
+                                                                       String filename,
+                                                                       GridFSUploadOptions<TMetadata>? options = null,
+                                                                       IClientSessionHandle? session = null,
+                                                                       CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Uploads a file with the given ID from memory. The chunks are written first and the files document last.
+    /// </summary>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="filename">The file's name.</param>
+    /// <param name="content">The file's content. Unlike a stream, it can be uploaded again when a transaction is retried.</param>
+    /// <param name="options">The upload options, or <c>null</c> for the defaults.</param>
+    /// <param name="session">The session for every write, or <c>null</c> to write without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The stored file.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="filename"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    Task<GridFSFile<TMetadata, TFileId>> UploadFromBytesAsync(TFileId id,
+                                                              String filename,
+                                                              ReadOnlyMemory<Byte> content,
+                                                              GridFSUploadOptions<TMetadata>? options = null,
+                                                              IClientSessionHandle? session = null,
+                                                              CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Uploads a file with the given ID from <paramref name="source"/>, read from its current position to its end.
+    /// </summary>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="filename">The file's name.</param>
+    /// <param name="source">The stream to read the content from.</param>
+    /// <param name="options">The upload options, or <c>null</c> for the defaults.</param>
+    /// <param name="session">The session for every write, or <c>null</c> to write without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The stored file.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="id"/>, <paramref name="filename"/> or <paramref name="source"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// The metadata does not serialize to a BSON document, or the session is in a transaction and the source cannot seek.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <remarks>
+    /// Inside a transaction the source must be seekable: the upload returns it to its starting position afterwards, so
+    /// a callback of <c>ExecuteInTransactionAsync</c> that is retried after a transient error reads the same content.
+    /// The upload holds at most one chunk plus one batch of chunks in memory. An error of the source aborts the upload.
+    /// </remarks>
+    Task<GridFSFile<TMetadata, TFileId>> UploadFromStreamAsync(TFileId id,
+                                                               String filename,
+                                                               Stream source,
+                                                               GridFSUploadOptions<TMetadata>? options = null,
+                                                               IClientSessionHandle? session = null,
+                                                               CancellationToken cancellationToken = default);
 }

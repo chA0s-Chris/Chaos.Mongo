@@ -57,29 +57,29 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 
 ### Layer 2: Upload
 
-- [ ] `UploadFromBytesAsync`, `UploadFromStreamAsync` and `OpenUploadStreamAsync` store files that the driver's `GridFSBucket` downloads byte-identically, with the expected length, chunk size, filename, upload date and metadata. This holds for empty files, files that end exactly on a chunk boundary, and files with a partial last chunk. `mongofiles get` in the test container returns such a file byte-identically.
-- [ ] Unregistered buckets upload with the specification's default chunk size.
-- [ ] A stream upload inserts its first batch of chunks before it has read more of the source than one chunk plus one batch.
-- [ ] Each upload returns the stored `GridFSFile`.
+- [x] `UploadFromBytesAsync`, `UploadFromStreamAsync` and `OpenUploadStreamAsync` store files that the driver's `GridFSBucket` downloads byte-identically, with the expected length, chunk size, filename, upload date and metadata. This holds for empty files, files that end exactly on a chunk boundary, and files with a partial last chunk. `mongofiles get` in the test container returns such a file byte-identically.
+- [x] Unregistered buckets upload with the specification's default chunk size.
+- [x] A stream upload inserts its first batch of chunks before it has read more of the source than one chunk plus one batch.
+- [x] Each upload returns the stored `GridFSFile`.
   - `IGridFSBucket<TMetadata>` generates the `ObjectId`.
   - An upload stream's `Id` equals the stored file's ID.
   - Explicit `ObjectId.Empty` and `Guid.Empty` IDs are stored exactly, as the files `_id` and as every chunk's `files_id`.
-- [ ] Input rejected under Upload › Validation throws the exception named there, before the source is read and before any command is sent.
-- [ ] An upload whose chunk number would exceed `Int32.MaxValue` throws `InvalidOperationException` before writing that chunk.
-- [ ] With a session, uploads use it for every write. An upload in an aborted transaction leaves no files document and no chunks behind.
-- [ ] Inside a transaction, the stream retry rule holds:
+- [x] Input rejected under Upload › Validation throws the exception named there, before the source is read and before any command is sent.
+- [x] An upload whose chunk number would exceed `Int32.MaxValue` throws `InvalidOperationException` before writing that chunk.
+- [x] With a session, uploads use it for every write. An upload in an aborted transaction leaves no files document and no chunks behind.
+- [x] Inside a transaction, the stream retry rule holds:
   - a non-seekable source throws `ArgumentException` before anything is written;
   - when an `ExecuteInTransactionAsync` callback is retried after a transient error, the upload stores exactly the bytes after the source's non-zero starting position, and the stream is back at that position after each pass.
-- [ ] A failed write reaches the caller unchanged and deletes no chunks. An upload of a duplicate ID inside `ExecuteInTransactionAsync` surfaces the duplicate-key error and is not retried.
-- [ ] The upload stream follows the state rules under Upload › Upload stream states:
+- [x] A failed write reaches the caller unchanged and deletes no chunks. An upload of a duplicate ID inside `ExecuteInTransactionAsync` surfaces the duplicate-key error and is not retried.
+- [x] The upload stream follows the state rules under Upload › Upload stream states:
   - After a failed write, or a write cancelled while in flight, the stream is faulted, and `DisposeAsync` deletes nothing.
   - An abort, including one caused by a cancellation seen before a driver call, cleans up as described under Upload › Clean-up. That includes a bucket with a non-unique chunks index when the ID was generated. A file that already exists under the same ID stays byte-identical.
   - Writes after completion, abort or dispose throw.
   - A stream bound to a transaction state cannot complete after that state changes, and no files document is stored. This applies to a transaction that was aborted, and to a transaction started on the session after the stream was opened.
   - Its synchronous members behave as described under Synchronous stream members.
-- [ ] Inside `ExecuteInTransactionAsync`, an upload and a document that references it commit together.
-- [ ] Tests cover these behaviours.
-- [ ] On this branch:
+- [x] Inside `ExecuteInTransactionAsync`, an upload and a document that references it commit together.
+- [x] Tests cover these behaviours.
+- [x] On this branch:
   - `bash ./build.sh PackCheck` passes;
   - `bash ./build.sh Test` passes on Primary, including the coverage gate;
   - the CI time budget under Stack Design holds.

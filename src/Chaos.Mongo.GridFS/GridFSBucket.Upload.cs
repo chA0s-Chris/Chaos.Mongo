@@ -1,0 +1,111 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS;
+
+using MongoDB.Driver;
+
+internal partial class GridFSBucket<TMetadata, TFileId>
+{
+    /// <summary>
+    /// Validates the upload and opens its stream. Rejected input throws before any command is sent.
+    /// </summary>
+    internal Task<GridFSBucketUploadStream<TMetadata, TFileId>> OpenUploadStreamCoreAsync(TFileId id,
+                                                                                          Boolean idGenerated,
+                                                                                          String filename,
+                                                                                          GridFSUploadOptions<TMetadata>? options,
+                                                                                          IClientSessionHandle? session,
+                                                                                          CancellationToken cancellationToken)
+    {
+        if (id is null)
+            throw new ArgumentNullException(nameof(id));
+
+        ArgumentNullException.ThrowIfNull(filename);
+        var chunkSizeBytes = ValidateUploadOptions(options);
+        EnsureAcknowledgedWriteConcern(session);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return Task.FromResult(new GridFSBucketUploadStream<TMetadata, TFileId>(this, id, idGenerated, filename, options?.Metadata, chunkSizeBytes, session));
+    }
+
+    internal async Task<GridFSFile<TMetadata, TFileId>> UploadFromBytesCoreAsync(TFileId id,
+                                                                                 Boolean idGenerated,
+                                                                                 String filename,
+                                                                                 ReadOnlyMemory<Byte> content,
+                                                                                 GridFSUploadOptions<TMetadata>? options,
+                                                                                 IClientSessionHandle? session,
+                                                                                 CancellationToken cancellationToken)
+    {
+        await using var stream = await OpenUploadStreamCoreAsync(id, idGenerated, filename, options, session, cancellationToken).ConfigureAwait(false);
+        await stream.WriteAsync(content, cancellationToken).ConfigureAwait(false);
+        return await stream.CompleteAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal async Task<GridFSFile<TMetadata, TFileId>> UploadFromStreamCoreAsync(TFileId id,
+                                                                                  Boolean idGenerated,
+                                                                                  String filename,
+                                                                                  Stream source,
+                                                                                  GridFSUploadOptions<TMetadata>? options,
+                                                                                  IClientSessionHandle? session,
+                                                                                  CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+
+        // ExecuteInTransactionAsync runs its callback again after a transient error, so a retried upload must be able to
+        // read the same content again.
+        var inTransaction = session?.IsInTransaction == true;
+        if (inTransaction && !source.CanSeek)
+        {
+            throw new ArgumentException("Inside a transaction, the source of a GridFS upload must be seekable, so a retried transaction can read it again.",
+                                        nameof(source));
+        }
+
+        var startPosition = inTransaction ? source.Position : 0;
+        try
+        {
+            await using var stream = await OpenUploadStreamCoreAsync(id, idGenerated, filename, options, session, cancellationToken).ConfigureAwait(false);
+            await stream.CopyFromAsync(source, cancellationToken).ConfigureAwait(false);
+            return await stream.CompleteAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (inTransaction)
+                source.Position = startPosition;
+        }
+    }
+
+    /// <summary>
+    /// Validates the options of an upload or a replace and returns the chunk size to use.
+    /// </summary>
+    private Int32 ValidateUploadOptions(GridFSUploadOptions<TMetadata>? options)
+    {
+        ValidateMetadata(options?.Metadata, nameof(options));
+        if (options?.ChunkSizeBytes is not { } chunkSizeBytes)
+            return Context.Options.ChunkSizeBytes;
+
+        GridFSWireFormat.ValidateChunkSize(chunkSizeBytes, nameof(options));
+        return chunkSizeBytes;
+    }
+
+    public async Task<GridFSUploadStream<TMetadata, TFileId>> OpenUploadStreamAsync(TFileId id,
+                                                                                    String filename,
+                                                                                    GridFSUploadOptions<TMetadata>? options = null,
+                                                                                    IClientSessionHandle? session = null,
+                                                                                    CancellationToken cancellationToken = default)
+        => await OpenUploadStreamCoreAsync(id, false, filename, options, session, cancellationToken).ConfigureAwait(false);
+
+    public Task<GridFSFile<TMetadata, TFileId>> UploadFromBytesAsync(TFileId id,
+                                                                     String filename,
+                                                                     ReadOnlyMemory<Byte> content,
+                                                                     GridFSUploadOptions<TMetadata>? options = null,
+                                                                     IClientSessionHandle? session = null,
+                                                                     CancellationToken cancellationToken = default)
+        => UploadFromBytesCoreAsync(id, false, filename, content, options, session, cancellationToken);
+
+    public Task<GridFSFile<TMetadata, TFileId>> UploadFromStreamAsync(TFileId id,
+                                                                      String filename,
+                                                                      Stream source,
+                                                                      GridFSUploadOptions<TMetadata>? options = null,
+                                                                      IClientSessionHandle? session = null,
+                                                                      CancellationToken cancellationToken = default)
+        => UploadFromStreamCoreAsync(id, false, filename, source, options, session, cancellationToken);
+}

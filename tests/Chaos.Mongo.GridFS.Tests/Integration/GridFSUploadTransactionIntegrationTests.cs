@@ -1,0 +1,231 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS.Tests.Integration;
+
+using Chaos.Mongo.TestSupport;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using NUnit.Framework;
+using DriverGridFSBucket = MongoDB.Driver.GridFS.GridFSBucket;
+using DriverGridFSBucketOptions = MongoDB.Driver.GridFS.GridFSBucketOptions;
+
+[Category("Integration")]
+public class GridFSUploadTransactionIntegrationTests
+{
+    private const Int32 ChunkSize = 1024;
+    private String _connectionString = null!;
+
+    [OneTimeSetUp]
+    public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
+
+    [Test]
+    public async Task Upload_WithSession_UsesItForEveryWrite([Values] UploadMethod method, [Values] Boolean inTransaction)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadSession");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await CreateCollectionsAsync(helper.Database);
+        recorder.Clear();
+
+        using var session = await helper.Client.StartSessionAsync();
+        if (inTransaction)
+            session.StartTransaction();
+
+        await GridFSUploads.UploadAsync(bucket, method, "a.bin", GridFSUploads.Content(20 * ChunkSize), session: session);
+        if (inTransaction)
+            await session.CommitTransactionAsync();
+
+        var sessionId = session.ServerSession.Id;
+        var writes = recorder.For("insert", "bucket.chunks").Concat(recorder.For("insert", "bucket.files")).ToList();
+        writes.Should().HaveCount(3);
+        writes.Should().OnlyContain(c => c.Command["lsid"].Equals(sessionId));
+        if (inTransaction)
+            writes.Should().OnlyContain(c => c.Command.Contains("txnNumber"));
+    }
+
+    [Test]
+    public async Task Upload_InAnAbortedTransaction_LeavesNoFilesDocumentAndNoChunks([Values] UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadAborted");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await CreateCollectionsAsync(helper.Database);
+
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        await GridFSUploads.UploadAsync(bucket, method, "a.bin", GridFSUploads.Content(20 * ChunkSize), session: session);
+        await session.AbortTransactionAsync();
+
+        await AssertEmptyAsync(helper.Database);
+    }
+
+    [Test]
+    public async Task UploadFromStreamAsync_NonSeekableSourceInATransaction_ThrowsArgumentExceptionBeforeWriting()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadNonSeekable");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var source = new RecordingSourceStream(GridFSUploads.Content(10), false);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        recorder.Clear();
+
+        var act = session.Invoking(s => bucket.UploadFromStreamAsync("a.bin", source, session: s));
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("source");
+        source.BytesRead.Should().Be(0);
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task UploadFromStreamAsync_RetriedTransaction_StoresTheBytesAfterTheStartingPosition()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadRetry");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await CreateCollectionsAsync(helper.Database);
+        var content = GridFSUploads.Content((3 * ChunkSize) + 10);
+        await using var source = new MemoryStream(content);
+        source.Position = 7;
+        var positionsAfterUpload = new List<Int64>();
+        var pass = 0;
+
+        var file = await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            pass++;
+            var uploaded = await bucket.UploadFromStreamAsync("a.bin", source, session: session, cancellationToken: token);
+            positionsAfterUpload.Add(source.Position);
+            if (pass < 3)
+            {
+                var exception = new MongoException("Simulated transient error.");
+                exception.AddErrorLabel("TransientTransactionError");
+                throw exception;
+            }
+
+            return uploaded;
+        });
+
+        pass.Should().Be(3);
+        positionsAfterUpload.Should().Equal(7, 7, 7);
+        (await DownloadAsync(helper.Database, file.Id)).Should().Equal(content[7..]);
+        (await bucket.Files.CountDocumentsAsync(FilterDefinition<GridFSFile<TestMetadata, ObjectId>>.Empty)).Should().Be(1);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(4);
+    }
+
+    [Test]
+    public async Task Upload_FailedWrite_ReachesTheCallerUnchangedAndDeletesNoChunks([Values] UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadFailedWrite");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        IGridFSBucket<TestMetadata, ObjectId> bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var id = ObjectId.GenerateNewId();
+        await InsertOrphanedChunkAsync(bucket, database, id);
+        recorder.Clear();
+
+        var act = () => GridFSUploads.UploadAsync(bucket, method, id, "a.bin", GridFSUploads.Content(20 * ChunkSize));
+
+        (await act.Should().ThrowAsync<MongoBulkWriteException>()).Which.WriteErrors.Should().ContainSingle(e => e.Category == ServerErrorCategory.DuplicateKey);
+        recorder.Commands.Should().NotContain(c => c.Name == "delete");
+        (await database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(new BsonDocument("files_id", id))).Should().Be(1);
+    }
+
+    [Test]
+    public async Task Upload_DuplicateIdInExecuteInTransactionAsync_SurfacesTheDuplicateKeyErrorWithoutRetrying([Values] UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadDuplicateTxn");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        IGridFSBucket<TestMetadata, ObjectId> bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var id = ObjectId.GenerateNewId();
+        await InsertOrphanedChunkAsync(bucket, helper.Database, id);
+        var passes = 0;
+
+        var act = () => helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            passes++;
+            await GridFSUploads.UploadAsync(bucket, method, id, "a.bin", GridFSUploads.Content(20 * ChunkSize), session: session, cancellationToken: token);
+        });
+
+        (await act.Should().ThrowAsync<MongoBulkWriteException>()).Which.WriteErrors.Should().ContainSingle(e => e.Category == ServerErrorCategory.DuplicateKey);
+        passes.Should().Be(1);
+        (await bucket.Files.CountDocumentsAsync(FilterDefinition<GridFSFile<TestMetadata, ObjectId>>.Empty)).Should().Be(0);
+    }
+
+    [Test]
+    public async Task Upload_InExecuteInTransactionAsync_CommitsTogetherWithAReferencingDocument([Values] UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadCommit");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await CreateCollectionsAsync(helper.Database);
+        var documents = helper.Database.GetCollection<BsonDocument>("documents");
+        await helper.Database.CreateCollectionAsync("documents");
+        var content = GridFSUploads.Content((2 * ChunkSize) + 3);
+        Int64 filesVisibleOutside = -1;
+
+        var file = await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            var uploaded = await GridFSUploads.UploadAsync(bucket, method, "a.bin", content, session: session, cancellationToken: token);
+            await documents.InsertOneAsync(session, new BsonDocument
+            {
+                { "_id", "invoice" },
+                { "fileId", uploaded.Id }
+            }, cancellationToken: token);
+            filesVisibleOutside = await bucket.Files.CountDocumentsAsync(FilterDefinition<GridFSFile<TestMetadata, ObjectId>>.Empty, cancellationToken: token);
+            return uploaded;
+        });
+
+        filesVisibleOutside.Should().Be(0);
+        var document = await documents.Find(new BsonDocument("_id", "invoice")).SingleAsync();
+        document["fileId"].Should().Be(new BsonObjectId(file.Id));
+        (await DownloadAsync(helper.Database, file.Id)).Should().Equal(content);
+    }
+
+    internal static async Task AssertEmptyAsync(IMongoDatabase database)
+    {
+        (await database.GetCollection<BsonDocument>("bucket.files").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
+        (await database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
+    }
+
+    internal static async Task CreateCollectionsAsync(IMongoDatabase database)
+    {
+        await database.CreateCollectionAsync("bucket.files");
+        await database.CreateCollectionAsync("bucket.chunks");
+    }
+
+    internal static Task<Byte[]> DownloadAsync(IMongoDatabase database, ObjectId id)
+        => new DriverGridFSBucket(database, new DriverGridFSBucketOptions
+        {
+            BucketName = "bucket"
+        }).DownloadAsBytesAsync(id);
+
+    /// <summary>
+    /// Creates the bucket's indexes and inserts an orphaned chunk 0 under <paramref name="id"/>, so the first chunk of
+    /// an upload with that ID fails with a duplicate key.
+    /// </summary>
+    internal static async Task InsertOrphanedChunkAsync(IGridFSBucket<TestMetadata, ObjectId> bucket, IMongoDatabase database, ObjectId id)
+    {
+        await bucket.EnsureIndexesAsync();
+        await database.GetCollection<BsonDocument>("bucket.chunks").InsertOneAsync(new BsonDocument
+        {
+            { "files_id", id },
+            { "n", 0 },
+            { "data", new BsonBinaryData(new Byte[] { 1 }) }
+        });
+    }
+
+    private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null)
+        => GridFSTestServices.Create(_connectionString, databaseName,
+                                     gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder);
+}

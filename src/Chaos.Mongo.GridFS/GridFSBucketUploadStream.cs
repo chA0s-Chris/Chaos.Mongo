@@ -1,0 +1,410 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS;
+
+using Microsoft.Extensions.Logging;
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+/// <summary>
+/// The upload stream of <see cref="GridFSBucket{TMetadata,TFileId}"/>. It holds at most one chunk plus one batch of
+/// chunks in memory; a batch holds at most 16 chunks and 16 MiB of chunk data, but always at least one chunk.
+/// </summary>
+internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploadStream<TMetadata, TFileId>
+    where TMetadata : class
+    where TFileId : notnull
+{
+    private const Int64 MaximumBatchBytes = 16 * 1024 * 1024;
+    private const Int32 MaximumBatchChunks = 16;
+    private readonly List<GridFSChunk<TFileId>> _batch = [];
+    private readonly GridFSBucket<TMetadata, TFileId> _bucket;
+    private readonly Int32 _chunkSizeBytes;
+    private readonly String _filename;
+    private readonly Boolean _idGenerated;
+    private readonly ILogger _logger;
+    private readonly TMetadata? _metadata;
+    private readonly IClientSessionHandle? _session;
+    private readonly GridFSTransactionState _transactionState;
+    private Int64 _batchBytes;
+    private Int32 _bufferedBytes;
+    private Byte[]? _chunkBuffer;
+    private Boolean _disposed;
+    private Boolean _insertedFirstChunk;
+    private Int64 _length;
+    private UploadState _state;
+
+    public GridFSBucketUploadStream(GridFSBucket<TMetadata, TFileId> bucket,
+                                    TFileId id,
+                                    Boolean idGenerated,
+                                    String filename,
+                                    TMetadata? metadata,
+                                    Int32 chunkSizeBytes,
+                                    IClientSessionHandle? session)
+    {
+        _bucket = bucket;
+        Id = id;
+        _idGenerated = idGenerated;
+        _filename = filename;
+        _metadata = metadata;
+        _chunkSizeBytes = chunkSizeBytes;
+        _session = session;
+        _transactionState = GridFSTransactionState.Capture(session);
+        _logger = bucket.Context.Logger;
+    }
+
+    public override Boolean CanRead => false;
+
+    public override Boolean CanSeek => false;
+
+    public override Boolean CanWrite => !_disposed && _state == UploadState.Open;
+
+    public override TFileId Id { get; }
+
+    /// <summary>
+    /// Gets the number of bytes written so far.
+    /// </summary>
+    public override Int64 Length => _length;
+
+    /// <summary>
+    /// Gets the number of bytes written so far. Setting it is not supported.
+    /// </summary>
+    public override Int64 Position
+    {
+        get => _length;
+        set => throw new NotSupportedException("A GridFS upload stream cannot seek.");
+    }
+
+    /// <summary>
+    /// Gets or sets the number of the next chunk. Only tests set it, to reach the chunk number limit.
+    /// </summary>
+    internal Int64 NextChunkNumber { get; set; }
+
+    private Boolean TransactionStateChanged => _transactionState.HasChanged(_session);
+
+    public override async Task AbortAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        switch (_state)
+        {
+            case UploadState.Faulted:
+                return;
+            case UploadState.Aborted:
+                throw new InvalidOperationException("The GridFS upload is already aborted.");
+            case UploadState.Completed:
+                throw new InvalidOperationException("The GridFS upload is already completed.");
+        }
+
+        EnsureTransactionStateUnchanged();
+        _state = UploadState.Aborted;
+        ReleaseBuffers();
+        var token = _session?.IsInTransaction == true ? cancellationToken : CancellationToken.None;
+        await CleanUpAsync(token).ConfigureAwait(false);
+    }
+
+    public override async Task<GridFSFile<TMetadata, TFileId>> CompleteAsync(CancellationToken cancellationToken = default)
+    {
+        EnsureWritable();
+        if (_bufferedBytes > 0)
+            await AddChunkAsync(cancellationToken).ConfigureAwait(false);
+
+        await FlushBatchAsync(cancellationToken).ConfigureAwait(false);
+        await AbortIfCancellationRequestedAsync(cancellationToken).ConfigureAwait(false);
+
+        var now = _bucket.Context.TimeProvider.GetUtcNow().UtcDateTime;
+        var file = new GridFSFile<TMetadata, TFileId>
+        {
+            Id = Id,
+            Filename = _filename,
+            Length = _length,
+            ChunkSizeBytes = _chunkSizeBytes,
+            UploadDateUtc = new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc),
+            Metadata = _metadata
+        };
+
+        try
+        {
+            if (_session is null)
+                await _bucket.FilesForInsert.InsertOneAsync(file, cancellationToken: cancellationToken).ConfigureAwait(false);
+            else
+                await _bucket.FilesForInsert.InsertOneAsync(_session, file, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            _state = UploadState.Faulted;
+            ReleaseBuffers();
+            throw;
+        }
+
+        _state = UploadState.Completed;
+        ReleaseBuffers();
+        return file;
+    }
+
+    public override async ValueTask DisposeAsync()
+    {
+        if (_disposed)
+            return;
+
+        _disposed = true;
+        if (_state == UploadState.Open && !TransactionStateChanged)
+        {
+            _state = UploadState.Aborted;
+            try
+            {
+                await CleanUpAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception exception)
+            {
+                _logger.LogWarning(exception, "Cleaning up the aborted upload of GridFS file {FileId} in bucket {BucketName} failed; its chunks remain as orphans.",
+                                   Id, _bucket.BucketName);
+            }
+        }
+
+        ReleaseBuffers();
+    }
+
+    public override void Flush() { }
+
+    public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public override Int32 Read(Byte[] buffer, Int32 offset, Int32 count) => throw new NotSupportedException("A GridFS upload stream cannot be read.");
+
+    public override Int64 Seek(Int64 offset, SeekOrigin origin) => throw new NotSupportedException("A GridFS upload stream cannot seek.");
+
+    public override void SetLength(Int64 value) => throw new NotSupportedException("A GridFS upload stream cannot change its length.");
+
+    public override void Write(Byte[] buffer, Int32 offset, Int32 count)
+        => throw new NotSupportedException("A GridFS upload stream supports asynchronous writes only. Use WriteAsync.");
+
+    public override void Write(ReadOnlySpan<Byte> buffer)
+        => throw new NotSupportedException("A GridFS upload stream supports asynchronous writes only. Use WriteAsync.");
+
+    public override Task WriteAsync(Byte[] buffer, Int32 offset, Int32 count, CancellationToken cancellationToken)
+    {
+        ValidateBufferArguments(buffer, offset, count);
+        return WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+    }
+
+    public override async ValueTask WriteAsync(ReadOnlyMemory<Byte> buffer, CancellationToken cancellationToken = default)
+    {
+        EnsureWritable();
+        while (!buffer.IsEmpty)
+        {
+            var chunkBuffer = _chunkBuffer ??= new Byte[_chunkSizeBytes];
+            var count = Math.Min(buffer.Length, _chunkSizeBytes - _bufferedBytes);
+            buffer.Span[..count].CopyTo(chunkBuffer.AsSpan(_bufferedBytes));
+            buffer = buffer[count..];
+            _bufferedBytes += count;
+            _length = checked(_length + count);
+            if (_bufferedBytes == _chunkSizeBytes)
+                await AddChunkAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Reads <paramref name="source"/> to its end directly into the chunk buffer. An error of the source aborts the
+    /// upload and is rethrown; a failure of the clean-up is only logged, so it never replaces the source's error.
+    /// </summary>
+    internal async Task CopyFromAsync(Stream source, CancellationToken cancellationToken)
+    {
+        EnsureWritable();
+        while (true)
+        {
+            var chunkBuffer = _chunkBuffer ??= new Byte[_chunkSizeBytes];
+            Int32 read;
+            try
+            {
+                read = await source.ReadAsync(chunkBuffer.AsMemory(_bufferedBytes, _chunkSizeBytes - _bufferedBytes), cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                await AbortAfterErrorAsync().ConfigureAwait(false);
+                throw;
+            }
+
+            if (read == 0)
+                return;
+
+            _bufferedBytes += read;
+            _length = checked(_length + read);
+            if (_bufferedBytes == _chunkSizeBytes)
+                await AddChunkAsync(cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    protected override void Dispose(Boolean disposing)
+    {
+        if (disposing && !_disposed)
+        {
+            _disposed = true;
+            if (_state == UploadState.Open)
+            {
+                _logger.LogWarning("The upload stream of GridFS file {FileId} in bucket {BucketName} was disposed synchronously before it was completed. " +
+                                   "The upload was discarded without clean-up; use DisposeAsync to delete its chunks.",
+                                   Id, _bucket.BucketName);
+            }
+
+            ReleaseBuffers();
+        }
+
+        base.Dispose(disposing);
+    }
+
+    /// <summary>
+    /// Aborts the upload after an error of the source or of the package's own checks. A failure of the clean-up is only
+    /// logged and never replaces the original error.
+    /// </summary>
+    private async Task AbortAfterErrorAsync()
+    {
+        _state = UploadState.Aborted;
+        ReleaseBuffers();
+        try
+        {
+            await CleanUpAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            _logger.LogWarning(exception, "Cleaning up the aborted upload of GridFS file {FileId} in bucket {BucketName} failed; its chunks remain as orphans.",
+                               Id, _bucket.BucketName);
+        }
+    }
+
+    private async Task AbortIfCancellationRequestedAsync(CancellationToken cancellationToken)
+    {
+        if (!cancellationToken.IsCancellationRequested)
+            return;
+
+        await AbortAfterErrorAsync().ConfigureAwait(false);
+        cancellationToken.ThrowIfCancellationRequested();
+    }
+
+    private async Task AddChunkAsync(CancellationToken cancellationToken)
+    {
+        if (NextChunkNumber > Int32.MaxValue)
+        {
+            await AbortAfterErrorAsync().ConfigureAwait(false);
+            throw new InvalidOperationException(
+                $"The GridFS file {Id} cannot be stored with a chunk size of {_chunkSizeBytes} bytes: its chunk number would exceed {Int32.MaxValue}. " +
+                "Use a larger chunk size.");
+        }
+
+        Byte[] data;
+        if (_bufferedBytes == _chunkSizeBytes)
+        {
+            // A full chunk takes over the buffer, and the next write allocates a new one.
+            data = _chunkBuffer!;
+            _chunkBuffer = null;
+        }
+        else
+        {
+            data = _chunkBuffer.AsSpan(0, _bufferedBytes).ToArray();
+        }
+
+        _batch.Add(new GridFSChunk<TFileId>
+        {
+            Id = ObjectId.GenerateNewId(),
+            FilesId = Id,
+            N = (Int32)NextChunkNumber,
+            Data = data
+        });
+        NextChunkNumber++;
+        _batchBytes += data.Length;
+        _bufferedBytes = 0;
+
+        if (_batch.Count >= MaximumBatchChunks || _batchBytes + _chunkSizeBytes > MaximumBatchBytes)
+            await FlushBatchAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task CleanUpAsync(CancellationToken cancellationToken)
+    {
+        if (!_insertedFirstChunk)
+            return;
+
+        var indexState = _bucket.Context.IndexCache.TryGet(_bucket.DatabaseName, _bucket.BucketName);
+        if (!_idGenerated && indexState?.HasUniqueChunksIndex != true)
+        {
+            _logger.LogWarning("The aborted upload of GridFS file {FileId} in bucket {BucketName} leaves orphaned chunks: without a confirmed non-partial " +
+                               "unique index on {{ files_id: 1, n: 1 }}, they could belong to another upload with the same ID. Remove them with " +
+                               "DeleteOrphanedChunksAsync once no upload with this ID is running.",
+                               Id, _bucket.BucketName);
+            return;
+        }
+
+        var filter = _bucket.CreateIdFilter<GridFSChunk<TFileId>>(GridFSWireFormat.ChunkFilesIdElement, Id);
+        var options = new DeleteOptions
+        {
+            Collation = Collation.Simple
+        };
+        if (_session is null)
+            await _bucket.Chunks.DeleteManyAsync(filter, options, cancellationToken).ConfigureAwait(false);
+        else
+            await _bucket.Chunks.DeleteManyAsync(_session, filter, options, cancellationToken).ConfigureAwait(false);
+    }
+
+    private void EnsureTransactionStateUnchanged()
+    {
+        if (TransactionStateChanged)
+        {
+            throw new InvalidOperationException(
+                $"The transaction state of the session changed since the upload stream of GridFS file {Id} was opened. Open a new upload stream " +
+                "in the current transaction.");
+        }
+    }
+
+    private void EnsureWritable()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        switch (_state)
+        {
+            case UploadState.Faulted:
+                throw new InvalidOperationException("The GridFS upload stream is faulted after a failed write and accepts no further writes.");
+            case UploadState.Aborted:
+                throw new InvalidOperationException("The GridFS upload is aborted.");
+            case UploadState.Completed:
+                throw new InvalidOperationException("The GridFS upload is already completed.");
+        }
+
+        EnsureTransactionStateUnchanged();
+    }
+
+    private async Task FlushBatchAsync(CancellationToken cancellationToken)
+    {
+        if (_batch.Count == 0)
+            return;
+
+        await AbortIfCancellationRequestedAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_session is null)
+                await _bucket.Chunks.InsertManyAsync(_batch, cancellationToken: cancellationToken).ConfigureAwait(false);
+            else
+                await _bucket.Chunks.InsertManyAsync(_session, _batch, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            _state = UploadState.Faulted;
+            ReleaseBuffers();
+            throw;
+        }
+
+        _insertedFirstChunk = true;
+        _batch.Clear();
+        _batchBytes = 0;
+    }
+
+    private void ReleaseBuffers()
+    {
+        _chunkBuffer = null;
+        _bufferedBytes = 0;
+        _batch.Clear();
+        _batchBytes = 0;
+    }
+
+    private enum UploadState
+    {
+        Open,
+        Faulted,
+        Aborted,
+        Completed
+    }
+}

@@ -27,6 +27,11 @@ public sealed class CommandRecorder
     private readonly ConcurrentQueue<RecordedCommand> _commands = new();
 
     /// <summary>
+    /// Raised synchronously on the driver's thread when a command starts, before it is sent.
+    /// </summary>
+    public event Action<RecordedCommand>? CommandStarted;
+
+    /// <summary>
     /// Gets the recorded commands in the order they were started, without the commands of connection handling.
     /// </summary>
     public IReadOnlyList<RecordedCommand> Commands => _commands.Where(c => !ConnectionCommands.Contains(c.Name)).ToList();
@@ -36,8 +41,12 @@ public sealed class CommandRecorder
     /// </summary>
     public void Attach(MongoClientSettings settings)
         => settings.ClusterConfigurator = builder =>
-            builder.Subscribe<CommandStartedEvent>(e => _commands.Enqueue(
-                                                       new RecordedCommand(e.CommandName, e.Command.DeepClone().AsBsonDocument, e.DatabaseNamespace.DatabaseName)));
+            builder.Subscribe<CommandStartedEvent>(e =>
+            {
+                var command = new RecordedCommand(e.CommandName, e.Command.DeepClone().AsBsonDocument, e.DatabaseNamespace.DatabaseName);
+                _commands.Enqueue(command);
+                CommandStarted?.Invoke(command);
+            });
 
     /// <summary>
     /// Forgets the commands recorded so far.

@@ -4,12 +4,14 @@ namespace Chaos.Mongo.GridFS;
 
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
+using MongoDB.Bson.IO;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
 /// <summary>
 /// The GridFS bucket implementation on top of <see cref="IMongoCollection{TDocument}"/>.
 /// </summary>
-internal class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadata, TFileId>
+internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadata, TFileId>
     where TMetadata : class
     where TFileId : notnull
 {
@@ -26,6 +28,15 @@ internal class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadata, TFile
         BucketName = options.BucketName;
         Files = context.Database.GetCollection<GridFSFile<TMetadata, TFileId>>($"{options.BucketName}{GridFSWireFormat.FilesCollectionSuffix}", settings);
         Chunks = context.Database.GetCollection<GridFSChunk<TFileId>>($"{options.BucketName}{GridFSWireFormat.ChunksCollectionSuffix}", settings);
+        var insertSettings = settings.Clone();
+        insertSettings.AssignIdOnInsert = false;
+        FilesForInsert = context.Database.GetCollection<GridFSFile<TMetadata, TFileId>>(options.BucketName + GridFSWireFormat.FilesCollectionSuffix,
+                                                                                        insertSettings);
+        DatabaseName = context.Database.DatabaseNamespace.DatabaseName;
+
+        var fileClassMap = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
+        IdSerializer = fileClassMap.IdMemberMap.GetSerializer();
+        MetadataSerializer = fileClassMap.GetMemberMap(nameof(GridFSFile<TMetadata, TFileId>.Metadata)).GetSerializer();
         _indexes = new GridFSIndexes(context.Database, options.BucketName, settings, context.IndexCache, context.Logger);
     }
 
@@ -36,6 +47,67 @@ internal class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadata, TFile
     internal IMongoCollection<GridFSChunk<TFileId>> Chunks { get; }
 
     internal GridFSBucketContext Context { get; }
+
+    internal String DatabaseName { get; }
+
+    /// <summary>
+    /// Gets the files collection for inserts, which writes the ID as given, even when it holds a default value.
+    /// </summary>
+    internal IMongoCollection<GridFSFile<TMetadata, TFileId>> FilesForInsert { get; }
+
+    /// <summary>
+    /// Gets the serializer of the file ID, which <c>_id</c> and <c>files_id</c> share.
+    /// </summary>
+    internal IBsonSerializer IdSerializer { get; }
+
+    private IBsonSerializer MetadataSerializer { get; }
+
+    /// <summary>
+    /// Creates a filter on <paramref name="elementName"/> that matches <paramref name="id"/> with <c>$eq</c>, so an ID
+    /// such as a regular expression is compared as a value and never as a query operator.
+    /// </summary>
+    internal FilterDefinition<TDocument> CreateIdFilter<TDocument>(String elementName, TFileId id)
+        => new BsonDocumentFilterDefinition<TDocument>(new BsonDocument(elementName, new BsonDocument("$eq", SerializeValue(IdSerializer, id))));
+
+    /// <summary>
+    /// Throws when a write outside a transaction would use an unacknowledged write concern, because duplicate-key and
+    /// not-found outcomes cannot be reported without acknowledgement. Inside a transaction the transaction's write
+    /// concern applies, which is always acknowledged.
+    /// </summary>
+    internal void EnsureAcknowledgedWriteConcern(IClientSessionHandle? session)
+    {
+        if (session?.IsInTransaction == true || Chunks.Settings.WriteConcern.IsAcknowledged)
+            return;
+
+        throw new InvalidOperationException(
+            $"The GridFS bucket '{BucketName}' uses an unacknowledged write concern. GridFS writes outside a transaction need an acknowledged write concern.");
+    }
+
+    /// <summary>
+    /// Throws when <paramref name="metadata"/> does not serialize to a BSON document.
+    /// </summary>
+    internal void ValidateMetadata(TMetadata? metadata, String parameterName)
+    {
+        if (metadata is null)
+            return;
+
+        if (SerializeValue(MetadataSerializer, metadata) is not BsonDocument)
+            throw new ArgumentException($"The metadata of a GridFS file must serialize to a BSON document, but '{metadata.GetType().FullName}' does not.", parameterName);
+    }
+
+    private static BsonValue SerializeValue(IBsonSerializer serializer, Object value)
+    {
+        var wrapper = new BsonDocument();
+        using (var writer = new BsonDocumentWriter(wrapper))
+        {
+            writer.WriteStartDocument();
+            writer.WriteName("value");
+            serializer.Serialize(BsonSerializationContext.CreateRoot(writer), value);
+            writer.WriteEndDocument();
+        }
+
+        return wrapper["value"];
+    }
 
     public Task EnsureIndexesAsync(CancellationToken cancellationToken = default) => _indexes.EnsureAsync(cancellationToken);
 }
@@ -48,6 +120,26 @@ internal sealed class GridFSBucket<TMetadata> : GridFSBucket<TMetadata, ObjectId
 {
     public GridFSBucket(GridFSBucketContext context)
         : base(context) { }
+
+    public async Task<GridFSUploadStream<TMetadata, ObjectId>> OpenUploadStreamAsync(String filename,
+                                                                                     GridFSUploadOptions<TMetadata>? options = null,
+                                                                                     IClientSessionHandle? session = null,
+                                                                                     CancellationToken cancellationToken = default)
+        => await OpenUploadStreamCoreAsync(ObjectId.GenerateNewId(), true, filename, options, session, cancellationToken).ConfigureAwait(false);
+
+    public Task<GridFSFile<TMetadata, ObjectId>> UploadFromBytesAsync(String filename,
+                                                                      ReadOnlyMemory<Byte> content,
+                                                                      GridFSUploadOptions<TMetadata>? options = null,
+                                                                      IClientSessionHandle? session = null,
+                                                                      CancellationToken cancellationToken = default)
+        => UploadFromBytesCoreAsync(ObjectId.GenerateNewId(), true, filename, content, options, session, cancellationToken);
+
+    public Task<GridFSFile<TMetadata, ObjectId>> UploadFromStreamAsync(String filename,
+                                                                       Stream source,
+                                                                       GridFSUploadOptions<TMetadata>? options = null,
+                                                                       IClientSessionHandle? session = null,
+                                                                       CancellationToken cancellationToken = default)
+        => UploadFromStreamCoreAsync(ObjectId.GenerateNewId(), true, filename, source, options, session, cancellationToken);
 }
 
 /// <summary>
