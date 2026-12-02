@@ -461,7 +461,7 @@ public class GridFSUploadStreamStateIntegrationTests
             await stream.WriteAsync(GridFSUploads.Content(17 * ChunkSize));
         };
 
-        (await act.Should().ThrowAsync<MongoBulkWriteException>()).Which.WriteErrors.Should().Contain(e => e.Category == ServerErrorCategory.DuplicateKey);
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*already has a file with the ID {id}*");
         (await GridFSUploadTransactionIntegrationTests.DownloadAsync(database, id)).Should().Equal(content);
         (await bucket.Files.Find(f => f.Id == id).SingleAsync()).Filename.Should().Be("original.bin");
     }

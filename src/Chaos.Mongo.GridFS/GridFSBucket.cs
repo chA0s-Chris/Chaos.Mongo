@@ -32,7 +32,7 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         insertSettings.AssignIdOnInsert = false;
         FilesForInsert = context.Database.GetCollection<BsonDocument>($"{options.BucketName}{GridFSWireFormat.FilesCollectionSuffix}", insertSettings);
         DatabaseName = context.Database.DatabaseNamespace.DatabaseName;
-        FilesOnPrimary = Files.WithReadPreference(ReadPreference.Primary);
+        FilesOnPrimary = Files.WithReadPreference(ReadPreference.Primary).WithReadConcern(ReadConcern.Local);
 
         var fileClassMap = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
         IdSerializer = fileClassMap.IdMemberMap.GetSerializer();
@@ -56,7 +56,9 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
     internal IMongoCollection<BsonDocument> FilesForInsert { get; }
 
     /// <summary>
-    /// Gets the files collection with a primary read preference, for reads that must see the latest writes.
+    /// Gets the files collection with a primary read preference and the local read concern, for reads that must see the
+    /// latest acknowledged writes, even on a bucket with a majority read concern. Inside a transaction, the
+    /// transaction's read concern applies instead.
     /// </summary>
     internal IMongoCollection<GridFSFile<TMetadata, TFileId>> FilesOnPrimary { get; }
 
@@ -135,8 +137,8 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
                                       cancellationToken);
 
     /// <summary>
-    /// Returns whether a files document with <paramref name="id"/> exists, reading from the primary or in the caller's
-    /// transaction.
+    /// Returns whether a files document with <paramref name="id"/> exists, reading from the primary with the local read
+    /// concern, or in the caller's transaction.
     /// </summary>
     internal async Task<Boolean> FileExistsAsync(TFileId id, IClientSessionHandle? session, CancellationToken cancellationToken)
     {

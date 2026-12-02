@@ -131,6 +131,25 @@ public class GridFSLazyIndexesIntegrationTests
     }
 
     [Test]
+    public async Task Upload_CallerIdOnABucketWithMajorityReadConcern_ChecksTheExistingFileWithTheLocalReadConcern()
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyLocalRead");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)
+                                                                                                                  .WithReadConcern(ReadConcern.Majority)),
+                                                                    recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await bucket.EnsureIndexesAsync();
+        recorder.Clear();
+
+        await bucket.UploadFromBytesAsync(ObjectId.GenerateNewId(), "a.bin", GridFSUploads.Content(ChunkSize));
+
+        var find = recorder.For("find", "bucket.files").Should().ContainSingle().Subject.Command;
+        find["readConcern"]["level"].AsString.Should().Be("local");
+    }
+
+    [Test]
     public async Task Upload_CallerIdWithoutAUniqueChunksIndex_ThrowsBeforeWritingWhileAGeneratedIdSucceeds([Values] UploadMethod method)
     {
         var databaseName = TestDatabases.NewName("GridFSLazyNoUnique");

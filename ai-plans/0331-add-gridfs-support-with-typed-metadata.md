@@ -365,7 +365,7 @@ services.AddMongo(...)
   - A clean-up failure never replaces the source stream's error.
 - **Caller-supplied IDs.** An upload with a caller-supplied ID needs two checks before its first chunk:
   - **Index check.** It requires a non-partial unique chunks index, confirmed from the index cache. On a cache miss, it runs a read-only `listIndexes` outside the session, even when automatic index creation is off, and caches the result under the generation rule. Without that index it throws `InvalidOperationException` before writing.
-  - **Existing file check.** It reads from the primary, or in the caller's transaction, whether a files document with that ID exists, and throws `InvalidOperationException` if one does. This also catches stored zero-length files, which have no chunk 0. A concurrent upload with the same ID can still race between this check and the files insert; the unique index catches that race unless the existing file is empty.
+  - **Existing file check.** It reads from the primary with the local read concern, or in the caller's transaction, whether a files document with that ID exists, and throws `InvalidOperationException` if one does. This also catches stored zero-length files, which have no chunk 0. A concurrent upload with the same ID can still race between this check and the files insert; the unique index catches that race unless the existing file is empty.
 
   Generated `ObjectId`s cannot collide.
 
@@ -374,7 +374,7 @@ services.AddMongo(...)
 - **Required indexes.** `{ filename: 1, uploadDate: 1 }` on the files collection and a unique `{ files_id: 1, n: 1 }` on the chunks collection. Missing ones are created under the names `filename_1_uploadDate_1` and `files_id_1_n_1` with the simple collation, so they match how IDs are compared even on collections with another default collation. They use the bucket's write concern when that is acknowledged, and `WriteConcern.Acknowledged` otherwise.
 - **Matching existing indexes.** Existing indexes are matched by their keys after `listIndexes`, comparing key values numerically. All matching chunks indexes are evaluated. A committed, non-partial unique index confirms uniqueness. On standalone servers, sharded and load-balanced deployments, with Stable API strict mode, and in the `local` database, GridFS lists indexes with the driver's managed cursor and verifies readiness with a query hint. Caller-supplied IDs on those paths require a visible matching unique index because a hidden index cannot be hinted. The readiness hint can require `find` access on the chunks collection. A matching unique index build is checked again on the next use until it commits or fails. Matching indexes that are non-unique or partial are kept. `MongoIndexManagerExtensions.CreateOneOrUpdateAsync` is not used, because it drops and recreates conflicting indexes.
 - **Cache.** A DI singleton per service provider, keyed by database and bucket name, records the checked buckets and whether a non-partial unique chunks index exists.
-  - Each entry carries a generation. A result is recorded only if the generation is unchanged since the check started.
+  - Each entry carries a generation. A result is recorded only if the generation is unchanged since the check started. `EnsureIndexesAsync` also raises the generation when it records, so a lazy check that overlaps it cannot replace its result.
   - `DropAsync` raises the generation before and after dropping.
   - A failed check raises its error and is not cached.
 - **Lazy check.** It runs before the first upload or replace while the cache has no valid entry, and never before reads, renames or deletes.
@@ -409,7 +409,7 @@ services.AddMongo(...)
 ### Management
 
 - **Delete.** `DeleteAsync` deletes the files document first, then the chunks. When the files document is not found, it throws without touching any chunks, because they could belong to an upload in progress.
-- **Orphaned chunks.** `DeleteOrphanedChunksAsync` checks for a files document with that ID: on the primary outside a transaction, and through the transaction's view inside one. Only when none exists does it delete the chunks by `files_id` with `$eq` and return how many it deleted.
+- **Orphaned chunks.** `DeleteOrphanedChunksAsync` checks for a files document with that ID: on the primary with the local read concern outside a transaction, and through the transaction's view inside one. Only when none exists does it delete the chunks by `files_id` with `$eq` and return how many it deleted.
   - It is documented as unsafe while an upload with the same ID is running.
   - Callers that need to recover orphans supply their own `ObjectId` or use an upload stream's `Id`.
 - **Drop.** `DropAsync` drops the files collection before the chunks collection. It rejects a session that is in a transaction.

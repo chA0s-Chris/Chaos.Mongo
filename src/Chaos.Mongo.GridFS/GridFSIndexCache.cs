@@ -71,6 +71,25 @@ internal sealed class GridFSIndexCache
         }
     }
 
+    /// <summary>
+    /// Records <paramref name="state"/> and raises the generation if the generation still equals
+    /// <paramref name="generation"/>, so no check that started earlier can record its older result afterwards.
+    /// </summary>
+    /// <returns><c>true</c> when the state was recorded.</returns>
+    public Boolean TryRecordAndSupersede(String databaseName, String bucketName, Int64 generation, GridFSIndexState state)
+    {
+        var entry = GetEntry(databaseName, bucketName);
+        lock (entry)
+        {
+            if (entry.Generation != generation)
+                return false;
+
+            entry.Generation++;
+            entry.State = state;
+            return true;
+        }
+    }
+
     private Entry GetEntry(String databaseName, String bucketName)
         => _entries.GetOrAdd((databaseName, bucketName), static _ => new Entry());
 

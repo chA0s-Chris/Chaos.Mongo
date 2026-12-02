@@ -60,13 +60,14 @@ internal sealed class GridFSIndexes
     }
 
     /// <summary>
-    /// Creates the missing indexes regardless of the documents in the bucket and records the result in the cache.
+    /// Creates the missing indexes regardless of the documents in the bucket and records the result in the cache. The
+    /// result supersedes every lazy check that is still running, so an older observation cannot replace it.
     /// </summary>
     public async Task<GridFSIndexState> EnsureAsync(CancellationToken cancellationToken)
     {
         var generation = _cache.GetGeneration(_databaseName, _bucketName);
         var result = await CheckAsync(true, null, cancellationToken).ConfigureAwait(false);
-        _cache.TryRecord(_databaseName, _bucketName, generation, result.State);
+        _cache.TryRecordAndSupersede(_databaseName, _bucketName, generation, result.State);
         return result.State;
     }
 
