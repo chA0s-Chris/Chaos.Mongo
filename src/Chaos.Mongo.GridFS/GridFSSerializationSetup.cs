@@ -66,17 +66,12 @@ internal static class GridFSSerializationSetup
             : serializer;
     }
 
+    /// <summary>
+    /// Returns whether both serializers write the same BSON. The driver's serializers compare their configuration, such as
+    /// the representation, in <see cref="Object.Equals(Object)"/>.
+    /// </summary>
     private static Boolean AreEquivalent(IBsonSerializer expected, IBsonSerializer actual)
-    {
-        if (ReferenceEquals(expected, actual))
-            return true;
-
-        if (expected.GetType() != actual.GetType())
-            return false;
-
-        return expected is not GuidSerializer expectedGuid || (actual is GuidSerializer actualGuid &&
-                                                               expectedGuid.GuidRepresentation == actualGuid.GuidRepresentation);
-    }
+        => ReferenceEquals(expected, actual) || expected.Equals(actual);
 
     private static void CheckIgnoreExtraElements(BsonClassMap classMap)
     {
@@ -95,12 +90,14 @@ internal static class GridFSSerializationSetup
         if (memberMap is null || !String.Equals(memberMap.ElementName, elementName, StringComparison.Ordinal) ||
             (pinned && memberMap.IgnoreIfDefault) ||
             (omittedWhenNull && !memberMap.IgnoreIfNull) ||
+            memberMap.ShouldSerializeMethod is not null ||
             (serializerMatches is not null && !serializerMatches(memberMap.GetSerializer())))
         {
             throw Mismatch(classMap.ClassType, $"member '{memberName}' must be mapped to the element '{elementName}'" +
-                                               (pinned ? " with IgnoreIfDefault disabled" : String.Empty) +
-                                               (omittedWhenNull ? " with IgnoreIfNull enabled" : String.Empty) +
-                                               (serializerMatches is null ? String.Empty : " and the GridFS serializer"));
+                                               (pinned ? " with IgnoreIfDefault disabled," : String.Empty) +
+                                               (omittedWhenNull ? " with IgnoreIfNull enabled," : String.Empty) +
+                                               " without a ShouldSerialize method" +
+                                               (serializerMatches is null ? String.Empty : " and with the GridFS serializer"));
         }
     }
 
@@ -115,7 +112,8 @@ internal static class GridFSSerializationSetup
         {
             var existing = BsonClassMap.LookupClassMap(typeof(GridFSChunk<TFileId>));
             CheckIgnoreExtraElements(existing);
-            CheckMember(existing, nameof(GridFSChunk<TFileId>.Id), GridFSWireFormat.IdElement, true, s => s is ObjectIdSerializer);
+            CheckMember(existing, nameof(GridFSChunk<TFileId>.Id), GridFSWireFormat.IdElement, true,
+                        s => s is ObjectIdSerializer { Representation: BsonType.ObjectId });
             CheckMember(existing, nameof(GridFSChunk<TFileId>.FilesId), GridFSWireFormat.ChunkFilesIdElement, true, s => AreEquivalent(idSerializer, s));
             CheckMember(existing, nameof(GridFSChunk<TFileId>.N), GridFSWireFormat.ChunkNumberElement, true,
                         s => s is Int32Serializer { Representation: BsonType.Int32 });
@@ -144,7 +142,13 @@ internal static class GridFSSerializationSetup
         {
             var existing = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
             CheckIgnoreExtraElements(existing);
-            CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Id), GridFSWireFormat.IdElement, true, null);
+
+            // Buckets with other metadata types share the chunks class map, so the ID must use its files_id serializer.
+            var filesIdSerializer = BsonClassMap.IsClassMapRegistered(typeof(GridFSChunk<TFileId>))
+                ? BsonClassMap.LookupClassMap(typeof(GridFSChunk<TFileId>)).GetMemberMap(nameof(GridFSChunk<TFileId>.FilesId))?.GetSerializer()
+                : null;
+            CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Id), GridFSWireFormat.IdElement, true,
+                        filesIdSerializer is null ? null : s => AreEquivalent(filesIdSerializer, s));
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Filename), GridFSWireFormat.FileFilenameElement, false,
                         s => s is StringSerializer { Representation: BsonType.String }, true);
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Length), GridFSWireFormat.FileLengthElement, true,

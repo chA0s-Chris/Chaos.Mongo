@@ -22,6 +22,7 @@ Register GridFS and a bucket:
 ```csharp
 using Chaos.Mongo;
 using Chaos.Mongo.GridFS;
+using MongoDB.Bson;
 
 public sealed class InvoiceAttachment
 {

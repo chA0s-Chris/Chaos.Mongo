@@ -67,6 +67,25 @@ public class GridFSSerializationSetupTests
     }
 
     [Test]
+    public void GetBucket_ChunkClassMapWithStringObjectIds_ThrowsInvalidOperationException()
+    {
+        BsonClassMap.RegisterClassMap<GridFSChunk<UInt16>>(cm =>
+        {
+            cm.SetIgnoreExtraElements(true);
+            cm.MapIdMember(c => c.Id).SetElementName("_id").SetSerializer(new ObjectIdSerializer(BsonType.String));
+            cm.MapMember(c => c.FilesId).SetElementName("files_id");
+            cm.MapMember(c => c.N).SetElementName("n").SetSerializer(new Int32Serializer());
+            cm.MapMember(c => c.Data).SetElementName("data").SetSerializer(new ByteArraySerializer());
+        });
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
+
+        var act = () => provider.GetBucket<TestMetadata, UInt16>("strings");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{typeof(GridFSChunk<UInt16>).FullName}*'Id'*'_id'*serializer*");
+    }
+
+    [Test]
     public void GetBucket_FileClassMapThatKeepsExtraElements_ThrowsInvalidOperationException()
     {
         RegisterFileClassMap<ExtraElementsMetadata>(cm => cm.SetIgnoreExtraElements(false));
@@ -83,6 +102,16 @@ public class GridFSSerializationSetupTests
     }
 
     [Test]
+    public void GetBucket_FileClassMapWithIdSerializerOfOtherBuckets_ThrowsInvalidOperationException()
+    {
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        _ = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>("objectIds");
+        RegisterFileClassMap<StringIdMetadata>(cm => cm.IdMemberMap.SetSerializer(new ObjectIdSerializer(BsonType.String)));
+
+        AssertResolutionThrows<StringIdMetadata>("*'Id'*'_id'*serializer*");
+    }
+
+    [Test]
     public void GetBucket_FileClassMapWithOtherElementName_ThrowsInvalidOperationException()
     {
         RegisterFileClassMap<ElementNameMetadata>(cm => cm.GetMemberMap(f => f.Length).SetElementName("size"));
@@ -96,6 +125,15 @@ public class GridFSSerializationSetupTests
         RegisterFileClassMap<SerializerMetadata>(cm => cm.GetMemberMap(f => f.UploadDateUtc).SetSerializer(new DateTimeSerializer(DateTimeKind.Local)));
 
         AssertResolutionThrows<SerializerMetadata>("*'UploadDateUtc'*'uploadDate'*serializer*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapWithShouldSerializeMethod_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<ShouldSerializeMetadata>(cm => cm.GetMemberMap(f => f.Length)
+                                                              .SetShouldSerializeMethod(f => ((GridFSFile<ShouldSerializeMetadata, ObjectId>)f).Length != 0));
+
+        AssertResolutionThrows<ShouldSerializeMetadata>("*'Length'*'length'*ShouldSerialize*");
     }
 
     [Test]
@@ -289,6 +327,10 @@ public sealed class NullFilenameMetadata;
 public sealed class NullMetadataMetadata;
 
 public sealed class SerializerMetadata;
+
+public sealed class ShouldSerializeMetadata;
+
+public sealed class StringIdMetadata;
 
 /// <summary>
 /// Renames every member to its upper-case name, so tests can tell the application's element names from GridFS's.
