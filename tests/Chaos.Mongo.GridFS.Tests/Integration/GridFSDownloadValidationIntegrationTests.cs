@@ -1,0 +1,283 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS.Tests.Integration;
+
+using Chaos.Mongo.TestSupport;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using NUnit.Framework;
+
+public enum Corruption
+{
+    MissingLength,
+    FractionalLength,
+    NegativeLength,
+    StringLength,
+    MissingChunkSize,
+    FractionalChunkSize,
+    ZeroChunkSize,
+    ChunkSizeAboveInt32,
+    TooManyChunks,
+    StringData,
+    MissingChunk,
+    ExtraChunk,
+    DuplicateChunk,
+    StringChunkNumber,
+    ShortChunk,
+    LongLastChunk
+}
+
+public enum ChangedField
+{
+    UploadDate,
+    Length,
+    ChunkSize
+}
+
+[Category("Integration")]
+public class GridFSDownloadValidationIntegrationTests
+{
+    private const Int32 ChunkSize = 1024;
+    private String _connectionString = null!;
+
+    [OneTimeSetUp]
+    public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
+
+    [Test]
+    public async Task Download_CorruptFile_ThrowsGridFSCorruptFileException([Values] DownloadMethod method, [Values] Corruption corruption)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadCorrupt");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var id = ObjectId.GenerateNewId();
+        var content = GridFSUploads.Content(10);
+        var files = GridFSDownloadIntegrationTests.FilesDocument(id, 10, 4);
+        var chunks = new List<BsonDocument>
+        {
+            GridFSDownloadIntegrationTests.Chunk(id, 0, content[..4]),
+            GridFSDownloadIntegrationTests.Chunk(id, 1, content[4..8]),
+            GridFSDownloadIntegrationTests.Chunk(id, 2, content[8..])
+        };
+        Corrupt(files, chunks, corruption, id);
+        await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(files);
+        await database.GetCollection<BsonDocument>("bucket.chunks").InsertManyAsync(chunks);
+
+        var act = () => GridFSDownloads.DownloadAsync(bucket, method, id);
+
+        await act.Should().ThrowAsync<GridFSCorruptFileException>().WithMessage($"The GridFS file {id} in bucket 'bucket' is corrupt: *");
+    }
+
+    [Test]
+    public async Task OpenDownloadStreamAsync_Stream_IsReadOnlySeekableAndExposesTheFile()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadStreamMembers");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(3 * ChunkSize), new GridFSUploadOptions<TestMetadata>
+        {
+            Metadata = new TestMetadata
+            {
+                Customer = "c"
+            }
+        });
+
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id);
+
+        stream.File.Should().BeEquivalentTo(file);
+        stream.CanRead.Should().BeTrue();
+        stream.CanSeek.Should().BeTrue();
+        stream.CanWrite.Should().BeFalse();
+        stream.Length.Should().Be(3 * ChunkSize);
+        stream.Invoking(s => s.Read(new Byte[1], 0, 1)).Should().Throw<NotSupportedException>();
+        stream.Invoking(s => s.Read(new Byte[1].AsSpan())).Should().Throw<NotSupportedException>();
+        stream.Invoking(s => s.ReadByte()).Should().Throw<NotSupportedException>();
+        stream.Invoking(s => s.Write([1], 0, 1)).Should().Throw<NotSupportedException>();
+        stream.Invoking(s => s.SetLength(1)).Should().Throw<NotSupportedException>();
+        stream.Invoking(s => s.Seek(-1, SeekOrigin.Begin)).Should().Throw<IOException>();
+        stream.Invoking(s => s.Flush()).Should().NotThrow();
+        await stream.Invoking(s => s.FlushAsync()).Should().NotThrowAsync();
+        stream.Seek(10, SeekOrigin.Begin).Should().Be(10);
+        stream.Position.Should().Be(10);
+    }
+
+    [Test]
+    public async Task OpenDownloadStreamAsync_ReadsAfterSeeks_ReturnTheCorrectBytes()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadStreamSeek");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content((40 * ChunkSize) + 17);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id);
+
+        await AssertReadAsync(stream, content, 1500);
+        stream.Seek((30 * ChunkSize) + 3, SeekOrigin.Begin);
+        await AssertReadAsync(stream, content, 2000);
+        stream.Seek(-2500, SeekOrigin.Current);
+        await AssertReadAsync(stream, content, 700);
+        stream.Seek(-10, SeekOrigin.End);
+        await AssertReadAsync(stream, content, 100);
+        stream.Position = 5;
+        (await GridFSDownloads.ReadToEndAsync(stream)).Should().Equal(content[5..]);
+        stream.Seek(10, SeekOrigin.End);
+        (await stream.ReadAsync(new Byte[10])).Should().Be(0);
+    }
+
+    [Test]
+    public async Task OpenDownloadStreamAsync_SeekPastAMissingChunk_ReadsLaterChunksAndThrowsThroughTheMissingOne()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadStreamMissing");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content((5 * ChunkSize) + 9);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        await serviceProvider.GetRequiredService<IMongoHelper>().Database.GetCollection<BsonDocument>("bucket.chunks")
+                             .DeleteOneAsync(new BsonDocument
+                             {
+                                 { "files_id", file.Id },
+                                 { "n", 2 }
+                             });
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id);
+
+        stream.Seek(3 * ChunkSize, SeekOrigin.Begin);
+        (await GridFSDownloads.ReadToEndAsync(stream)).Should().Equal(content[(3 * ChunkSize)..]);
+        stream.Seek(ChunkSize, SeekOrigin.Begin);
+        var act = stream.Invoking(GridFSDownloads.ReadToEndAsync);
+
+        await act.Should().ThrowAsync<GridFSCorruptFileException>().WithMessage("*chunk 2 is missing*");
+    }
+
+    [Test]
+    public async Task Download_FileChangedBetweenChunkBatches_ThrowsGridFSFileChangedException([Values] DownloadMethod method, [Values] ChangedField field)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadChanged");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(40 * ChunkSize));
+        var update = field switch
+        {
+            ChangedField.UploadDate => Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(f => f.UploadDateUtc, file.UploadDateUtc.AddSeconds(1)),
+            ChangedField.Length => Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(f => f.Length, file.Length + 1),
+            _ => Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(f => f.ChunkSizeBytes, ChunkSize + 1)
+        };
+        var changes = 0;
+        ((GridFSBucket<TestMetadata, ObjectId>)bucket).BetweenDownloadBatchesHook = async token =>
+        {
+            if (changes++ == 0)
+                await bucket.Files.UpdateOneAsync(f => f.Id == file.Id, update, cancellationToken: token);
+        };
+
+        var act = () => GridFSDownloads.DownloadAsync(bucket, method, file.Id);
+
+        await act.Should().ThrowAsync<GridFSFileChangedException>().WithMessage($"*{file.Id}*was changed or deleted while it was read*");
+        changes.Should().BeGreaterThan(0);
+    }
+
+    [Test]
+    public async Task Download_InASnapshotSession_ReturnsTheOriginalBytesWhileTheFileChanges([Values] DownloadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadSnapshot");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(40 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var changes = 0;
+        ((GridFSBucket<TestMetadata, ObjectId>)bucket).BetweenDownloadBatchesHook = async token =>
+        {
+            if (changes++ > 0)
+                return;
+
+            await bucket.Files.UpdateOneAsync(f => f.Id == file.Id, Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(f => f.UploadDateUtc, DateTime.UtcNow),
+                                              cancellationToken: token);
+            await helper.Database.GetCollection<BsonDocument>("bucket.chunks")
+                        .UpdateManyAsync(new BsonDocument("files_id", file.Id),
+                                         new BsonDocument("$set", new BsonDocument("data", new BsonBinaryData(new Byte[ChunkSize]))),
+                                         cancellationToken: token);
+        };
+        using var session = await helper.Client.StartSessionAsync(new ClientSessionOptions
+        {
+            Snapshot = true
+        });
+
+        (await GridFSDownloads.DownloadAsync(bucket, method, file.Id, session)).Should().Equal(content);
+        changes.Should().BeGreaterThan(0);
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().OnlyContain(b => b == 0);
+    }
+
+    private static async Task AssertReadAsync(Stream stream, Byte[] content, Int32 count)
+    {
+        var start = (Int32)stream.Position;
+        var buffer = new Byte[count];
+        var total = 0;
+        Int32 read;
+        while (total < count && (read = await stream.ReadAsync(buffer.AsMemory(total))) > 0)
+            total += read;
+
+        buffer[..total].Should().Equal(content.Skip(start).Take(count));
+        stream.Position.Should().Be(start + total);
+    }
+
+    private static void Corrupt(BsonDocument files, List<BsonDocument> chunks, Corruption corruption, ObjectId id)
+    {
+        switch (corruption)
+        {
+            case Corruption.MissingLength:
+                files.Remove("length");
+                break;
+            case Corruption.FractionalLength:
+                files["length"] = 10.5;
+                break;
+            case Corruption.NegativeLength:
+                files["length"] = -1L;
+                break;
+            case Corruption.StringLength:
+                files["length"] = "10";
+                break;
+            case Corruption.MissingChunkSize:
+                files.Remove("chunkSize");
+                break;
+            case Corruption.FractionalChunkSize:
+                files["chunkSize"] = 4.5;
+                break;
+            case Corruption.ZeroChunkSize:
+                files["chunkSize"] = 0;
+                break;
+            case Corruption.ChunkSizeAboveInt32:
+                files["chunkSize"] = Int32.MaxValue + 1L;
+                break;
+            case Corruption.TooManyChunks:
+                files["length"] = Int32.MaxValue + 2L;
+                files["chunkSize"] = 1;
+                break;
+            case Corruption.StringData:
+                chunks[1]["data"] = "abcd";
+                break;
+            case Corruption.MissingChunk:
+                chunks.RemoveAt(1);
+                break;
+            case Corruption.ExtraChunk:
+                chunks.Add(GridFSDownloadIntegrationTests.Chunk(id, 3, [1]));
+                break;
+            case Corruption.DuplicateChunk:
+                chunks.Add(GridFSDownloadIntegrationTests.Chunk(id, 1, [1, 2, 3, 4]));
+                break;
+            case Corruption.StringChunkNumber:
+                chunks[1]["n"] = "1";
+                break;
+            case Corruption.ShortChunk:
+                chunks[1]["data"] = new BsonBinaryData([1, 2, 3]);
+                break;
+            default:
+                chunks[2]["data"] = new BsonBinaryData([1, 2, 3, 4]);
+                break;
+        }
+    }
+
+    private ServiceProvider CreateServices(String databaseName)
+        => GridFSTestServices.Create(_connectionString, databaseName,
+                                     gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)));
+}

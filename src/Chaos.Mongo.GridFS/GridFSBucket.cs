@@ -33,6 +33,8 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         FilesForInsert = context.Database.GetCollection<BsonDocument>($"{options.BucketName}{GridFSWireFormat.FilesCollectionSuffix}", insertSettings);
         DatabaseName = context.Database.DatabaseNamespace.DatabaseName;
         FilesOnPrimary = Files.WithReadPreference(ReadPreference.Primary).WithReadConcern(ReadConcern.Local);
+        FilesRaw = context.Database.GetCollection<BsonDocument>(options.BucketName + GridFSWireFormat.FilesCollectionSuffix, settings);
+        ChunksRaw = context.Database.GetCollection<BsonDocument>(options.BucketName + GridFSWireFormat.ChunksCollectionSuffix, settings);
 
         var fileClassMap = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
         IdSerializer = fileClassMap.IdMemberMap.GetSerializer();
@@ -44,7 +46,17 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
 
     public IMongoCollection<GridFSFile<TMetadata, TFileId>> Files { get; }
 
+    /// <summary>
+    /// Gets or sets a hook that runs between two chunk batches of a download. Only tests set it.
+    /// </summary>
+    internal Func<CancellationToken, Task>? BetweenDownloadBatchesHook { get; set; }
+
     internal IMongoCollection<GridFSChunk<TFileId>> Chunks { get; }
+
+    /// <summary>
+    /// Gets the chunks collection with raw documents, so downloads can validate chunks before converting them.
+    /// </summary>
+    internal IMongoCollection<BsonDocument> ChunksRaw { get; }
 
     internal GridFSBucketContext Context { get; }
 
@@ -61,6 +73,11 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
     /// transaction's read concern applies instead.
     /// </summary>
     internal IMongoCollection<GridFSFile<TMetadata, TFileId>> FilesOnPrimary { get; }
+
+    /// <summary>
+    /// Gets the files collection with raw documents, so downloads can validate files documents before converting them.
+    /// </summary>
+    internal IMongoCollection<BsonDocument> FilesRaw { get; }
 
     /// <summary>
     /// Gets the serializer of the file ID, which <c>_id</c> and <c>files_id</c> share.

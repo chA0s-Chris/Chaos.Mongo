@@ -1,0 +1,361 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS.Tests.Integration;
+
+using Chaos.Mongo.TestSupport;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using MongoDB.Bson;
+using NUnit.Framework;
+using DriverGridFSBucket = MongoDB.Driver.GridFS.GridFSBucket;
+using DriverGridFSBucketOptions = MongoDB.Driver.GridFS.GridFSBucketOptions;
+using DriverGridFSUploadOptions = MongoDB.Driver.GridFS.GridFSUploadOptions;
+
+public enum LegacyFormat
+{
+    NoFilename,
+    Int32LengthAndChunkSize,
+    DoubleLengthAndChunkSize
+}
+
+[Category("Integration")]
+public class GridFSDownloadIntegrationTests
+{
+    private const Int32 ChunkSize = 1024;
+    private String _connectionString = null!;
+
+    [OneTimeSetUp]
+    public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
+
+    [Test]
+    public async Task Download_FileWrittenByThisPackage_ReturnsTheExactContent([Values] DownloadMethod method,
+                                                                               [Values(0, 3 * ChunkSize, (3 * ChunkSize) + 100)]
+                                                                               Int32 length,
+                                                                               [Values] Boolean byName)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadOwn");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(length);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+
+        var downloaded = byName
+            ? await GridFSDownloads.DownloadByNameAsync(bucket, method, "a.bin")
+            : await GridFSDownloads.DownloadAsync(bucket, method, file.Id);
+
+        downloaded.Should().Equal(content);
+    }
+
+    [Test]
+    public async Task Download_FileWrittenByTheDriver_ReturnsTheExactContent([Values] DownloadMethod method,
+                                                                             [Values(3 * ChunkSize, (3 * ChunkSize) + 100)]
+                                                                             Int32 length)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadDriver");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(length);
+        var driverBucket = new DriverGridFSBucket(serviceProvider.GetRequiredService<IMongoHelper>().Database, new DriverGridFSBucketOptions
+        {
+            BucketName = "bucket"
+        });
+        var id = await driverBucket.UploadFromBytesAsync("driver.bin", content, new DriverGridFSUploadOptions
+        {
+            ChunkSizeBytes = ChunkSize,
+            Metadata = new BsonDocument("Customer", "driver")
+        });
+
+        (await GridFSDownloads.DownloadAsync(bucket, method, id)).Should().Equal(content);
+        (await GridFSDownloads.DownloadByNameAsync(bucket, method, "driver.bin")).Should().Equal(content);
+        await using var stream = await bucket.OpenDownloadStreamAsync(id);
+        stream.File.Metadata!.Customer.Should().Be("driver");
+        stream.File.ChunkSizeBytes.Should().Be(ChunkSize);
+    }
+
+    [Test]
+    public async Task Download_FileWrittenByMongofilesPut_ReturnsTheExactContent([Values] DownloadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadMongofiles");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(2 * 255 * 1024);
+        var container = await MongoDbTestContainer.StartContainerAsync();
+        var localPath = $"/tmp/{databaseName}.bin";
+        await container.CopyAsync(content, localPath);
+
+        var result = await container.ExecAsync([
+            "sh", "-c",
+            $"mongofiles --quiet --username mongo --password mongo --authenticationDatabase admin --db {databaseName} --prefix bucket " +
+            $"put tool.bin --local {localPath} && rm {localPath}"
+        ]);
+
+        result.ExitCode.Should().Be(0, result.Stderr);
+        (await GridFSDownloads.DownloadByNameAsync(bucket, method, "tool.bin")).Should().Equal(content);
+    }
+
+    [Test]
+    public async Task DownloadToStreamAsync_LargeFile_WritesToTheDestinationBeforeFetchingTheLastBatch()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadInterleaving");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(64 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        await using var destination = new MemoryStream();
+        var writtenAtGetMores = new List<Int64>();
+        recorder.CommandStarted += command =>
+        {
+            if (command.Name == "getMore" && command.Command["collection"] == "bucket.chunks")
+                // ReSharper disable once AccessToDisposedClosure
+                writtenAtGetMores.Add(destination.Length);
+        };
+
+        await bucket.DownloadToStreamAsync(file.Id, destination);
+
+        destination.ToArray().Should().Equal(content);
+        // The three getMores fetch the batches after the first; a last one confirms that no extra chunk follows.
+        writtenAtGetMores.Take(3).Should().Equal(16L * ChunkSize, 32L * ChunkSize, 48L * ChunkSize);
+    }
+
+    [Test]
+    public async Task Download_ZeroLengthFile_ReturnsEmptyContentWithoutQueryingTheChunks([Values] DownloadMethod method,
+                                                                                          [Values] Boolean withAnEmptyChunk)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadZero");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var id = ObjectId.GenerateNewId();
+        await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(FilesDocument(id, 0, ChunkSize));
+        if (withAnEmptyChunk)
+            await database.GetCollection<BsonDocument>("bucket.chunks").InsertOneAsync(Chunk(id, 0, []));
+
+        recorder.Clear();
+
+        (await GridFSDownloads.DownloadAsync(bucket, method, id)).Should().BeEmpty();
+        recorder.Commands.Should().NotContain(c => c.Command.Contains(c.Name) && c.Command[c.Name] == "bucket.chunks");
+    }
+
+    [Test]
+    public async Task Download_LegacyFilesDocument_ReturnsTheExactContent([Values] DownloadMethod method, [Values] LegacyFormat format)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadLegacy");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var id = ObjectId.GenerateNewId();
+        var content = GridFSUploads.Content(10);
+        var files = FilesDocument(id, 10, 4);
+        switch (format)
+        {
+            case LegacyFormat.NoFilename:
+                files.Remove("filename");
+                break;
+            case LegacyFormat.Int32LengthAndChunkSize:
+                files["length"] = new BsonInt32(10);
+                break;
+            default:
+                files["length"] = new BsonDouble(10);
+                files["chunkSize"] = new BsonDouble(4);
+                break;
+        }
+
+        await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(files);
+        await database.GetCollection<BsonDocument>("bucket.chunks").InsertManyAsync([
+            Chunk(id, 0, content[..4]), Chunk(id, 1, content[4..8]), Chunk(id, 2, content[8..])
+        ]);
+
+        (await GridFSDownloads.DownloadAsync(bucket, method, id)).Should().Equal(content);
+        await using var stream = await bucket.OpenDownloadStreamAsync(id);
+        stream.File.Length.Should().Be(10);
+        stream.File.ChunkSizeBytes.Should().Be(4);
+        stream.File.Filename.Should().Be(format == LegacyFormat.NoFilename ? null : "legacy.bin");
+    }
+
+    [Test]
+    public async Task DownloadByName_Revisions_FollowTheSpecificationsNumbering([Values] DownloadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadRevisions");
+        var timeProvider = new FakeTimeProvider(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        await using var serviceProvider = CreateServices(databaseName, configureServices: services => services.AddSingleton<TimeProvider>(timeProvider));
+        IGridFSBucket<TestMetadata, ObjectId> bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var firstId = ObjectId.GenerateNewId();
+        var secondId = ObjectId.GenerateNewId();
+        await bucket.UploadFromBytesAsync(firstId, "report.pdf", new Byte[] { 0 });
+        // The second revision has the same upload date, so the ID decides.
+        await bucket.UploadFromBytesAsync(secondId, "report.pdf", new Byte[] { 1 });
+        timeProvider.Advance(TimeSpan.FromSeconds(1));
+        // The third revision has the smallest ID but the newest upload date.
+        await bucket.UploadFromBytesAsync(ObjectId.Empty, "report.pdf", new Byte[] { 2 });
+        await bucket.UploadFromBytesAsync(ObjectId.GenerateNewId(), "other.pdf", new Byte[] { 9 });
+
+        foreach (var (revision, expected) in new[]
+                 {
+                     (0, 0),
+                     (1, 1),
+                     (2, 2),
+                     (-1, 2),
+                     (-2, 1),
+                     (-3, 0)
+                 })
+            (await GridFSDownloads.DownloadByNameAsync(bucket, method, "report.pdf", revision)).Should().Equal([(Byte)expected], $"revision {revision}");
+
+        foreach (var revision in new[]
+                 {
+                     3,
+                     -4
+                 })
+        {
+            var missingRevision = () => GridFSDownloads.DownloadByNameAsync(bucket, method, "report.pdf", revision);
+            await missingRevision.Should().ThrowAsync<GridFSFileNotFoundException>().WithMessage($"*no revision {revision} of the file named 'report.pdf'*");
+        }
+
+        var unknown = () => GridFSDownloads.DownloadByNameAsync(bucket, method, "unknown.pdf");
+        await unknown.Should().ThrowAsync<GridFSFileNotFoundException>().WithMessage("*no file named 'unknown.pdf'*");
+    }
+
+    [Test]
+    public async Task Download_MissingFile_ThrowsGridFSFileNotFoundException([Values] DownloadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadMissing");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var id = ObjectId.GenerateNewId();
+
+        var act = () => GridFSDownloads.DownloadAsync(bucket, method, id);
+
+        await act.Should().ThrowAsync<GridFSFileNotFoundException>().WithMessage($"*no file with the ID {id}*");
+    }
+
+    [Test]
+    public async Task Download_RegularExpressionIdMatchingAStringId_ThrowsGridFSFileNotFoundException([Values] DownloadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadRegex");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("values");
+        var content = GridFSUploads.Content(10);
+        await bucket.UploadFromBytesAsync(new BsonString("abc"), "a.bin", content);
+
+        var act = () => GridFSDownloads.DownloadAsync(bucket, method, new BsonRegularExpression("^a"));
+
+        await act.Should().ThrowAsync<GridFSFileNotFoundException>();
+        (await GridFSDownloads.DownloadAsync(bucket, method, new BsonString("abc"))).Should().Equal(content);
+    }
+
+    [Test]
+    public async Task DownloadAsBytesAsync_FileLongerThanTheMaximumLength_ThrowsBeforeReadingChunks([Values] Boolean byName)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadMaximum");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(100));
+        recorder.Clear();
+
+        var act = () => byName ? bucket.DownloadAsBytesByNameAsync("a.bin", maximumLength: 99) : bucket.DownloadAsBytesAsync(file.Id, 99);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*100 bytes, more than the 99 bytes*");
+        recorder.For("find", "bucket.chunks").Should().BeEmpty();
+        (await bucket.DownloadAsBytesAsync(file.Id, 100)).Should().HaveCount(100);
+    }
+
+    [Test]
+    public async Task DownloadAsBytesAsync_FileLongerThanArrayMaxLength_ThrowsBeforeReadingChunks()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadArrayMax");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var id = ObjectId.GenerateNewId();
+        await serviceProvider.GetRequiredService<IMongoHelper>().Database.GetCollection<BsonDocument>("bucket.files")
+                             .InsertOneAsync(FilesDocument(id, Array.MaxLength + 1L, 255 * 1024));
+
+        var act = () => bucket.DownloadAsBytesAsync(id, Int64.MaxValue);
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage($"*more than the {Array.MaxLength} bytes*");
+        recorder.For("find", "bucket.chunks").Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task DownloadAsBytesAsync_NonPositiveMaximumLength_ThrowsBeforeAnyCommand([Values(0L, -1L)] Int64 maximumLength, [Values] Boolean byName)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadMaxInvalid");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+
+        var act = () => byName
+            ? bucket.DownloadAsBytesByNameAsync("a.bin", maximumLength: maximumLength)
+            : bucket.DownloadAsBytesAsync(ObjectId.GenerateNewId(), maximumLength);
+
+        (await act.Should().ThrowAsync<ArgumentOutOfRangeException>()).Which.ParamName.Should().Be("maximumLength");
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task Download_WithSession_UsesItForEveryRead([Values] DownloadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadSession");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(40 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        using var session = await helper.Client.StartSessionAsync();
+        var sessionId = session.ServerSession.Id;
+        recorder.Clear();
+
+        (await GridFSDownloads.DownloadAsync(bucket, method, file.Id, session)).Should().Equal(content);
+
+        var reads = recorder.Commands.Where(c => c.Name is "find" or "getMore").ToList();
+        reads.Should().HaveCountGreaterThan(3);
+        reads.Should().OnlyContain(c => c.Command["lsid"].Equals(sessionId));
+    }
+
+    [Test]
+    public async Task Download_InsideATransaction_SeesTheTransactionsUncommittedUpload([Values] DownloadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadTxn");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await bucket.EnsureIndexesAsync();
+        var content = GridFSUploads.Content((2 * ChunkSize) + 5);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+
+        var file = await bucket.UploadFromBytesAsync("a.bin", content, session: session);
+
+        (await GridFSDownloads.DownloadAsync(bucket, method, file.Id, session)).Should().Equal(content);
+        var outside = () => GridFSDownloads.DownloadAsync(bucket, method, file.Id);
+        await outside.Should().ThrowAsync<GridFSFileNotFoundException>();
+        await session.AbortTransactionAsync();
+    }
+
+    internal static BsonDocument Chunk(BsonValue filesId, BsonValue n, Byte[] data)
+        => new()
+        {
+            { "_id", ObjectId.GenerateNewId() },
+            { "files_id", filesId },
+            { "n", n },
+            { "data", new BsonBinaryData(data) }
+        };
+
+    internal static BsonDocument FilesDocument(BsonValue id, Int64 length, Int32 chunkSize)
+        => new()
+        {
+            { "_id", id },
+            { "length", length },
+            { "chunkSize", chunkSize },
+            { "uploadDate", new DateTime(2020, 1, 1, 0, 0, 0, DateTimeKind.Utc) },
+            { "filename", "legacy.bin" }
+        };
+
+    private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null, Action<IServiceCollection>? configureServices = null)
+        => GridFSTestServices.Create(_connectionString, databaseName,
+                                     gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder, configureServices);
+}

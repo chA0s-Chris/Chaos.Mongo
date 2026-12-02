@@ -110,26 +110,26 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 
 ### Layer 4: Download
 
-- [ ] `DownloadAsBytesAsync`, `DownloadToStreamAsync`, `OpenDownloadStreamAsync` and their by-name variants return the exact content of files written by this package, by the driver's `GridFSBucket` and by `mongofiles put` in the test container. This includes files whose length is an exact multiple of the chunk size.
-- [ ] `DownloadToStreamAsync` writes to its destination before it fetches the last batch of chunks.
-- [ ] Zero-length files download as empty content without querying the chunks collection, including files with one empty chunk written by older drivers.
-- [ ] Legacy files download correctly. This includes a files document without `filename`, and one whose `length` and `chunkSize` are integral `Int32` or `Double` values.
-- [ ] A full read throws `GridFSCorruptFileException` for every check in the validation table, including:
+- [x] `DownloadAsBytesAsync`, `DownloadToStreamAsync`, `OpenDownloadStreamAsync` and their by-name variants return the exact content of files written by this package, by the driver's `GridFSBucket` and by `mongofiles put` in the test container. This includes files whose length is an exact multiple of the chunk size.
+- [x] `DownloadToStreamAsync` writes to its destination before it fetches the last batch of chunks.
+- [x] Zero-length files download as empty content without querying the chunks collection, including files with one empty chunk written by older drivers.
+- [x] Legacy files download correctly. This includes a files document without `filename`, and one whose `length` and `chunkSize` are integral `Int32` or `Double` values.
+- [x] A full read throws `GridFSCorruptFileException` for every check in the validation table, including:
   - a missing, fractional or out-of-range `length` or `chunkSize`;
   - a chunk whose `data` is a string;
   - chunks out of order.
-- [ ] By-name downloads follow the specification's revision numbering. An unknown filename and a missing revision both throw `GridFSFileNotFoundException`, with distinct messages.
-- [ ] The download stream is read-only and seekable, exposes the `GridFSFile`, and its synchronous members behave as described under Synchronous stream members.
+- [x] By-name downloads follow the specification's revision numbering. An unknown filename and a missing revision both throw `GridFSFileNotFoundException`, with distinct messages.
+- [x] The download stream is read-only and seekable, exposes the `GridFSFile`, and its synchronous members behave as described under Synchronous stream members.
   - Reads after any seek return the correct bytes.
   - After a seek past a missing chunk, reading later chunks returns their bytes. Reading through the missing chunk throws `GridFSCorruptFileException`.
-- [ ] Full reads detect a changed file as described under Download and validation › Concurrent changes:
+- [x] Full reads detect a changed file as described under Download and validation › Concurrent changes:
   - a full download from the primary throws `GridFSFileChangedException` when `Files` changes the file's `uploadDate`, `length` or `chunkSize` between chunk batches;
   - a download in a snapshot session returns the original bytes.
-- [ ] `DownloadAsBytesAsync` throws before reading any chunks when the file is larger than `Array.MaxLength` or than the given maximum length.
-- [ ] A missing file throws `GridFSFileNotFoundException`. For a bucket whose `TFileId` is `BsonValue`, a download with a `BsonRegularExpression` ID whose pattern matches an existing file's string ID also throws `GridFSFileNotFoundException`.
-- [ ] With a session, downloads use it for every read. Inside a transaction, they see the transaction's uncommitted uploads.
-- [ ] Tests cover these behaviours.
-- [ ] On this branch, `bash ./build.sh PackCheck` passes, and `bash ./build.sh Test` passes on Primary, including the coverage gate.
+- [x] `DownloadAsBytesAsync` throws before reading any chunks when the file is larger than `Array.MaxLength` or than the given maximum length.
+- [x] A missing file throws `GridFSFileNotFoundException`. For a bucket whose `TFileId` is `BsonValue`, a download with a `BsonRegularExpression` ID whose pattern matches an existing file's string ID also throws `GridFSFileNotFoundException`.
+- [x] With a session, downloads use it for every read. Inside a transaction, they see the transaction's uncommitted uploads.
+- [x] Tests cover these behaviours.
+- [x] On this branch, `bash ./build.sh PackCheck` passes, and `bash ./build.sh Test` passes on Primary, including the coverage gate.
 
 ### Layer 5: Management
 

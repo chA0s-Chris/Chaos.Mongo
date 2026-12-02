@@ -31,6 +31,95 @@ public interface IGridFSBucket<TMetadata, TFileId>
     IMongoCollection<GridFSFile<TMetadata, TFileId>> Files { get; }
 
     /// <summary>
+    /// Downloads the file with the given ID into a new array.
+    /// </summary>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="maximumLength">
+    /// The largest file length to accept, or <c>null</c> for <see cref="Array.MaxLength"/>, which is also the upper limit.
+    /// </param>
+    /// <param name="session">The session for every read, or <c>null</c> to read without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The file's content.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maximumLength"/> is not positive.</exception>
+    /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
+    /// <exception cref="InvalidOperationException">The file is longer than the maximum length; no chunk is read.</exception>
+    /// <exception cref="GridFSCorruptFileException">The file fails validation.</exception>
+    /// <exception cref="GridFSFileChangedException">The file changed or was deleted while it was read.</exception>
+    Task<Byte[]> DownloadAsBytesAsync(TFileId id,
+                                      Int64? maximumLength = null,
+                                      IClientSessionHandle? session = null,
+                                      CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Downloads a revision of the files with the given name into a new array.
+    /// </summary>
+    /// <param name="filename">The file name.</param>
+    /// <param name="revision">
+    /// The revision, ordered by upload date and then ID: <c>0</c> is the oldest, <c>1</c> the second oldest, <c>-1</c>
+    /// the newest and <c>-2</c> the second newest.
+    /// </param>
+    /// <param name="maximumLength">
+    /// The largest file length to accept, or <c>null</c> for <see cref="Array.MaxLength"/>, which is also the upper limit.
+    /// </param>
+    /// <param name="session">The session for every read, or <c>null</c> to read without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The file's content.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="filename"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="maximumLength"/> is not positive.</exception>
+    /// <exception cref="GridFSFileNotFoundException">No file has the name, or the revision does not exist.</exception>
+    /// <exception cref="InvalidOperationException">The file is longer than the maximum length; no chunk is read.</exception>
+    /// <exception cref="GridFSCorruptFileException">The file fails validation.</exception>
+    /// <exception cref="GridFSFileChangedException">The file changed or was deleted while it was read.</exception>
+    Task<Byte[]> DownloadAsBytesByNameAsync(String filename,
+                                            Int32 revision = -1,
+                                            Int64? maximumLength = null,
+                                            IClientSessionHandle? session = null,
+                                            CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Downloads the file with the given ID to <paramref name="destination"/>, writing each batch of chunks before it
+    /// reads the next.
+    /// </summary>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="destination">The stream to write the content to.</param>
+    /// <param name="session">The session for every read, or <c>null</c> to read without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>A task that completes when the content is written.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="destination"/> is <c>null</c>.</exception>
+    /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
+    /// <exception cref="GridFSCorruptFileException">The file fails validation.</exception>
+    /// <exception cref="GridFSFileChangedException">The file changed or was deleted while it was read.</exception>
+    /// <remarks>
+    /// Content is written before the whole file is validated, so the destination may hold part of the file when an
+    /// exception is thrown. When a transaction is retried, the content is written again.
+    /// </remarks>
+    Task DownloadToStreamAsync(TFileId id,
+                               Stream destination,
+                               IClientSessionHandle? session = null,
+                               CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Downloads a revision of the files with the given name to <paramref name="destination"/>.
+    /// </summary>
+    /// <param name="filename">The file name.</param>
+    /// <param name="destination">The stream to write the content to.</param>
+    /// <param name="revision">The revision, as for <see cref="DownloadAsBytesByNameAsync"/>.</param>
+    /// <param name="session">The session for every read, or <c>null</c> to read without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>A task that completes when the content is written.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="filename"/> or <paramref name="destination"/> is <c>null</c>.</exception>
+    /// <exception cref="GridFSFileNotFoundException">No file has the name, or the revision does not exist.</exception>
+    /// <exception cref="GridFSCorruptFileException">The file fails validation.</exception>
+    /// <exception cref="GridFSFileChangedException">The file changed or was deleted while it was read.</exception>
+    /// <inheritdoc cref="DownloadToStreamAsync" path="/remarks"/>
+    Task DownloadToStreamByNameAsync(String filename,
+                                     Stream destination,
+                                     Int32 revision = -1,
+                                     IClientSessionHandle? session = null,
+                                     CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Creates the missing indexes of the bucket, regardless of the documents it holds: <c>{ filename: 1, uploadDate: 1 }</c>
     /// on the files collection and a unique <c>{ files_id: 1, n: 1 }</c> on the chunks collection. Existing indexes with
     /// the same keys count as present, whatever their names. Never runs in a caller's session.
@@ -42,6 +131,40 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// for example because a non-unique one already existed.
     /// </remarks>
     Task EnsureIndexesAsync(CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Opens a read-only, seekable stream over the file with the given ID.
+    /// </summary>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="session">
+    /// The session for every read of the stream, or <c>null</c> to read without one. The stream must not outlive it.
+    /// </param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The download stream.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
+    /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
+    /// <exception cref="GridFSCorruptFileException">The files document fails validation.</exception>
+    Task<GridFSDownloadStream<TMetadata, TFileId>> OpenDownloadStreamAsync(TFileId id,
+                                                                           IClientSessionHandle? session = null,
+                                                                           CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Opens a read-only, seekable stream over a revision of the files with the given name.
+    /// </summary>
+    /// <param name="filename">The file name.</param>
+    /// <param name="revision">The revision, as for <see cref="DownloadAsBytesByNameAsync"/>.</param>
+    /// <param name="session">
+    /// The session for every read of the stream, or <c>null</c> to read without one. The stream must not outlive it.
+    /// </param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The download stream.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="filename"/> is <c>null</c>.</exception>
+    /// <exception cref="GridFSFileNotFoundException">No file has the name, or the revision does not exist.</exception>
+    /// <exception cref="GridFSCorruptFileException">The files document fails validation.</exception>
+    Task<GridFSDownloadStream<TMetadata, TFileId>> OpenDownloadStreamByNameAsync(String filename,
+                                                                                 Int32 revision = -1,
+                                                                                 IClientSessionHandle? session = null,
+                                                                                 CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Opens a stream that uploads a file with the given ID. The file is stored when
