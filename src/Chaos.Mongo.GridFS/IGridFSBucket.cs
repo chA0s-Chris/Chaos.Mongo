@@ -144,6 +144,10 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
     /// <exception cref="GridFSCorruptFileException">The files document fails validation.</exception>
+    /// <remarks>
+    /// After a read throws <see cref="GridFSCorruptFileException"/> or <see cref="GridFSFileChangedException"/>, every later
+    /// read throws it again until the stream seeks to another position.
+    /// </remarks>
     Task<GridFSDownloadStream<TMetadata, TFileId>> OpenDownloadStreamAsync(TFileId id,
                                                                            IClientSessionHandle? session = null,
                                                                            CancellationToken cancellationToken = default);

@@ -4,6 +4,7 @@ namespace Chaos.Mongo.GridFS;
 
 using MongoDB.Bson;
 using MongoDB.Driver;
+using System.Runtime.ExceptionServices;
 
 /// <summary>
 /// The download stream of <see cref="GridFSBucket{TMetadata,TFileId}"/>. It reads chunks with a cursor whose batches
@@ -25,6 +26,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     private Boolean _cursorHasFetched;
     private Int64 _cursorNextChunkNumber;
     private Boolean _disposed;
+    private ExceptionDispatchInfo? _failure;
     private Boolean _isFullRead = true;
     private Int64 _position;
 
@@ -116,7 +118,10 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
             throw new IOException("A GridFS download stream cannot seek before its beginning.");
 
         if (position != _position)
+        {
             _isFullRead = false;
+            _failure = null;
+        }
 
         _position = position;
         return position;
@@ -300,9 +305,23 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
 
     private async Task<ReadOnlyMemory<Byte>> ReadChunkAtPositionAsync(CancellationToken cancellationToken)
     {
+        _failure?.Throw();
         var chunkNumber = _position / _stored.ChunkSizeBytes;
         var offset = (Int32)(_position % _stored.ChunkSizeBytes);
-        var data = await GetChunkAsync(chunkNumber, cancellationToken).ConfigureAwait(false);
+        Byte[] data;
+        try
+        {
+            data = await GetChunkAsync(chunkNumber, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception exception) when (exception is GridFSCorruptFileException or GridFSFileChangedException)
+        {
+            // The failed check may have consumed chunks from the cursor, so reading on could skip the corruption. Every
+            // later read throws again until a seek to another position, which also ends the full read.
+            DisposeCursor();
+            _failure = ExceptionDispatchInfo.Capture(exception);
+            throw;
+        }
+
         return data.AsMemory(offset);
     }
 }

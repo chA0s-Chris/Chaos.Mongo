@@ -194,6 +194,36 @@ public class GridFSDownloadValidationIntegrationTests
     }
 
     [Test]
+    public async Task OpenDownloadStreamAsync_ReadAgainAtADuplicateChunk_ThrowsAgainUntilASeek([Values(0, 1)] Int32 duplicate)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadRetryDuplicate");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var id = ObjectId.GenerateNewId();
+        var content = GridFSUploads.Content(10);
+        await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(GridFSDownloadIntegrationTests.FilesDocument(id, 10, 4));
+        await database.GetCollection<BsonDocument>("bucket.chunks").InsertManyAsync([
+            GridFSDownloadIntegrationTests.Chunk(id, 0, content[..4]),
+            GridFSDownloadIntegrationTests.Chunk(id, 1, content[4..8]),
+            GridFSDownloadIntegrationTests.Chunk(id, 2, content[8..]),
+            GridFSDownloadIntegrationTests.Chunk(id, duplicate, content[(4 * duplicate)..(4 * (duplicate + 1))])
+        ]);
+        await using var stream = await bucket.OpenDownloadStreamAsync(id);
+        for (var chunk = 0; chunk <= duplicate; chunk++)
+            (await stream.ReadAsync(new Byte[4])).Should().Be(4);
+
+        var expectedMessage = $"*chunk {duplicate} is out of order where chunk {duplicate + 1} was expected*";
+        await stream.Invoking(s => s.ReadAsync(new Byte[4]).AsTask()).Should().ThrowAsync<GridFSCorruptFileException>().WithMessage(expectedMessage);
+        await stream.Invoking(s => s.ReadAsync(new Byte[4]).AsTask()).Should().ThrowAsync<GridFSCorruptFileException>().WithMessage(expectedMessage);
+
+        stream.Seek(0, SeekOrigin.Begin);
+        var buffer = new Byte[4];
+        (await stream.ReadAsync(buffer)).Should().Be(4);
+        buffer.Should().Equal(content[..4]);
+    }
+
+    [Test]
     public async Task OpenDownloadStreamAsync_ReadAgainAfterTheFileChanged_ThrowsAgain()
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadRetryChanged");
