@@ -188,6 +188,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     public override async ValueTask WriteAsync(ReadOnlyMemory<Byte> buffer, CancellationToken cancellationToken = default)
     {
         EnsureWritable();
+        await AbortIfCancellationRequestedAsync(cancellationToken).ConfigureAwait(false);
         while (!buffer.IsEmpty)
         {
             var chunkBuffer = _chunkBuffer ??= new Byte[_chunkSizeBytes];

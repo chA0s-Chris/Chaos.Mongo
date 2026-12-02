@@ -176,6 +176,26 @@ public class GridFSUploadStreamStateIntegrationTests
     }
 
     [Test]
+    public async Task WriteAsync_CancelledTokenForLessThanAChunk_AbortsAndDeletesTheChunks()
+    {
+        var databaseName = TestDatabases.NewName("GridFSStreamWriteCancelled");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var stream = await bucket.OpenUploadStreamAsync("a.bin");
+        await stream.WriteAsync(GridFSUploads.Content(17 * ChunkSize));
+        recorder.Clear();
+
+        var act = () => stream.WriteAsync(new Byte[1], new CancellationToken(true)).AsTask();
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        AssertCleanUpCommand(recorder, new BsonObjectId(stream.Id));
+        await stream.Invoking(s => s.CompleteAsync()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*aborted*");
+        (await database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
+    }
+
+    [Test]
     public async Task UploadFromStreamAsync_SourceError_AbortsAndRaisesTheSourceError()
     {
         var databaseName = TestDatabases.NewName("GridFSStreamSourceError");
@@ -196,7 +216,7 @@ public class GridFSUploadStreamStateIntegrationTests
     }
 
     [Test]
-    public async Task AbortAsync_ExistingFileWithTheSameId_StaysByteIdentical()
+    public async Task WriteAsync_ExistingFileWithTheSameId_LeavesItByteIdentical()
     {
         var databaseName = TestDatabases.NewName("GridFSStreamExisting");
         await using var serviceProvider = CreateServices(databaseName);
@@ -211,10 +231,9 @@ public class GridFSUploadStreamStateIntegrationTests
         {
             await using var stream = await bucket.OpenUploadStreamAsync(id, "second.bin");
             await stream.WriteAsync(GridFSUploads.Content(17 * ChunkSize));
-            await stream.AbortAsync();
         };
 
-        await act.Should().ThrowAsync<Exception>();
+        (await act.Should().ThrowAsync<MongoBulkWriteException>()).Which.WriteErrors.Should().Contain(e => e.Category == ServerErrorCategory.DuplicateKey);
         (await GridFSUploadTransactionIntegrationTests.DownloadAsync(database, id)).Should().Equal(content);
         (await bucket.Files.Find(f => f.Id == id).SingleAsync()).Filename.Should().Be("original.bin");
     }
