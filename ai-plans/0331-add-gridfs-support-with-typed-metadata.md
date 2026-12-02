@@ -28,32 +28,32 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 
 ### Layer 1: Foundation
 
-- [ ] The new `Chaos.Mongo.GridFS` package builds, packs and is part of `Chaos.Mongo.slnx`.
+- [x] The new `Chaos.Mongo.GridFS` package builds, packs and is part of `Chaos.Mongo.slnx`.
   - Its minimal README contains registration, one upload and download example, and a link to `docs/gridfs.md`.
   - The new `Chaos.Mongo.GridFS.Tests` project is part of `Chaos.Mongo.slnx` and `tests/Tests.slnf` and runs its fixtures in parallel.
   - `tests/AGENTS.md` (parallel fixtures) and `CODESTYLE.md` (feature-package naming) name the new projects.
-- [ ] `MongoBuilder.WithGridFS(...)` registers the package and its buckets as described under Registration. Invalid registrations throw the exceptions listed there.
-- [ ] A registered bucket's read preference, read concern and write concern apply to both of its collections, and default to the database's settings. Unregistered buckets use the database's settings.
-- [ ] Buckets resolve as described under Registration:
+- [x] `MongoBuilder.WithGridFS(...)` registers the package and its buckets as described under Registration. Invalid registrations throw the exceptions listed there.
+- [x] A registered bucket's read preference, read concern and write concern apply to both of its collections, and default to the database's settings. Unregistered buckets use the database's settings.
+- [x] Buckets resolve as described under Registration:
   - `IGridFSBucket<TMetadata>` and `IGridFSBucket<TMetadata, ObjectId>` resolve to the same registered bucket;
   - the provider returns the same instance for both forms;
   - a registered name requested with other type arguments throws;
   - invalid names throw.
-- [ ] `Files` exposes the files collection as `IMongoCollection<GridFSFile<TMetadata, TFileId>>` with the wire format under Wire format. This holds even when the application registers a renaming convention and `IgnoreIfDefaultConvention(true)`:
+- [x] `Files` exposes the files collection as `IMongoCollection<GridFSFile<TMetadata, TFileId>>` with the wire format under Wire format. This holds even when the application registers a renaming convention and `IgnoreIfDefaultConvention(true)`:
   - zero-length files serialize with `length: 0`;
   - unmapped fields written by other drivers do not break reading.
-- [ ] Resolving a bucket whose files type already has a class map that does not match the pinned wire format throws `InvalidOperationException`. The message names the type and the field, and no database operation runs first.
-- [ ] `Guid` file IDs round-trip with the `GuidSerializer` handling under Wire format in all three cases:
+- [x] Resolving a bucket whose files type already has a class map that does not match the pinned wire format throws `InvalidOperationException`. The message names the type and the field, and no database operation runs first.
+- [x] `Guid` file IDs round-trip with the `GuidSerializer` handling under Wire format in all three cases:
   - no serializer is registered;
   - the application registered one;
   - the driver resolved a default before `WithGridFS`.
-- [ ] A typed filter and update on members of `Metadata` through `Files` reads and writes `metadata.<element>`, with and without a session.
-- [ ] `EnsureIndexesAsync` creates the indexes under Indexes, and so does the configurator of a registered bucket while automatic index creation is on. Both:
+- [x] A typed filter and update on members of `Metadata` through `Files` reads and writes `metadata.<element>`, with and without a session.
+- [x] `EnsureIndexesAsync` creates the indexes under Indexes, and so does the configurator of a registered bucket while automatic index creation is on. Both:
   - evaluate all matching chunks indexes, so the result does not depend on which index was created first;
   - record in the index cache whether a non-partial unique chunks index exists;
   - log a warning when none does.
-- [ ] Tests cover registration, resolution, the bucket settings, the files document mapping and index creation.
-- [ ] On this branch, `bash ./build.sh PackCheck` passes, and `bash ./build.sh Test` passes on Primary, including the coverage gate.
+- [x] Tests cover registration, resolution, the bucket settings, the files document mapping and index creation.
+- [x] On this branch, `bash ./build.sh PackCheck` passes, and `bash ./build.sh Test` passes on Primary, including the coverage gate.
 
 ### Layer 2: Upload
 

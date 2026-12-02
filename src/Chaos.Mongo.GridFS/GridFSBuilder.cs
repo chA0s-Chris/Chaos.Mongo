@@ -1,0 +1,91 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS;
+
+using MongoDB.Bson;
+using System.Collections.Immutable;
+
+/// <summary>
+/// Configures GridFS: the global settings and the registered buckets.
+/// </summary>
+public sealed class GridFSBuilder
+{
+    private readonly Dictionary<String, GridFSBucketRegistration> _buckets = new(StringComparer.Ordinal);
+    private Boolean _automaticIndexCreation = true;
+
+    internal GridFSBuilder() { }
+
+    /// <summary>
+    /// Sets whether indexes are created automatically. Defaults to <c>true</c>. Registered buckets can override it;
+    /// unregistered buckets follow it.
+    /// </summary>
+    /// <param name="enabled">Whether indexes are created automatically.</param>
+    /// <returns>This builder instance for method chaining.</returns>
+    /// <remarks>
+    /// With automatic creation turned off, missing indexes are the application's responsibility, for example through
+    /// <see cref="IGridFSBucket{TMetadata,TFileId}.EnsureIndexesAsync"/> in a configurator or a migration.
+    /// </remarks>
+    public GridFSBuilder WithAutomaticIndexCreation(Boolean enabled)
+    {
+        _automaticIndexCreation = enabled;
+        return this;
+    }
+
+    /// <summary>
+    /// Registers a bucket whose files have <see cref="ObjectId"/> IDs. It is injected as
+    /// <see cref="IGridFSBucket{TMetadata}"/> and as <see cref="IGridFSBucket{TMetadata,TFileId}"/> with
+    /// <see cref="ObjectId"/>.
+    /// </summary>
+    /// <typeparam name="TMetadata">The type of the files' metadata.</typeparam>
+    /// <param name="bucketName">The bucket name, which prefixes the <c>.files</c> and <c>.chunks</c> collections.</param>
+    /// <param name="configure">Configures the bucket, or <c>null</c> to use the defaults.</param>
+    /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentException">The bucket name is invalid.</exception>
+    /// <exception cref="InvalidOperationException">The bucket name or the type pair is already registered.</exception>
+    public GridFSBuilder WithBucket<TMetadata>(String bucketName, Action<GridFSBucketBuilder>? configure)
+        where TMetadata : class
+        => WithBucket<TMetadata, ObjectId>(bucketName, configure);
+
+    /// <summary>
+    /// Registers a bucket whose files have IDs of type <typeparamref name="TFileId"/>. It is injected as
+    /// <see cref="IGridFSBucket{TMetadata,TFileId}"/>, and also as <see cref="IGridFSBucket{TMetadata}"/> when
+    /// <typeparamref name="TFileId"/> is <see cref="ObjectId"/>.
+    /// </summary>
+    /// <typeparam name="TMetadata">The type of the files' metadata.</typeparam>
+    /// <typeparam name="TFileId">The type of the files' IDs.</typeparam>
+    /// <param name="bucketName">The bucket name, which prefixes the <c>.files</c> and <c>.chunks</c> collections.</param>
+    /// <param name="configure">Configures the bucket, or <c>null</c> to use the defaults.</param>
+    /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentException">The bucket name is invalid.</exception>
+    /// <exception cref="InvalidOperationException">The bucket name or the type pair is already registered.</exception>
+    /// <remarks>A metadata and file ID type pair can be registered for one bucket only.</remarks>
+    public GridFSBuilder WithBucket<TMetadata, TFileId>(String bucketName, Action<GridFSBucketBuilder>? configure)
+        where TMetadata : class
+        where TFileId : notnull
+    {
+        GridFSWireFormat.ValidateBucketName(bucketName, nameof(bucketName));
+        if (_buckets.ContainsKey(bucketName))
+            throw new InvalidOperationException($"The GridFS bucket '{bucketName}' is already registered.");
+
+        var duplicate = _buckets.Values.FirstOrDefault(r => r.MetadataType == typeof(TMetadata) && r.FileIdType == typeof(TFileId));
+        if (duplicate is not null)
+        {
+            throw new InvalidOperationException(
+                $"The GridFS bucket '{bucketName}' uses the metadata type '{typeof(TMetadata).FullName}' and the file ID type " +
+                $"'{typeof(TFileId).FullName}', which are already registered for the bucket '{duplicate.Options.BucketName}'. " +
+                "A type pair can be registered for one bucket only; resolve further buckets through IGridFSBucketProvider.");
+        }
+
+        var bucketBuilder = new GridFSBucketBuilder();
+        configure?.Invoke(bucketBuilder);
+        _buckets.Add(bucketName, new GridFSBucketRegistration<TMetadata, TFileId>(bucketBuilder.Build(bucketName)));
+        return this;
+    }
+
+    internal GridFSOptions Build()
+        => new()
+        {
+            AutomaticIndexCreation = _automaticIndexCreation,
+            Buckets = _buckets.ToImmutableDictionary(StringComparer.Ordinal)
+        };
+}

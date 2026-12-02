@@ -1,0 +1,35 @@
+#nullable enable
+Chaos.Mongo.GridFS.GridFSBucketBuilder
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithAutomaticIndexCreation(bool enabled) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithChunkSize(int chunkSizeBytes) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithReadConcern(MongoDB.Driver.ReadConcern! readConcern) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithReadPreference(MongoDB.Driver.ReadPreference! readPreference) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithWriteConcern(MongoDB.Driver.WriteConcern! writeConcern) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder
+Chaos.Mongo.GridFS.GridFSBuilder.WithAutomaticIndexCreation(bool enabled) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata, TFileId>(string! bucketName, System.Action<Chaos.Mongo.GridFS.GridFSBucketBuilder!>? configure) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata>(string! bucketName, System.Action<Chaos.Mongo.GridFS.GridFSBucketBuilder!>? configure) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.ChunkSizeBytes.get -> int
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.ChunkSizeBytes.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Filename.get -> string?
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Filename.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.GridFSFile() -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Id.get -> TFileId
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Id.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Length.get -> long
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Length.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Metadata.get -> TMetadata?
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Metadata.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.UploadDateUtc.get -> System.DateTime
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.UploadDateUtc.init -> void
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.BucketName.get -> string!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.EnsureIndexesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.Files.get -> MongoDB.Driver.IMongoCollection<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata>
+Chaos.Mongo.GridFS.IGridFSBucketProvider
+Chaos.Mongo.GridFS.IGridFSBucketProvider.GetBucket<TMetadata, TFileId>(string! bucketName) -> Chaos.Mongo.GridFS.IGridFSBucket<TMetadata!, TFileId>!
+Chaos.Mongo.GridFS.IGridFSBucketProvider.GetBucket<TMetadata>(string! bucketName) -> Chaos.Mongo.GridFS.IGridFSBucket<TMetadata!>!
+Chaos.Mongo.GridFS.MongoBuilderExtensions
+static Chaos.Mongo.GridFS.MongoBuilderExtensions.WithGridFS(this Chaos.Mongo.MongoBuilder! builder, System.Action<Chaos.Mongo.GridFS.GridFSBuilder!>? configure = null) -> Chaos.Mongo.MongoBuilder!

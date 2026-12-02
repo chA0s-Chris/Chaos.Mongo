@@ -107,7 +107,7 @@ Rules that apply to this whole repository go into a section `Repository-Specific
 These naming rules apply to the public types of the production libraries under `src/`. Internal types, such as `MongoOutbox` and `MongoEventStore<TAggregate>`, are not covered.
 
 - Types in the core `Chaos.Mongo` package carry the `Mongo` prefix, `IMongo…` for interfaces: `MongoOptions`, `IMongoLock`, `MongoQueueBuilder<TPayload>`.
-- Types in the feature packages `Chaos.Mongo.EventStore` and `Chaos.Mongo.Outbox` are named after their feature concept, without the prefix: `IEventStore<TAggregate>`, `Aggregate`, `IOutbox`, `OutboxMessage`.
+- Types in the feature packages `Chaos.Mongo.EventStore`, `Chaos.Mongo.GridFS` and `Chaos.Mongo.Outbox` are named after their feature concept, without the prefix: `IEventStore<TAggregate>`, `Aggregate`, `IGridFSBucket<TMetadata>`, `GridFSFile<TMetadata, TFileId>`, `IOutbox`, `OutboxMessage`.
 - Extension classes are named after the type they extend, for example `MongoBuilderExtensions` and `ServiceCollectionExtensions`.
 - A few existing types do not follow these rules. They are kept for 1.0 and are not a precedent for new types: `ICollectionTypeMap` in the core package, and `MongoEventStoreBuilder<TAggregate>`, `MongoEventStoreOptions<TAggregate>` and the five `Mongo*Exception` types of `Chaos.Mongo.EventStore.Errors` in the event store.
 - Members of `MongoDefaults` are named `<Feature><Setting>` with the feature in the singular, for example `QueueBatchSize`, `LockRetryDelay` and `MigrationLockName`. Switches that apply to the whole library, such as `RunConfiguratorsOnStartup`, need no feature prefix.

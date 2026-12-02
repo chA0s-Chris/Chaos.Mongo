@@ -1,0 +1,226 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS.Tests.Integration;
+
+using Chaos.Mongo.Configuration;
+using Chaos.Mongo.TestSupport;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using NUnit.Framework;
+
+[Category("Integration")]
+public class GridFSIndexesIntegrationTests
+{
+    private String _connectionString = null!;
+
+    [OneTimeSetUp]
+    public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
+
+    [Test]
+    public async Task ConfiguratorRunner_RegisteredPopulatedBucket_CreatesIndexes()
+    {
+        var databaseName = TestDatabases.NewName("GridFSConfigurator");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("attachments", null));
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        await database.GetCollection<BsonDocument>("attachments.files").InsertOneAsync(new BsonDocument("filename", "existing"));
+
+        await serviceProvider.GetRequiredService<IMongoConfiguratorRunner>().RunConfiguratorsAsync();
+
+        (await IndexNamesAsync(database, "attachments.files")).Should().Contain("filename_1_uploadDate_1");
+        (await IndexNamesAsync(database, "attachments.chunks")).Should().Contain("files_id_1_n_1");
+        serviceProvider.GetRequiredService<GridFSIndexCache>().TryGet(databaseName, "attachments").Should().Be(new GridFSIndexState(true));
+    }
+
+    [Test]
+    public async Task ConfiguratorRunner_AutomaticIndexCreationOff_CreatesNoIndexes()
+    {
+        var databaseName = TestDatabases.NewName("GridFSConfiguratorOff");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithAutomaticIndexCreation(false)
+                                                                                    .WithBucket<TestMetadata>("attachments", null));
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+
+        await serviceProvider.GetRequiredService<IMongoConfiguratorRunner>().RunConfiguratorsAsync();
+
+        (await database.ListCollectionNames().ToListAsync()).Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task EnsureIndexesAsync_ExistingIndexesWithOtherNamesAndNumericKeys_CreatesNoFurtherIndexes()
+    {
+        var databaseName = TestDatabases.NewName("GridFSIndexesExisting");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        await database.GetCollection<BsonDocument>("bucket.files").Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(new BsonDocument
+            {
+                { "filename", 1L },
+                { "uploadDate", 1.0 }
+            }, new CreateIndexOptions
+            {
+                Name = "by_name"
+            }));
+        await database.GetCollection<BsonDocument>("bucket.chunks").Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(new BsonDocument
+            {
+                { "files_id", 1.0 },
+                { "n", 1L }
+            }, new CreateIndexOptions
+            {
+                Name = "by_chunk",
+                Unique = true
+            }));
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>("bucket");
+
+        await bucket.EnsureIndexesAsync();
+
+        (await IndexNamesAsync(database, "bucket.files")).Should().BeEquivalentTo("_id_", "by_name");
+        (await IndexNamesAsync(database, "bucket.chunks")).Should().BeEquivalentTo("_id_", "by_chunk");
+        serviceProvider.GetRequiredService<GridFSIndexCache>().TryGet(databaseName, "bucket").Should().Be(new GridFSIndexState(true));
+    }
+
+    [Test]
+    public async Task EnsureIndexesAsync_NewBucket_CreatesBothIndexes()
+    {
+        var databaseName = TestDatabases.NewName("GridFSIndexesNew");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, Guid>("bucket");
+
+        await bucket.EnsureIndexesAsync();
+
+        var filesIndex = (await ListIndexesAsync(database, "bucket.files")).Single(i => i["name"] == "filename_1_uploadDate_1");
+        filesIndex["key"].Should().Be(new BsonDocument
+        {
+            { "filename", 1 },
+            { "uploadDate", 1 }
+        });
+        var chunksIndex = (await ListIndexesAsync(database, "bucket.chunks")).Single(i => i["name"] == "files_id_1_n_1");
+        chunksIndex["key"].Should().Be(new BsonDocument
+        {
+            { "files_id", 1 },
+            { "n", 1 }
+        });
+        chunksIndex["unique"].ToBoolean().Should().BeTrue();
+        serviceProvider.GetRequiredService<GridFSIndexCache>().TryGet(databaseName, "bucket").Should().Be(new GridFSIndexState(true));
+    }
+
+    [Test]
+    public async Task EnsureIndexesAsync_NonUniqueAndUniqueChunksIndexesInEitherOrder_RecordsTheUniqueIndex(
+        [Values] Boolean uniqueFirst)
+    {
+        var databaseName = TestDatabases.NewName("GridFSIndexesBoth");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var chunks = database.GetCollection<BsonDocument>("bucket.chunks");
+        var keys = new BsonDocument
+        {
+            { "files_id", 1 },
+            { "n", 1 }
+        };
+        var unique = new CreateIndexModel<BsonDocument>(keys, new CreateIndexOptions
+        {
+            Name = "unique",
+            Unique = true
+        });
+        var nonUnique = new CreateIndexModel<BsonDocument>(keys, new CreateIndexOptions
+        {
+            Name = "non_unique",
+            Collation = new Collation("en")
+        });
+        foreach (var model in uniqueFirst
+                     ? new[]
+                     {
+                         unique,
+                         nonUnique
+                     }
+                     : new[]
+                     {
+                         nonUnique,
+                         unique
+                     })
+        {
+            await chunks.Indexes.CreateOneAsync(model);
+        }
+
+        await serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>("bucket").EnsureIndexesAsync();
+
+        serviceProvider.GetRequiredService<GridFSIndexCache>().TryGet(databaseName, "bucket").Should().Be(new GridFSIndexState(true));
+        (await IndexNamesAsync(database, "bucket.chunks")).Should().BeEquivalentTo("_id_", "unique", "non_unique");
+    }
+
+    [TestCase(false, false)]
+    [TestCase(true, true)]
+    public async Task EnsureIndexesAsync_ChunksIndexThatIsNotUniqueOrIsPartial_KeepsItAndLogsAWarning(Boolean unique, Boolean partial)
+    {
+        var databaseName = TestDatabases.NewName("GridFSIndexesWeak");
+        var logger = new RecordingLogger<GridFSBucketProvider>();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    configureServices: services => services.AddSingleton<ILogger<GridFSBucketProvider>>(logger));
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var options = new CreateIndexOptions<BsonDocument>
+        {
+            Name = "weak",
+            Unique = unique
+        };
+        if (partial)
+            options.PartialFilterExpression = Builders<BsonDocument>.Filter.Exists("files_id");
+
+        await database.GetCollection<BsonDocument>("bucket.chunks").Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(new BsonDocument
+            {
+                { "files_id", 1 },
+                { "n", 1 }
+            }, options));
+
+        await serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>("bucket").EnsureIndexesAsync();
+
+        (await IndexNamesAsync(database, "bucket.chunks")).Should().BeEquivalentTo("_id_", "weak");
+        (await IndexNamesAsync(database, "bucket.files")).Should().Contain("filename_1_uploadDate_1");
+        serviceProvider.GetRequiredService<GridFSIndexCache>().TryGet(databaseName, "bucket").Should().Be(new GridFSIndexState(false));
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("no non-partial unique index"));
+    }
+
+    [Test]
+    public async Task EnsureIndexesAsync_RegisteredBucketWithUnacknowledgedWriteConcern_CreatesIndexesAcknowledged()
+    {
+        var databaseName = TestDatabases.NewName("GridFSIndexesW0");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>(
+                                                                        "bucket", bucket => bucket.WithWriteConcern(WriteConcern.Unacknowledged)),
+                                                                    recorder);
+
+        await serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>().EnsureIndexesAsync();
+
+        var createIndexes = recorder.Commands.Where(c => c.Name == "createIndexes").ToList();
+        createIndexes.Should().HaveCount(2);
+        createIndexes.Should().OnlyContain(c => !c.Command.Contains("writeConcern") || c.Command["writeConcern"]["w"] != 0);
+        (await IndexNamesAsync(serviceProvider.GetRequiredService<IMongoHelper>().Database, "bucket.chunks")).Should().Contain("files_id_1_n_1");
+    }
+
+    [Test]
+    public async Task EnsureIndexesAsync_RegisteredBucketWithMajorityWriteConcern_UsesIt()
+    {
+        var databaseName = TestDatabases.NewName("GridFSIndexesWMajority");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", bucket => bucket.WithWriteConcern(WriteConcern.WMajority)),
+                                                                    recorder);
+
+        await serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>().EnsureIndexesAsync();
+
+        recorder.Commands.Where(c => c.Name == "createIndexes").Should().HaveCount(2)
+                .And.OnlyContain(c => c.Command["writeConcern"]["w"] == "majority");
+    }
+
+    private static async Task<IReadOnlyList<String>> IndexNamesAsync(IMongoDatabase database, String collectionName)
+        => (await ListIndexesAsync(database, collectionName)).Select(i => i["name"].AsString).ToList();
+
+    private static async Task<List<BsonDocument>> ListIndexesAsync(IMongoDatabase database, String collectionName)
+        => await (await database.GetCollection<BsonDocument>(collectionName).Indexes.ListAsync()).ToListAsync();
+}

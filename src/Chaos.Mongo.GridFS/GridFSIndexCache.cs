@@ -1,0 +1,88 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS;
+
+using System.Collections.Concurrent;
+
+/// <summary>
+/// Remembers, per database and bucket name, which buckets had their indexes checked in this service provider and
+/// whether a non-partial unique chunks index exists.
+/// </summary>
+/// <remarks>
+/// Each entry carries a generation. A check reads the generation before it starts and records its result only if the
+/// generation is unchanged, so a result that overlaps an invalidation, for example a drop, is not recorded.
+/// </remarks>
+internal sealed class GridFSIndexCache
+{
+    private readonly ConcurrentDictionary<(String Database, String Bucket), Entry> _entries = new();
+
+    /// <summary>
+    /// Returns the current generation of the bucket's entry.
+    /// </summary>
+    public Int64 GetGeneration(String databaseName, String bucketName)
+    {
+        var entry = GetEntry(databaseName, bucketName);
+        lock (entry)
+        {
+            return entry.Generation;
+        }
+    }
+
+    /// <summary>
+    /// Raises the generation of the bucket's entry and forgets its recorded state, so the next check runs again.
+    /// </summary>
+    public void Invalidate(String databaseName, String bucketName)
+    {
+        var entry = GetEntry(databaseName, bucketName);
+        lock (entry)
+        {
+            entry.Generation++;
+            entry.State = null;
+        }
+    }
+
+    /// <summary>
+    /// Returns the recorded state of the bucket, or <c>null</c> when it has not been checked since the last
+    /// invalidation.
+    /// </summary>
+    public GridFSIndexState? TryGet(String databaseName, String bucketName)
+    {
+        var entry = GetEntry(databaseName, bucketName);
+        lock (entry)
+        {
+            return entry.State;
+        }
+    }
+
+    /// <summary>
+    /// Records <paramref name="state"/> if the generation still equals <paramref name="generation"/>.
+    /// </summary>
+    /// <returns><c>true</c> when the state was recorded.</returns>
+    public Boolean TryRecord(String databaseName, String bucketName, Int64 generation, GridFSIndexState state)
+    {
+        var entry = GetEntry(databaseName, bucketName);
+        lock (entry)
+        {
+            if (entry.Generation != generation)
+                return false;
+
+            entry.State = state;
+            return true;
+        }
+    }
+
+    private Entry GetEntry(String databaseName, String bucketName)
+        => _entries.GetOrAdd((databaseName, bucketName), static _ => new Entry());
+
+    private sealed class Entry
+    {
+        public Int64 Generation;
+        public GridFSIndexState? State;
+    }
+}
+
+/// <summary>
+/// The result of an index check of a GridFS bucket.
+/// </summary>
+/// <param name="HasUniqueChunksIndex">Whether a non-partial unique index on <c>{ files_id: 1, n: 1 }</c> exists.</param>
+internal sealed record GridFSIndexState(Boolean HasUniqueChunksIndex);

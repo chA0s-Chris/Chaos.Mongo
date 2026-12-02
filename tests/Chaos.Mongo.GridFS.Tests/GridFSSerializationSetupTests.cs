@@ -1,0 +1,269 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS.Tests;
+
+using Chaos.Mongo.TestSupport;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Bson.Serialization.Conventions;
+using MongoDB.Bson.Serialization.Serializers;
+using MongoDB.Driver;
+using NUnit.Framework;
+
+public class GridFSSerializationSetupTests
+{
+    [Test]
+    public void Deserialize_DocumentWithUnmappedAndLegacyFields_ReadsTheFile()
+    {
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        _ = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>("legacy");
+        var id = ObjectId.GenerateNewId();
+        var document = new BsonDocument
+        {
+            { "_id", id },
+            { "length", 5 },
+            { "chunkSize", 1024.0 },
+            { "uploadDate", new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc) },
+            { "md5", "5d41402abc4b2a76b9719d911017c592" },
+            { "contentType", "text/plain" },
+            {
+                "aliases", new BsonArray
+                {
+                    "a"
+                }
+            }
+        };
+
+        var file = BsonSerializer.Deserialize<GridFSFile<TestMetadata, ObjectId>>(document);
+
+        file.Id.Should().Be(id);
+        file.Filename.Should().BeNull();
+        file.Length.Should().Be(5);
+        file.ChunkSizeBytes.Should().Be(1024);
+        file.UploadDateUtc.Should().Be(new DateTime(2024, 1, 2, 3, 4, 5, DateTimeKind.Utc));
+        file.UploadDateUtc.Kind.Should().Be(DateTimeKind.Utc);
+        file.Metadata.Should().BeNull();
+    }
+
+    [Test]
+    public void GetBucket_ChunkClassMapWithOtherElementName_ThrowsInvalidOperationException()
+    {
+        BsonClassMap.RegisterClassMap<GridFSChunk<Decimal>>(cm =>
+        {
+            cm.SetIgnoreExtraElements(true);
+            cm.MapIdMember(c => c.Id);
+            cm.MapMember(c => c.FilesId).SetElementName("files_id");
+            cm.MapMember(c => c.N).SetElementName("number");
+            cm.MapMember(c => c.Data).SetElementName("data");
+        });
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
+
+        var act = () => provider.GetBucket<TestMetadata, Decimal>("decimals");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{typeof(GridFSChunk<Decimal>).FullName}*'N'*'n'*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapThatKeepsExtraElements_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<ExtraElementsMetadata>(cm => cm.SetIgnoreExtraElements(false));
+
+        AssertResolutionThrows<ExtraElementsMetadata>("*ignore extra elements*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapWithIgnoreIfDefault_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<IgnoreIfDefaultMetadata>(cm => cm.GetMemberMap(f => f.Length).SetIgnoreIfDefault(true));
+
+        AssertResolutionThrows<IgnoreIfDefaultMetadata>("*'Length'*'length'*IgnoreIfDefault*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapWithOtherElementName_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<ElementNameMetadata>(cm => cm.GetMemberMap(f => f.Length).SetElementName("size"));
+
+        AssertResolutionThrows<ElementNameMetadata>("*'Length'*'length'*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapWithOtherSerializer_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<SerializerMetadata>(cm => cm.GetMemberMap(f => f.UploadDateUtc).SetSerializer(new DateTimeSerializer(DateTimeKind.Local)));
+
+        AssertResolutionThrows<SerializerMetadata>("*'UploadDateUtc'*'uploadDate'*serializer*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapWithoutIdMember_ThrowsInvalidOperationException()
+    {
+        BsonClassMap.RegisterClassMap<GridFSFile<MissingIdMetadata, ObjectId>>(cm =>
+        {
+            cm.SetIgnoreExtraElements(true);
+            cm.MapMember(f => f.Id).SetElementName("_id");
+            MapRemainingMembers(cm);
+        });
+
+        AssertResolutionThrows<MissingIdMetadata>("*'Id'*ID member*");
+    }
+
+    [Test]
+    public void GetBucket_MatchingFileClassMap_IsAccepted()
+    {
+        RegisterFileClassMap<MatchingMetadata>(_ => { });
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
+
+        var act = () => provider.GetBucket<MatchingMetadata>("matching");
+
+        act.Should().NotThrow();
+    }
+
+    [Test]
+    public void GetBucket_RegisteredBucketWithMismatchingClassMap_ThrowsOnInjection()
+    {
+        RegisterFileClassMap<InjectedMismatchMetadata>(cm => cm.GetMemberMap(f => f.ChunkSizeBytes).SetElementName("chunk_size"));
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit",
+                                                              gridFS => gridFS.WithBucket<InjectedMismatchMetadata>("injected", null));
+
+        serviceProvider.Invoking(ResolveBucket<InjectedMismatchMetadata>)
+                       .Should().Throw<InvalidOperationException>().WithMessage("*'ChunkSizeBytes'*'chunkSize'*");
+    }
+
+    [Test]
+    public void Serialize_EmptyFileWithoutMetadataAndFilename_WritesTheSpecificationElements()
+    {
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        _ = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>("empty");
+        var file = new GridFSFile<TestMetadata, ObjectId>
+        {
+            Id = ObjectId.Empty,
+            UploadDateUtc = new DateTime(2024, 1, 2, 3, 4, 5, 6, DateTimeKind.Utc)
+        };
+
+        var document = file.ToBsonDocument();
+
+        ((Object)document).Should().Be(new BsonDocument
+        {
+            { "_id", ObjectId.Empty },
+            { "length", 0L },
+            { "chunkSize", 0 },
+            { "uploadDate", new DateTime(2024, 1, 2, 3, 4, 5, 6, DateTimeKind.Utc) }
+        });
+    }
+
+    [Test]
+    public void Serialize_WithRenamingAndIgnoreIfDefaultConventions_KeepsTheWireFormat()
+    {
+        // The inner case registers a convention pack for every type, so it runs in its own process.
+        var result = IsolatedConventionTestProcess.Run(
+            $"{typeof(GridFSSerializationSetupTests).FullName}.{nameof(Serialize_WithRenamingAndIgnoreIfDefaultConventions_IsolatedCase)}");
+
+        result.ExitCode.Should().Be(0, "the isolated case must pass; output:\n{0}\n{1}", result.StandardOutput, result.StandardError);
+    }
+
+    [Test]
+    [Explicit("Runs in an isolated process through Serialize_WithRenamingAndIgnoreIfDefaultConventions_KeepsTheWireFormat.")]
+    public void Serialize_WithRenamingAndIgnoreIfDefaultConventions_IsolatedCase()
+    {
+        ConventionRegistry.Register("isolated-renaming",
+                                    new ConventionPack
+                                    {
+                                        new UpperCaseElementNameConvention(),
+                                        new IgnoreIfDefaultConvention(true)
+                                    },
+                                    _ => true);
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        _ = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>("conventions");
+        var file = new GridFSFile<TestMetadata, ObjectId>
+        {
+            Id = ObjectId.Empty,
+            Filename = "empty.txt",
+            Metadata = new TestMetadata
+            {
+                Customer = "c"
+            }
+        };
+
+        var document = file.ToBsonDocument();
+        var extraFields = new BsonDocument(document)
+        {
+            { "md5", "x" },
+            { "contentType", "text/plain" }
+        };
+        var read = BsonSerializer.Deserialize<GridFSFile<TestMetadata, ObjectId>>(extraFields);
+        var filter = Builders<GridFSFile<TestMetadata, ObjectId>>.Filter.Eq(f => f.Metadata!.Customer, "c")
+                                                                 .Render(new RenderArgs<GridFSFile<TestMetadata, ObjectId>>(
+                                                                             BsonSerializer.LookupSerializer<GridFSFile<TestMetadata, ObjectId>>(),
+                                                                             BsonSerializer.SerializerRegistry));
+
+        document.Names.Should().Equal("_id", "filename", "length", "chunkSize", "uploadDate", "metadata");
+        document["length"].Should().Be(new BsonInt64(0));
+        document["chunkSize"].Should().Be(new BsonInt32(0));
+        document["metadata"].AsBsonDocument.Names.Should().Equal("CUSTOMER");
+        read.Metadata!.Customer.Should().Be("c");
+        read.Filename.Should().Be("empty.txt");
+        filter.Should().BeEquivalentTo(new BsonDocument("metadata.CUSTOMER", "c"));
+    }
+
+    private static void AssertResolutionThrows<TMetadata>(String messagePattern)
+        where TMetadata : class
+    {
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
+
+        var act = () => provider.GetBucket<TMetadata>("mismatch");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{typeof(GridFSFile<TMetadata, ObjectId>).FullName}*").And.Message.Should().Match(messagePattern);
+    }
+
+    private static IGridFSBucket<TMetadata> ResolveBucket<TMetadata>(IServiceProvider serviceProvider)
+        where TMetadata : class
+        => serviceProvider.GetRequiredService<IGridFSBucket<TMetadata>>();
+
+    private static void MapRemainingMembers<TMetadata>(BsonClassMap<GridFSFile<TMetadata, ObjectId>> cm)
+        where TMetadata : class
+    {
+        cm.MapMember(f => f.Filename).SetElementName("filename").SetIgnoreIfNull(true);
+        cm.MapMember(f => f.Length).SetElementName("length").SetSerializer(new Int64Serializer());
+        cm.MapMember(f => f.ChunkSizeBytes).SetElementName("chunkSize").SetSerializer(new Int32Serializer());
+        cm.MapMember(f => f.UploadDateUtc).SetElementName("uploadDate").SetSerializer(new DateTimeSerializer(DateTimeKind.Utc));
+        cm.MapMember(f => f.Metadata).SetElementName("metadata").SetIgnoreIfNull(true);
+    }
+
+    private static void RegisterFileClassMap<TMetadata>(Action<BsonClassMap<GridFSFile<TMetadata, ObjectId>>> change)
+        where TMetadata : class
+        => BsonClassMap.RegisterClassMap<GridFSFile<TMetadata, ObjectId>>(cm =>
+        {
+            cm.SetIgnoreExtraElements(true);
+            cm.MapIdMember(f => f.Id).SetElementName("_id");
+            MapRemainingMembers(cm);
+            change(cm);
+        });
+}
+
+public sealed class ElementNameMetadata;
+
+public sealed class ExtraElementsMetadata;
+
+public sealed class IgnoreIfDefaultMetadata;
+
+public sealed class InjectedMismatchMetadata;
+
+public sealed class MatchingMetadata;
+
+public sealed class MissingIdMetadata;
+
+public sealed class SerializerMetadata;
+
+/// <summary>
+/// Renames every member to its upper-case name, so tests can tell the application's element names from GridFS's.
+/// </summary>
+public sealed class UpperCaseElementNameConvention : ConventionBase, IMemberMapConvention
+{
+    public void Apply(BsonMemberMap memberMap) => memberMap.SetElementName(memberMap.MemberName.ToUpperInvariant());
+}

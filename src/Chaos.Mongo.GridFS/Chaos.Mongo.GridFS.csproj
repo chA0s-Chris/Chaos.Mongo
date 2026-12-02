@@ -1,0 +1,17 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <PackageId>Chaos.Mongo.GridFS</PackageId>
+    <Description>GridFS extension for Chaos.Mongo with typed metadata, generic file IDs and full session and transaction support.</Description>
+    <PackageReadmeFile>README.md</PackageReadmeFile>
+    <PackageTags>$(PackageTags);gridfs;files;transactions</PackageTags>
+  </PropertyGroup>
+  <ItemGroup>
+    <None Include="README.md" Pack="true" Visible="false" PackagePath="" />
+  </ItemGroup>
+  <ItemGroup>
+    <ProjectReference Include="..\Chaos.Mongo\Chaos.Mongo.csproj" />
+  </ItemGroup>
+  <ItemGroup>
+    <InternalsVisibleTo Include="Chaos.Mongo.GridFS.Tests" />
+  </ItemGroup>
+</Project>
