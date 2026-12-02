@@ -44,9 +44,17 @@ public sealed class RecordingSourceStream : Stream
             if (!_canSeek)
                 throw new NotSupportedException();
 
+            if (PositionSetterException is not null)
+                throw PositionSetterException;
+
             Interlocked.Exchange(ref _position, value);
         }
     }
+
+    /// <summary>
+    /// Gets or sets an exception that setting <see cref="Position"/> throws.
+    /// </summary>
+    public Exception? PositionSetterException { get; set; }
 
     public override void Flush() { }
 

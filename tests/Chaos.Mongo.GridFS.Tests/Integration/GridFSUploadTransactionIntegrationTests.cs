@@ -121,6 +121,32 @@ public class GridFSUploadTransactionIntegrationTests
     }
 
     [Test]
+    public async Task UploadFromStreamAsync_SourcePositionCannotBeRestored_StoresNothingAndKeepsTheTransactionUsable()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadPositionError");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await bucket.EnsureIndexesAsync();
+        var documents = helper.Database.GetCollection<BsonDocument>("documents");
+        await helper.Database.CreateCollectionAsync("documents");
+        var source = new RecordingSourceStream(GridFSUploads.Content((20 * ChunkSize) + 5))
+        {
+            PositionSetterException = new IOException("cannot seek")
+        };
+
+        await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            await documents.InsertOneAsync(session, new BsonDocument("_id", "other"), cancellationToken: token);
+            var upload = () => bucket.UploadFromStreamAsync("a.bin", source, session: session, cancellationToken: token);
+            await upload.Should().ThrowAsync<IOException>().WithMessage("cannot seek");
+        });
+
+        (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+        await AssertEmptyAsync(helper.Database);
+    }
+
+    [Test]
     public async Task Upload_FailedWrite_ReachesTheCallerUnchangedAndDeletesNoChunks([Values] UploadMethod method)
     {
         var databaseName = TestDatabases.NewName("GridFSUploadFailedWrite");

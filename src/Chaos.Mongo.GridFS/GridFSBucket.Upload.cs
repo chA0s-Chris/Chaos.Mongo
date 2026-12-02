@@ -64,12 +64,22 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         {
             await using var stream = await OpenUploadStreamCoreAsync(id, idGenerated, filename, options, session, cancellationToken).ConfigureAwait(false);
             await stream.CopyFromAsync(source, cancellationToken).ConfigureAwait(false);
-            return await stream.CompleteAsync(cancellationToken).ConfigureAwait(false);
-        }
-        finally
-        {
+
+            // The source returns to its starting position before the files document is inserted, so a failure to restore
+            // it fails the upload instead of following a stored file.
             if (inTransaction)
                 source.Position = startPosition;
+
+            return await stream.CompleteAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch
+        {
+            // A position that cannot be restored replaces the original exception on purpose: a retried transaction would
+            // otherwise read the source from the wrong position and store the wrong content.
+            if (inTransaction)
+                source.Position = startPosition;
+
+            throw;
         }
     }
 
