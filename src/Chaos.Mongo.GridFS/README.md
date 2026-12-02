@@ -61,8 +61,9 @@ public sealed class InvoiceArchive(IGridFSBucket<InvoiceAttachment> attachments)
   `IGridFSBucketProvider` resolves any bucket by name.
 - **Typed metadata and file IDs.** Metadata is a class of your own; file IDs are generated `ObjectId`s or any type
   you choose, such as `Guid` or `string`. `Files` is the typed files collection for queries and metadata updates.
-- **Sessions and transactions.** Every operation takes an optional `IClientSessionHandle`.
-  `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync` swap a file's content inside a transaction.
+- **Sessions and transactions.** Reads, uploads, renames and deletes take an optional `IClientSessionHandle`.
+  `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync` require one in an active transaction and swap a file's content
+  inside it.
 - **Streams with bounded memory.** Upload and download streams hold at most one chunk plus one batch in memory.
 - **Validated downloads.** Downloads check the chunk structure and detect files that change while they are read.
 - **Indexes.** The GridFS indexes are created by configurators, by `EnsureIndexesAsync`, or before the first upload.

@@ -51,8 +51,8 @@ per file and a `{bucketName}.chunks` collection with its content. Files stay com
 - **Typed metadata.** Each bucket has a metadata class, mapped by your own class maps and conventions.
 - **Generic file IDs.** `IGridFSBucket<TMetadata>` generates `ObjectId`s; `IGridFSBucket<TMetadata, TFileId>` takes
   IDs of any type, such as `Guid` or `string`.
-- **Sessions everywhere.** Every operation takes an optional `IClientSessionHandle`, so uploads, downloads, renames and
-  deletes can take part in a transaction together with your other writes.
+- **Sessions everywhere.** Reads, uploads, renames and deletes take an optional `IClientSessionHandle`, so they can take
+  part in a transaction together with your other writes; a replace requires a session in an active transaction.
 - **Validated downloads.** Downloads check the chunk structure and detect files that change while they are read.
 - **Transactional replace.** `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync` swap a file's content inside a
   transaction while keeping its ID and filename.
@@ -249,7 +249,7 @@ corruption. If `uploadDate`, `length` or `chunkSize` changed, because the file w
 the meantime, it throws `GridFSFileChangedException` instead. The guarantee holds for reads from the primary.
 Snapshot reads see one version and so never observe a change.
 
-All exceptions of the package derive from `GridFSException`.
+All exception types the package defines derive from `GridFSException`.
 
 ## Querying and Updating Metadata
 
@@ -317,8 +317,8 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
     temporary chunks and rethrows. The caller's transaction stays usable.
   - A failed driver call is rethrown unchanged, with its error labels and without clean-up, because the server has
     already aborted the transaction or its state is unknown.
-- **Destructive phase.** The old chunks are deleted, the temporary chunks are renumbered under the file's ID one
-  chunk at a time, and the files document is updated: `length`, `chunkSize` and `uploadDate` are set, `metadata` is
+- **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID one chunk
+  at a time, and the files document is updated: `length`, `chunkSize` and `uploadDate` are set, `metadata` is
   set when the options provide it (a replace cannot clear metadata), and `md5` is removed. This phase ignores the
   cancellation token. **On any failure, the replace aborts the caller's transaction before rethrowing.**
 - **Values.** The chunk size comes from the options or the bucket default. `uploadDate` becomes the later of now and

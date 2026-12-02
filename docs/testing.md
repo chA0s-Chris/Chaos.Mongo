@@ -6,9 +6,10 @@ Guidance for testing application code that depends on Chaos.Mongo.
 
 Chaos.Mongo's core services are plain interfaces — `IMongoHelper`, `IMongoMigrationRunner`,
 `IMongoConfiguratorRunner`, `IMongoQueue<TPayload>`, `IEventStore<TAggregate>` (`Chaos.Mongo.EventStore`), `IOutbox`
-(`Chaos.Mongo.Outbox`), `IGridFSBucket<TMetadata>` (`Chaos.Mongo.GridFS`), and similar — so unit tests that only exercise in-memory logic can depend on a hand-crafted
-test double instead of a real database. Implement only the members your code under test uses; throw
-`NotImplementedException` from the rest so an unexpected call fails loudly instead of returning a misleading default:
+(`Chaos.Mongo.Outbox`), `IGridFSBucket<TMetadata>` (`Chaos.Mongo.GridFS`), and similar — so unit tests that only
+exercise in-memory logic can depend on a hand-crafted test double instead of a real database. Implement only the
+members your code under test uses; throw `NotImplementedException` from the rest so an unexpected call fails loudly
+instead of returning a misleading default:
 
 ```csharp
 using Chaos.Mongo;
