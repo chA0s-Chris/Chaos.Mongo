@@ -231,7 +231,9 @@ var file = stream.File;
 ### Validation
 
 `DownloadAsBytesAsync`, `DownloadToStreamAsync` and a download stream read to the end are full reads. A full read
-validates every chunk and detects extra chunks. A read after a seek validates only the chunks it reads.
+validates every chunk and detects extra chunks. A read after a seek validates only the chunks it reads. After a read
+throws `GridFSCorruptFileException` or `GridFSFileChangedException`, every later read of that stream throws it again
+until the stream seeks to another position.
 
 | Checked (a failure throws `GridFSCorruptFileException`) | Trusted |
 | --- | --- |
@@ -283,7 +285,8 @@ changing `length`, `chunkSize` or `uploadDate` by hand makes downloads report co
   `GridFSFileNotFoundException` without touching any chunks, because they could belong to an upload in progress.
 - **`RenameAsync`** changes the filename and throws `GridFSFileNotFoundException` for an unknown ID.
 - **`DropAsync`** drops the files collection, then the chunks collection, and resets the bucket's
-  [index cache](#indexes). It rejects a session that is in a transaction.
+  [index cache](#indexes). It rejects a session that is in a transaction. Complete or abort the bucket's open upload
+  streams first: an upload that wrote chunks before the drop loses them and stores a corrupt file.
 - **`EnsureIndexesAsync`** creates the bucket's missing indexes; see [Indexes](#indexes).
 
 ### Orphaned Chunks
@@ -320,7 +323,9 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
 - **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID one chunk
   at a time, and the files document is updated: `length`, `chunkSize` and `uploadDate` are set, `metadata` is
   set when the options provide it (a replace cannot clear metadata), and `md5` is removed. This phase ignores the
-  cancellation token. **On any failure, the replace aborts the caller's transaction before rethrowing.**
+  cancellation token. **On any failure, the replace aborts the caller's transaction before rethrowing.** A
+  transaction callback that catches this exception must rethrow it: the driver returns from an aborted transaction
+  without committing any of its writes.
 - **Values.** The chunk size comes from the options or the bucket default. `uploadDate` becomes the later of now and
   the previous `uploadDate` plus 1 ms, so every replace changes it and concurrent downloads detect the change.
 - **Cost.** Each chunk is written twice, which suits the small and medium files that replace targets.
@@ -387,9 +392,9 @@ The lazy check runs before an upload or a replace writes its first chunk, while 
 bucket. It never runs before reads, renames or deletes.
 
 - It runs outside the caller's session, because `listIndexes` is not allowed in a multi-document transaction.
-- With automatic creation on, it creates missing indexes on an empty files collection, as read from the primary. On a
-  populated collection it creates them only for registered buckets, because registering a bucket is a deliberate
-  choice; unregistered buckets get a logged warning instead.
+- With automatic creation on, it creates missing indexes on an empty files collection, as read from the primary with
+  the local read concern. On a populated collection it creates them only for registered buckets, because registering a
+  bucket is a deliberate choice; unregistered buckets get a logged warning instead.
 - With automatic creation off, it only lists the indexes.
 
 It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` is `false`, its default.
@@ -448,7 +453,8 @@ members always use the same one.
 ## Differences from the MongoDB Driver
 
 - **Disposing discards an unfinished upload.** With the driver, disposing an upload stream completes the upload.
-  Here, `DisposeAsync` before `CompleteAsync` discards it and deletes its chunks. A wrapping stream such as
+  Here, `DisposeAsync` before `CompleteAsync` discards it and deletes its chunks where
+  [Clean-up and Cancellation](#clean-up-and-cancellation) allows. A wrapping stream such as
   `GZipStream`, `CryptoStream` or `StreamWriter` disposes its inner stream by default, so create it with
   `leaveOpen: true`, dispose it, and then call `CompleteAsync`, as in [Upload Streams](#upload-streams).
 - **Asynchronous only.** There are no synchronous bucket methods. On the streams, `Read` and `Write` throw
