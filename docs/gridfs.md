@@ -158,6 +158,7 @@ var file = await attachments.UploadFromBytesAsync(
     new GridFSUploadOptions<InvoiceAttachment> { Metadata = new InvoiceAttachment { InvoiceNumber = "A-1001" } },
     cancellationToken: cancellationToken);
 
+await scans.EnsureIndexesAsync(cancellationToken); // automatic index creation is off for this bucket
 await using var source = File.OpenRead(path);
 var scan = await scans.UploadFromStreamAsync(Guid.NewGuid(), "scan.tiff", source, cancellationToken: cancellationToken);
 ```
@@ -325,7 +326,8 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
   set when the options provide it (a replace cannot clear metadata), and `md5` is removed. This phase ignores the
   cancellation token. **On any failure, the replace aborts the caller's transaction before rethrowing.** A
   transaction callback that catches this exception must rethrow it: the driver returns from an aborted transaction
-  without committing any of its writes.
+  without committing any of its writes. The session is then no longer in a transaction, so a later write with it is
+  committed on its own.
 - **Values.** The chunk size comes from the options or the bucket default. `uploadDate` becomes the later of now and
   the previous `uploadDate` plus 1 ms, so every replace changes it and concurrent downloads detect the change.
 - **Cost.** Each chunk is written twice, which suits the small and medium files that replace targets.
@@ -459,8 +461,9 @@ members always use the same one.
   `leaveOpen: true`, dispose it, and then call `CompleteAsync`, as in [Upload Streams](#upload-streams).
 - **Asynchronous only.** There are no synchronous bucket methods. On the streams, `Read` and `Write` throw
   `NotSupportedException`. `Flush` and `FlushAsync` do nothing, so asynchronous writers such as
-  `StreamWriter.WriteAsync`/`FlushAsync`, `GZipStream` and `JsonSerializer.SerializeAsync` work. `Seek`, `Position`
-  and `Length` work synchronously because they do no I/O. Only `DisposeAsync` can clean up an unfinished upload: a
+  `StreamWriter.WriteAsync`/`FlushAsync`, `GZipStream` and `JsonSerializer.SerializeAsync` work. On download streams,
+  `Seek`, `Position` and `Length` work synchronously because they do no I/O; upload streams report `Position` and
+  `Length` as the bytes written and cannot seek. Only `DisposeAsync` can clean up an unfinished upload: a
   synchronous `Dispose` closes it without clean-up and logs a warning.
 - **Clashing type names.** `IGridFSBucket<…>`, `GridFSFileNotFoundException`, `GridFSDownloadStream<…>` and
   `GridFSUploadStream<…>` also exist in `MongoDB.Driver.GridFS`. The clash only matters in a file that imports both
