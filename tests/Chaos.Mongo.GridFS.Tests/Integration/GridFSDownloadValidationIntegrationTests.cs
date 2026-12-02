@@ -67,7 +67,7 @@ public class GridFSDownloadValidationIntegrationTests
 
         var act = () => GridFSDownloads.DownloadAsync(bucket, method, id);
 
-        await act.Should().ThrowAsync<GridFSCorruptFileException>().WithMessage($"The GridFS file {id} in bucket 'bucket' is corrupt: *");
+        await act.Should().ThrowAsync<GridFSCorruptFileException>().WithMessage($"The GridFS file {id} in bucket 'bucket' is corrupt: {ExpectedReason(corruption)}.");
     }
 
     [Test]
@@ -177,6 +177,40 @@ public class GridFSDownloadValidationIntegrationTests
     }
 
     [Test]
+    public async Task OpenDownloadStreamAsync_ReadAgainAfterAnExtraChunk_ThrowsAgain()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadRetryExtra");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content((2 * ChunkSize) + 5));
+        await serviceProvider.GetRequiredService<IMongoHelper>().Database.GetCollection<BsonDocument>("bucket.chunks")
+                             .InsertOneAsync(GridFSDownloadIntegrationTests.Chunk(file.Id, 3, [1]));
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id);
+
+        await stream.Invoking(GridFSDownloads.ReadToEndAsync).Should().ThrowAsync<GridFSCorruptFileException>().WithMessage("*extra chunk 3*");
+        var readAgain = stream.Invoking(s => s.ReadAsync(new Byte[ChunkSize]).AsTask());
+
+        await readAgain.Should().ThrowAsync<GridFSCorruptFileException>().WithMessage("*extra chunk 3*");
+    }
+
+    [Test]
+    public async Task OpenDownloadStreamAsync_ReadAgainAfterTheFileChanged_ThrowsAgain()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadRetryChanged");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(ChunkSize + 5));
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id);
+        await bucket.Files.UpdateOneAsync(f => f.Id == file.Id,
+                                          Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(f => f.UploadDateUtc, file.UploadDateUtc.AddSeconds(1)));
+
+        await stream.Invoking(GridFSDownloads.ReadToEndAsync).Should().ThrowAsync<GridFSFileChangedException>();
+        var readAgain = stream.Invoking(s => s.ReadAsync(new Byte[ChunkSize]).AsTask());
+
+        await readAgain.Should().ThrowAsync<GridFSFileChangedException>();
+    }
+
+    [Test]
     public async Task Download_InASnapshotSession_ReturnsTheOriginalBytesWhileTheFileChanges([Values] DownloadMethod method)
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadSnapshot");
@@ -220,6 +254,28 @@ public class GridFSDownloadValidationIntegrationTests
         buffer[..total].Should().Equal(content.Skip(start).Take(count));
         stream.Position.Should().Be(start + total);
     }
+
+    private static String ExpectedReason(Corruption corruption)
+        => corruption switch
+        {
+            Corruption.MissingLength => "it has no length",
+            Corruption.FractionalLength => "its length 10.5 is not an integral number",
+            Corruption.NegativeLength => "its length -1 is negative",
+            Corruption.StringLength => "its length 10 is not an integral number",
+            Corruption.MissingChunkSize => "it has no chunkSize",
+            Corruption.FractionalChunkSize => "its chunkSize 4.5 is not an integral number",
+            Corruption.ZeroChunkSize => $"its chunk size 0 is not between 1 and {Int32.MaxValue}",
+            Corruption.ChunkSizeAboveInt32 => $"its chunk size {Int32.MaxValue + 1L} is not between 1 and {Int32.MaxValue}",
+            Corruption.TooManyChunks => $"its length {Int32.MaxValue + 2L} needs more than {Int32.MaxValue} chunks of 1 bytes",
+            Corruption.StringData => "the data of chunk 1 is not binary",
+            Corruption.MissingChunk => "chunk 1 is missing",
+            Corruption.ExtraChunk => "it has an extra chunk 3 after its last chunk 2",
+            Corruption.DuplicateChunk => "chunk 1 is out of order where chunk 2 was expected",
+            Corruption.StringChunkNumber => "a chunk has the invalid number 2 where chunk 2 was expected",
+            Corruption.ShortChunk => "chunk 1 has 3 bytes instead of 4",
+            Corruption.LongLastChunk => "chunk 2 has 4 bytes instead of 2",
+            _ => throw new ArgumentOutOfRangeException(nameof(corruption), corruption, null)
+        };
 
     private static void Corrupt(BsonDocument files, List<BsonDocument> chunks, Corruption corruption, ObjectId id)
     {
@@ -266,7 +322,8 @@ public class GridFSDownloadValidationIntegrationTests
                 chunks.Add(GridFSDownloadIntegrationTests.Chunk(id, 1, [1, 2, 3, 4]));
                 break;
             case Corruption.StringChunkNumber:
-                chunks[1]["n"] = "1";
+                // A full read sorts a string after every number, so the last chunk reaches the number check.
+                chunks[2]["n"] = "2";
                 break;
             case Corruption.ShortChunk:
                 chunks[1]["data"] = new BsonBinaryData([1, 2, 3]);

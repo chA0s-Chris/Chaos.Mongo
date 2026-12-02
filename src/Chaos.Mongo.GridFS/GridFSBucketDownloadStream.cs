@@ -223,10 +223,10 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
                 .ConfigureAwait(false);
         }
 
-        _chunkNumber = chunkNumber;
-        _chunkData = binary.Bytes;
         _cursorNextChunkNumber = chunkNumber + 1;
 
+        // The last chunk of a full read is cached only after the final checks pass, so reading it again after a failed
+        // check runs the checks again instead of returning its bytes.
         if (chunkNumber == _stored.LastChunkNumber && _isFullRead)
         {
             if (await NextChunkDocumentAsync(cancellationToken).ConfigureAwait(false) is { } extra)
@@ -239,6 +239,8 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
             await EnsureUnchangedAsync(cancellationToken).ConfigureAwait(false);
         }
 
+        _chunkNumber = chunkNumber;
+        _chunkData = binary.Bytes;
         return _chunkData;
     }
 
