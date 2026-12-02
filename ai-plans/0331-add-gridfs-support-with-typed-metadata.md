@@ -134,22 +134,22 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 
 ### Layer 5: Management
 
-- [ ] `DeleteAsync` removes the files document and all of its chunks. For an unknown ID, it throws `GridFSFileNotFoundException` without deleting any chunks.
-- [ ] `RenameAsync` changes the filename. For an unknown ID, it throws `GridFSFileNotFoundException`.
-- [ ] `DeleteAsync` and `RenameAsync` with a `BsonRegularExpression` ID throw `GridFSFileNotFoundException`. The file whose string ID matches the pattern stays unchanged, and so do its chunks.
-- [ ] On a chunks collection with a case-insensitive default collation, deleting a string ID leaves the chunks of an ID that differs only in case untouched.
-- [ ] `DeleteOrphanedChunksAsync` deletes the chunks of an ID that has no files document, and deletes nothing when one exists. On a bucket with a non-primary read preference, it checks for the files document on the primary.
-- [ ] Downloads, `RenameAsync`, `DeleteAsync` and `DeleteOrphanedChunksAsync` on a bucket without indexes create no indexes.
-- [ ] `DropAsync`:
+- [x] `DeleteAsync` removes the files document and all of its chunks. For an unknown ID, it throws `GridFSFileNotFoundException` without deleting any chunks.
+- [x] `RenameAsync` changes the filename. For an unknown ID, it throws `GridFSFileNotFoundException`.
+- [x] `DeleteAsync` and `RenameAsync` with a `BsonRegularExpression` ID throw `GridFSFileNotFoundException`. The file whose string ID matches the pattern stays unchanged, and so do its chunks.
+- [x] On a chunks collection with a case-insensitive default collation, deleting a string ID leaves the chunks of an ID that differs only in case untouched.
+- [x] `DeleteOrphanedChunksAsync` deletes the chunks of an ID that has no files document, and deletes nothing when one exists. On a bucket with a non-primary read preference, it checks for the files document on the primary.
+- [x] Downloads, `RenameAsync`, `DeleteAsync` and `DeleteOrphanedChunksAsync` on a bucket without indexes create no indexes.
+- [x] `DropAsync`:
   - drops the files collection and then the chunks collection, using the session when one is given and the effective write concern for both commands, which is checked with a command listener;
   - throws `InvalidOperationException` before dropping anything when the session is in a transaction.
 
   After `DropAsync`, whether it succeeded or not, the next upload checks the indexes again, even when an index check overlaps the drop.
-- [ ] `DeleteAsync`, `RenameAsync`, `DeleteOrphanedChunksAsync` and `DropAsync` throw `InvalidOperationException` before their first change when the effective write concern is unacknowledged.
-- [ ] A delete inside an aborted transaction leaves the file readable.
-- [ ] A round trip without a session against a standalone `mongod` succeeds. This is checked once by hand, and the result is noted in the layer's commit message.
-- [ ] Tests cover these behaviours.
-- [ ] On this branch, `bash ./build.sh PackCheck` passes, and `bash ./build.sh Test` passes on Primary, including the coverage gate.
+- [x] `DeleteAsync`, `RenameAsync`, `DeleteOrphanedChunksAsync` and `DropAsync` throw `InvalidOperationException` before their first change when the effective write concern is unacknowledged.
+- [x] A delete inside an aborted transaction leaves the file readable.
+- [x] A round trip without a session against a standalone `mongod` succeeds. This is checked once by hand, and the result is noted in the layer's commit message.
+- [x] Tests cover these behaviours.
+- [x] On this branch, `bash ./build.sh PackCheck` passes, and `bash ./build.sh Test` passes on Primary, including the coverage gate.
 
 ### Layer 6: Replace
 

@@ -1,0 +1,103 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS;
+
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+internal partial class GridFSBucket<TMetadata, TFileId>
+{
+    private async Task<Int64> DeleteChunksAsync(TFileId id, IClientSessionHandle? session, CancellationToken cancellationToken)
+    {
+        var filter = CreateIdFilter<BsonDocument>(GridFSWireFormat.ChunkFilesIdElement, id);
+        var options = new DeleteOptions
+        {
+            Collation = Collation.Simple
+        };
+        var result = session is null
+            ? await ChunksRaw.DeleteManyAsync(filter, options, cancellationToken).ConfigureAwait(false)
+            : await ChunksRaw.DeleteManyAsync(session, filter, options, cancellationToken).ConfigureAwait(false);
+        return result.DeletedCount;
+    }
+
+    public async Task DeleteAsync(TFileId id, IClientSessionHandle? session = null, CancellationToken cancellationToken = default)
+    {
+        ThrowIfNull(id);
+        EnsureAcknowledgedWriteConcern(session);
+
+        // The files document goes first: without it, the chunks could belong to an upload in progress.
+        var options = new DeleteOptions
+        {
+            Collation = Collation.Simple
+        };
+        var filesFilter = CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id);
+        var result = session is null
+            ? await FilesRaw.DeleteOneAsync(filesFilter, options, cancellationToken).ConfigureAwait(false)
+            : await FilesRaw.DeleteOneAsync(session, filesFilter, options, cancellationToken).ConfigureAwait(false);
+        if (result.DeletedCount == 0)
+            throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
+
+        await DeleteChunksAsync(id, session, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<Int64> DeleteOrphanedChunksAsync(TFileId id, IClientSessionHandle? session = null, CancellationToken cancellationToken = default)
+    {
+        ThrowIfNull(id);
+        EnsureAcknowledgedWriteConcern(session);
+        if (await FileExistsAsync(id, session, cancellationToken).ConfigureAwait(false))
+            return 0;
+
+        return await DeleteChunksAsync(id, session, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task DropAsync(IClientSessionHandle? session = null, CancellationToken cancellationToken = default)
+    {
+        if (session?.IsInTransaction == true)
+            throw new InvalidOperationException($"GridFS bucket '{BucketName}' cannot be dropped inside a transaction.");
+
+        EnsureAcknowledgedWriteConcern(session);
+
+        // The generation is raised before and after, so an index check that overlaps the drop is not recorded, and the
+        // next upload checks the indexes again whether the drop succeeded or not.
+        Context.IndexCache.Invalidate(DatabaseName, BucketName);
+        try
+        {
+            // The database handle would otherwise use the database's write concern instead of the bucket's.
+            var database = Context.Database.WithWriteConcern(Chunks.Settings.WriteConcern);
+            foreach (var collectionName in new[]
+                     {
+                         BucketName + GridFSWireFormat.FilesCollectionSuffix,
+                         BucketName + GridFSWireFormat.ChunksCollectionSuffix
+                     })
+            {
+                if (session is null)
+                    await database.DropCollectionAsync(collectionName, cancellationToken).ConfigureAwait(false);
+                else
+                    await database.DropCollectionAsync(session, collectionName, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Context.IndexCache.Invalidate(DatabaseName, BucketName);
+        }
+    }
+
+    public async Task RenameAsync(TFileId id, String newFilename, IClientSessionHandle? session = null, CancellationToken cancellationToken = default)
+    {
+        ThrowIfNull(id);
+        ArgumentNullException.ThrowIfNull(newFilename);
+        EnsureAcknowledgedWriteConcern(session);
+
+        var filter = CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id);
+        var update = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.FileFilenameElement, newFilename));
+        var options = new UpdateOptions
+        {
+            Collation = Collation.Simple
+        };
+        var result = session is null
+            ? await FilesRaw.UpdateOneAsync(filter, update, options, cancellationToken).ConfigureAwait(false)
+            : await FilesRaw.UpdateOneAsync(session, filter, update, options, cancellationToken).ConfigureAwait(false);
+        if (result.MatchedCount == 0)
+            throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
+    }
+}

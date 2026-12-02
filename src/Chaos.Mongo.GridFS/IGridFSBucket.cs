@@ -31,6 +31,41 @@ public interface IGridFSBucket<TMetadata, TFileId>
     IMongoCollection<GridFSFile<TMetadata, TFileId>> Files { get; }
 
     /// <summary>
+    /// Deletes the file with the given ID: its files document first, then its chunks.
+    /// </summary>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="session">The session for every write, or <c>null</c> to write without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>A task that completes when the file is deleted.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
+    /// <exception cref="GridFSFileNotFoundException">
+    /// No file has the ID. No chunk is deleted, because chunks without a files document may belong to an upload in progress.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <remarks>
+    /// Outside a transaction, a failure after the files document was deleted leaves orphaned chunks, which
+    /// <see cref="DeleteOrphanedChunksAsync"/> removes. Deletes and the reuse of the same ID must be serialized by the
+    /// application.
+    /// </remarks>
+    Task DeleteAsync(TFileId id, IClientSessionHandle? session = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Deletes the chunks with the given file ID when no files document with that ID exists, for example after an upload
+    /// was aborted without clean-up.
+    /// </summary>
+    /// <param name="id">The file ID of the chunks, for example the ID of an upload stream.</param>
+    /// <param name="session">The session for every read and write, or <c>null</c> to use none.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The number of chunks deleted; <c>0</c> when a files document with the ID exists.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <remarks>
+    /// The files document is looked up on the primary, or through the transaction's view inside one. This is unsafe
+    /// while an upload with the same ID is running, because that upload's chunks have no files document yet.
+    /// </remarks>
+    Task<Int64> DeleteOrphanedChunksAsync(TFileId id, IClientSessionHandle? session = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Downloads the file with the given ID into a new array.
     /// </summary>
     /// <param name="id">The file's ID.</param>
@@ -123,6 +158,21 @@ public interface IGridFSBucket<TMetadata, TFileId>
                                      CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Drops the files collection and then the chunks collection of the bucket, with the bucket's write concern.
+    /// </summary>
+    /// <param name="session">The session for both drops, or <c>null</c> to drop without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>A task that completes when both collections are dropped.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// The session is in a transaction, or the bucket's write concern is unacknowledged. Nothing is dropped.
+    /// </exception>
+    /// <remarks>
+    /// The next upload checks the bucket's indexes again, whether the drop succeeded or not. Other processes that write to
+    /// the bucket must pause until <see cref="EnsureIndexesAsync"/> has recreated the indexes.
+    /// </remarks>
+    Task DropAsync(IClientSessionHandle? session = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Creates the missing indexes of the bucket, regardless of the documents it holds: <c>{ filename: 1, uploadDate: 1 }</c>
     /// on the files collection and a unique <c>{ files_id: 1, n: 1 }</c> on the chunks collection. Existing indexes with
     /// the same keys count as present, whatever their names. Never runs in a caller's session.
@@ -208,6 +258,19 @@ public interface IGridFSBucket<TMetadata, TFileId>
                                                                        GridFSUploadOptions<TMetadata>? options = null,
                                                                        IClientSessionHandle? session = null,
                                                                        CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Changes the filename of the file with the given ID.
+    /// </summary>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="newFilename">The new filename.</param>
+    /// <param name="session">The session for the write, or <c>null</c> to write without one.</param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>A task that completes when the file is renamed.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="newFilename"/> is <c>null</c>.</exception>
+    /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
+    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    Task RenameAsync(TFileId id, String newFilename, IClientSessionHandle? session = null, CancellationToken cancellationToken = default);
 
     /// <summary>
     /// Uploads a file with the given ID from memory. The chunks are written first and the files document last.
