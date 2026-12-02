@@ -168,7 +168,8 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// </exception>
     /// <remarks>
     /// The next upload checks the bucket's indexes again, whether the drop succeeded or not. Other processes that write to
-    /// the bucket must pause until <see cref="EnsureIndexesAsync"/> has recreated the indexes.
+    /// the bucket must pause until <see cref="EnsureIndexesAsync"/> has recreated the indexes. Complete or abort the
+    /// bucket's open upload streams first: an upload that wrote chunks before the drop loses them and stores a corrupt file.
     /// </remarks>
     Task DropAsync(IClientSessionHandle? session = null, CancellationToken cancellationToken = default);
 
