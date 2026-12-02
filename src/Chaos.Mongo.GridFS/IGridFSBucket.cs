@@ -286,6 +286,74 @@ public interface IGridFSBucket<TMetadata, TFileId>
     Task RenameAsync(TFileId id, String newFilename, IClientSessionHandle? session = null, CancellationToken cancellationToken = default);
 
     /// <summary>
+    /// Replaces the content of the file with the given ID inside the session's transaction, all-or-nothing.
+    /// </summary>
+    /// <param name="session">The session, which must be in a transaction.</param>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="content">The new content.</param>
+    /// <param name="options">
+    /// The chunk size and metadata of the new content, or <c>null</c>. Without a chunk size, the bucket's chunk size
+    /// applies; without metadata, the stored metadata is kept.
+    /// </param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The replaced file.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="session"/> or <paramref name="id"/> is <c>null</c>.</exception>
+    /// <exception cref="InvalidOperationException">The session is not in a transaction.</exception>
+    /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
+    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <remarks>
+    ///     <para>
+    ///     The new content is staged as chunks under a temporary ID. Then the old chunks are deleted, the staged chunks are
+    ///     moved to the file's ID, and the files document gets the new <c>length</c>, <c>chunkSize</c> and
+    ///     <c>uploadDate</c>. The ID, the filename and other fields stay. <c>uploadDate</c> becomes the later of now and the
+    ///     previous upload date plus one millisecond, so every replace changes it and a concurrent full download throws
+    ///     <see cref="GridFSFileChangedException"/>.
+    ///     </para>
+    ///     <para>
+    ///     A source error, or a cancellation seen before a server call, deletes the staged chunks and keeps the transaction
+    ///     usable. A failed server call while staging is rethrown unchanged, with its error labels. A failure after the old
+    ///     chunks were deleted aborts the transaction before it is rethrown, so the previous content stays readable. That
+    ///     phase ignores cancellation. Each chunk is written twice, which suits small and medium files.
+    ///     </para>
+    /// </remarks>
+    Task<GridFSFile<TMetadata, TFileId>> ReplaceFromBytesAsync(IClientSessionHandle session,
+                                                               TFileId id,
+                                                               ReadOnlyMemory<Byte> content,
+                                                               GridFSUploadOptions<TMetadata>? options = null,
+                                                               CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// Replaces the content of the file with the given ID inside the session's transaction, all-or-nothing, with the
+    /// content of <paramref name="source"/> from its current position to its end.
+    /// </summary>
+    /// <param name="session">The session, which must be in a transaction.</param>
+    /// <param name="id">The file's ID.</param>
+    /// <param name="source">
+    /// The stream to read the new content from. It must be seekable, and is returned to its starting position afterwards,
+    /// so a retried transaction reads the same content.
+    /// </param>
+    /// <param name="options">
+    /// The chunk size and metadata of the new content, or <c>null</c>. Without a chunk size, the bucket's chunk size
+    /// applies; without metadata, the stored metadata is kept.
+    /// </param>
+    /// <param name="cancellationToken">A token to cancel the operation.</param>
+    /// <returns>The replaced file.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// <paramref name="session"/>, <paramref name="id"/> or <paramref name="source"/> is <c>null</c>.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">The session is not in a transaction.</exception>
+    /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
+    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document, or the source cannot seek.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <inheritdoc cref="ReplaceFromBytesAsync" path="/remarks"/>
+    Task<GridFSFile<TMetadata, TFileId>> ReplaceFromStreamAsync(IClientSessionHandle session,
+                                                                TFileId id,
+                                                                Stream source,
+                                                                GridFSUploadOptions<TMetadata>? options = null,
+                                                                CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Uploads a file with the given ID from memory. The chunks are written first and the files document last.
     /// </summary>
     /// <param name="id">The file's ID.</param>

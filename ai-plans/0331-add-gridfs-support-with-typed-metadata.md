@@ -154,25 +154,25 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 
 ### Layer 6: Replace
 
-- [ ] `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync`:
+- [x] `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync`:
   - throw `InvalidOperationException` unless the session is in a transaction;
   - throw `GridFSFileNotFoundException` for an unknown ID;
   - follow the stream retry rule;
   - reject input as in Upload › Validation, before reading the source or sending any command.
 
   Inside a transaction, they replace the content under the same ID all-or-nothing: an aborted transaction leaves the previous content readable.
-- [ ] The first replace per service provider runs the lazy index check under Indexes, like an upload.
-- [ ] A committed replace that changes the number of chunks stores the new content. A download in a new session returns:
+- [x] The first replace per service provider runs the lazy index check under Indexes, like an upload.
+- [x] A committed replace that changes the number of chunks stores the new content. A download in a new session returns:
   - the new bytes and the exact new chunk count;
   - the same ID and filename;
   - the chunk size from the options or the bucket default;
   - the metadata given in the options, or the previous metadata when the options carry none.
-- [ ] A source failure while a replace is staging leaves the previous content readable and the caller's transaction usable. A later commit persists the callback's other writes.
-- [ ] A failed driver call while staging is rethrown unchanged, with its error labels, and no clean-up runs.
-- [ ] A failure in the destructive phase that the caller catches leaves the previous content readable, and commits none of the callback's writes.
-- [ ] A full download that overlaps a committed replace throws `GridFSFileChangedException`. This holds for a replace with the same length under a fixed `TimeProvider`, and for one that changes the chunk count.
-- [ ] Tests cover these behaviours.
-- [ ] On this branch:
+- [x] A source failure while a replace is staging leaves the previous content readable and the caller's transaction usable. A later commit persists the callback's other writes.
+- [x] A failed driver call while staging is rethrown unchanged, with its error labels, and no clean-up runs.
+- [x] A failure in the destructive phase that the caller catches leaves the previous content readable, and commits none of the callback's writes.
+- [x] A full download that overlaps a committed replace throws `GridFSFileChangedException`. This holds for a replace with the same length under a fixed `TimeProvider`, and for one that changes the chunk count.
+- [x] Tests cover these behaviours.
+- [x] On this branch:
   - `bash ./build.sh PackCheck` passes;
   - `bash ./build.sh Test` passes on Primary, with at least 90% line coverage for `Chaos.Mongo.GridFS` and at least 95% overall;
   - `bash ./build.sh Test` also passes with `CHAOSMONGO_MONGODB_IMAGE=Latest` and with `--use-latest-tested-mongo-driver`;

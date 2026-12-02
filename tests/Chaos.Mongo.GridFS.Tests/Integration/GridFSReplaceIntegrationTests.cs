@@ -1,0 +1,382 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS.Tests.Integration;
+
+using Chaos.Mongo.TestSupport;
+using FluentAssertions;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Time.Testing;
+using MongoDB.Bson;
+using MongoDB.Driver;
+using NUnit.Framework;
+
+public enum ReplaceMethod
+{
+    Bytes,
+    Stream
+}
+
+[Category("Integration")]
+public class GridFSReplaceIntegrationTests
+{
+    private const Int32 ChunkSize = 1024;
+    private String _connectionString = null!;
+
+    [OneTimeSetUp]
+    public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
+
+    [Test]
+    public async Task Replace_SessionNotInATransaction_ThrowsBeforeAnyCommand([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceNoTxn");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        using var session = await serviceProvider.GetRequiredService<IMongoHelper>().Client.StartSessionAsync();
+        var source = new RecordingSourceStream(GridFSUploads.Content(10));
+
+        var act = session.Invoking(s => Replace(bucket, method, s, ObjectId.GenerateNewId(), source, null));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*needs a session in a transaction*");
+        var nullSession = () => Replace(bucket, method, null!, ObjectId.GenerateNewId(), source, null);
+        (await nullSession.Should().ThrowAsync<ArgumentNullException>()).Which.ParamName.Should().Be("session");
+        source.BytesRead.Should().Be(0);
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task Replace_InvalidInput_ThrowsBeforeReadingTheSourceOrSendingAnyCommand([Values] ReplaceMethod method,
+                                                                                           [Values("metadata", "chunkSize", "id")]
+                                                                                           String invalid)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceInvalid");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        using var session = await serviceProvider.GetRequiredService<IMongoHelper>().Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = new RecordingSourceStream(GridFSUploads.Content(10));
+        var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
+
+        Func<Task> act = invalid switch
+        {
+            "metadata" => session.Invoking(s => Replace(provider.GetBucket<ScalarMetadata>("scalar"), method, s, ObjectId.GenerateNewId(), source,
+                                                        new GridFSUploadOptions<ScalarMetadata>
+                                                        {
+                                                            Metadata = new ScalarMetadata()
+                                                        })),
+            "chunkSize" => session.Invoking(s => Replace(provider.GetBucket<TestMetadata>("bucket"), method, s, ObjectId.GenerateNewId(), source,
+                                                         new GridFSUploadOptions<TestMetadata>
+                                                         {
+                                                             ChunkSizeBytes = 0
+                                                         })),
+            _ => session.Invoking(s => Replace(provider.GetBucket<TestMetadata, String>("strings"), method, s, null!, source, null))
+        };
+
+        var exception = (await act.Should().ThrowAsync<ArgumentException>()).Which;
+        exception.ParamName.Should().Be(invalid == "id" ? "id" : "options");
+        source.BytesRead.Should().Be(0);
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task ReplaceFromStreamAsync_NonSeekableOrNullSource_ThrowsBeforeAnyCommand([Values] Boolean nullSource)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceSource");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        using var session = await serviceProvider.GetRequiredService<IMongoHelper>().Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = nullSource ? null : new RecordingSourceStream(GridFSUploads.Content(10), false);
+
+        var act = session.Invoking(s => bucket.ReplaceFromStreamAsync(s, ObjectId.GenerateNewId(), source!));
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("source");
+        source?.BytesRead.Should().Be(0);
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task Replace_UnknownId_ThrowsGridFSFileNotFoundException([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceUnknown");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await bucket.EnsureIndexesAsync();
+        using var session = await serviceProvider.GetRequiredService<IMongoHelper>().Client.StartSessionAsync();
+        session.StartTransaction();
+        var id = ObjectId.GenerateNewId();
+
+        var act = session.Invoking(s => Replace(bucket, method, s, id, new MemoryStream(GridFSUploads.Content(10)), null));
+
+        await act.Should().ThrowAsync<GridFSFileNotFoundException>().WithMessage($"*no file with the ID {id}*");
+        await session.AbortTransactionAsync();
+    }
+
+    [Test]
+    public async Task Replace_CommittedWithADifferentChunkCount_StoresTheNewContent([Values] ReplaceMethod method, [Values] Boolean withOptions)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceCommitted");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var original = await bucket.UploadFromBytesAsync("report.pdf", GridFSUploads.Content(3 * ChunkSize), new GridFSUploadOptions<TestMetadata>
+        {
+            Metadata = new TestMetadata
+            {
+                Customer = "first"
+            }
+        });
+        var files = helper.Database.GetCollection<BsonDocument>("bucket.files");
+        await files.UpdateOneAsync(new BsonDocument("_id", original.Id), new BsonDocument("$set", new BsonDocument
+        {
+            { "contentType", "application/pdf" },
+            { "md5", "d41d8cd98f00b204e9800998ecf8427e" }
+        }));
+        var content = GridFSUploads.Content((5 * ChunkSize) + 3);
+        var options = withOptions
+            ? new GridFSUploadOptions<TestMetadata>
+            {
+                ChunkSizeBytes = 512,
+                Metadata = new TestMetadata
+                {
+                    Customer = "second"
+                }
+            }
+            : null;
+
+        var replaced = await helper.ExecuteInTransactionAsync((_, session, _) => Replace(bucket, method, session, original.Id, new MemoryStream(content), options));
+
+        using var newSession = await helper.Client.StartSessionAsync();
+        (await bucket.DownloadAsBytesAsync(original.Id, session: newSession)).Should().Equal(content);
+        var stored = await bucket.Files.Find(newSession, f => f.Id == original.Id).SingleAsync();
+        stored.Should().BeEquivalentTo(replaced);
+        stored.Filename.Should().Be("report.pdf");
+        stored.Length.Should().Be(content.Length);
+        var expectedChunkSize = withOptions ? 512 : ChunkSize;
+        stored.ChunkSizeBytes.Should().Be(expectedChunkSize);
+        stored.Metadata!.Customer.Should().Be(withOptions ? "second" : "first");
+        stored.UploadDateUtc.Should().BeAfter(original.UploadDateUtc);
+        var raw = await files.Find(new BsonDocument("_id", original.Id)).SingleAsync();
+        raw["contentType"].Should().Be(new BsonString("application/pdf"));
+        raw.Contains("md5").Should().BeFalse();
+        var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+        (await chunks.CountDocumentsAsync(new BsonDocument("files_id", original.Id))).Should().Be((content.Length + expectedChunkSize - 1) / expectedChunkSize);
+        (await chunks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be((content.Length + expectedChunkSize - 1) / expectedChunkSize);
+    }
+
+    [Test]
+    public async Task Replace_InAnAbortedTransaction_LeavesThePreviousContentReadable([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceAborted");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+
+        await Replace(bucket, method, session, file.Id, new MemoryStream(GridFSUploads.Content(20 * ChunkSize)), null);
+        await session.AbortTransactionAsync();
+
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
+    public async Task ReplaceFromStreamAsync_RetriedTransaction_StoresTheBytesAfterTheStartingPosition()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceRetry");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(ChunkSize));
+        var content = GridFSUploads.Content((3 * ChunkSize) + 10);
+        await using var source = new MemoryStream(content);
+        source.Position = 9;
+        var positions = new List<Int64>();
+        var pass = 0;
+
+        await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            pass++;
+            await bucket.ReplaceFromStreamAsync(session, file.Id, source, cancellationToken: token);
+            positions.Add(source.Position);
+            if (pass < 3)
+            {
+                var exception = new MongoException("Simulated transient error.");
+                exception.AddErrorLabel("TransientTransactionError");
+                throw exception;
+            }
+        });
+
+        positions.Should().Equal(9, 9, 9);
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content[9..]);
+    }
+
+    [Test]
+    public async Task Replace_FirstPerServiceProvider_RunsTheLazyIndexCheck()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceLazy");
+        ObjectId id;
+        await using (var first = CreateServices(databaseName))
+            id = (await first.GetRequiredService<IGridFSBucket<TestMetadata>>().UploadFromBytesAsync("a.bin", GridFSUploads.Content(10))).Id;
+
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+
+        await helper.ExecuteInTransactionAsync((_, session, _) => bucket.ReplaceFromBytesAsync(session, id, GridFSUploads.Content(20)));
+        var listIndexesAfterFirst = recorder.Commands.Count(c => c.Name == "listIndexes");
+        await helper.ExecuteInTransactionAsync((_, session, _) => bucket.ReplaceFromBytesAsync(session, id, GridFSUploads.Content(30)));
+
+        listIndexesAfterFirst.Should().Be(2);
+        recorder.Commands.Count(c => c.Name == "listIndexes").Should().Be(2);
+    }
+
+    [Test]
+    public async Task ReplaceFromStreamAsync_SourceFailureWhileStaging_KeepsThePreviousContentAndTheTransactionUsable()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceSourceError");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var documents = helper.Database.GetCollection<BsonDocument>("documents");
+        await helper.Database.CreateCollectionAsync("documents");
+        var source = new RecordingSourceStream(GridFSUploads.Content(20 * ChunkSize))
+        {
+            EndOfContentException = new IOException("source failed")
+        };
+
+        await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            await documents.InsertOneAsync(session, new BsonDocument("_id", "other"), cancellationToken: token);
+            var replace = () => bucket.ReplaceFromStreamAsync(session, file.Id, source, cancellationToken: token);
+            await replace.Should().ThrowAsync<IOException>().WithMessage("source failed");
+        });
+
+        (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
+    public async Task Replace_FailedDriverCallWhileStaging_IsRethrownUnchangedWithoutCleanUp([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceStagingFault");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(3 * ChunkSize));
+        var failure = new MongoException("Simulated driver failure.");
+        failure.AddErrorLabel("SimulatedLabel");
+        var inserts = 0;
+        ((GridFSBucket<TestMetadata, ObjectId>)bucket).ReplaceHook = (step, _) =>
+            step == GridFSReplaceStep.StagingInsert && inserts++ == 1 ? Task.FromException(failure) : Task.CompletedTask;
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        recorder.Clear();
+
+        var act = session.Invoking(s => Replace(bucket, method, s, file.Id, new MemoryStream(GridFSUploads.Content(40 * ChunkSize)), null));
+
+        var thrown = (await act.Should().ThrowAsync<MongoException>()).Which;
+        thrown.Should().BeSameAs(failure);
+        thrown.HasErrorLabel("SimulatedLabel").Should().BeTrue();
+        recorder.Commands.Should().NotContain(c => c.Name == "delete");
+        recorder.For("insert", "bucket.chunks").Should().ContainSingle();
+        await session.AbortTransactionAsync();
+    }
+
+    [Test]
+    public async Task Replace_FailureInTheDestructivePhaseThatTheCallerCatches_CommitsNothing([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceDestructive");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var documents = helper.Database.GetCollection<BsonDocument>("documents");
+        await helper.Database.CreateCollectionAsync("documents");
+        ((GridFSBucket<TestMetadata, ObjectId>)bucket).ReplaceHook = (step, _) =>
+            step == GridFSReplaceStep.AfterOldChunksDeleted ? Task.FromException(new InvalidOperationException("destructive failure")) : Task.CompletedTask;
+        var stillInTransaction = true;
+
+        await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            await documents.InsertOneAsync(session, new BsonDocument("_id", "other"), cancellationToken: token);
+            var replace = () => Replace(bucket, method, session, file.Id, new MemoryStream(GridFSUploads.Content(5 * ChunkSize)), null);
+            await replace.Should().ThrowAsync<InvalidOperationException>().WithMessage("destructive failure");
+            stillInTransaction = session.IsInTransaction;
+        });
+
+        stillInTransaction.Should().BeFalse();
+        (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
+    public async Task Download_OverlappingACommittedReplace_ThrowsGridFSFileChangedException([Values] DownloadMethod method, [Values] Boolean sameLength)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceOverlap");
+        var timeProvider = new FakeTimeProvider(new DateTimeOffset(2026, 5, 6, 7, 8, 9, TimeSpan.Zero));
+        await using var serviceProvider = CreateServices(databaseName, configureServices: services => services.AddSingleton<TimeProvider>(timeProvider));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var length = 40 * ChunkSize;
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(length));
+        var replacement = new Byte[sameLength ? length : length + (7 * ChunkSize)];
+        var replaces = 0;
+        ((GridFSBucket<TestMetadata, ObjectId>)bucket).BetweenDownloadBatchesHook = async _ =>
+        {
+            if (replaces++ == 0)
+                await helper.ExecuteInTransactionAsync((_, session, token) => bucket.ReplaceFromBytesAsync(session, file.Id, replacement, cancellationToken: token));
+        };
+
+        var act = () => GridFSDownloads.DownloadAsync(bucket, method, file.Id);
+
+        await act.Should().ThrowAsync<GridFSFileChangedException>();
+        replaces.Should().BeGreaterThan(0);
+        (await bucket.Files.Find(f => f.Id == file.Id).SingleAsync()).UploadDateUtc.Should().Be(file.UploadDateUtc.AddMilliseconds(1));
+    }
+
+    private static Task<GridFSFile<TMetadata, ObjectId>> Replace<TMetadata>(IGridFSBucket<TMetadata, ObjectId> bucket,
+                                                                            ReplaceMethod method,
+                                                                            IClientSessionHandle session,
+                                                                            ObjectId id,
+                                                                            Stream source,
+                                                                            GridFSUploadOptions<TMetadata>? options)
+        where TMetadata : class
+        => method == ReplaceMethod.Stream
+            ? bucket.ReplaceFromStreamAsync(session, id, source, options)
+            : ReplaceFromBytesAsync(bucket, session, id, source, options);
+
+    private static Task<GridFSFile<TMetadata, String>> Replace<TMetadata>(IGridFSBucket<TMetadata, String> bucket,
+                                                                          ReplaceMethod method,
+                                                                          IClientSessionHandle session,
+                                                                          String id,
+                                                                          Stream source,
+                                                                          GridFSUploadOptions<TMetadata>? options)
+        where TMetadata : class
+        => method == ReplaceMethod.Stream
+            ? bucket.ReplaceFromStreamAsync(session, id, source, options)
+            : bucket.ReplaceFromBytesAsync(session, id, new Byte[10], options);
+
+    private static Task<GridFSFile<TMetadata, ObjectId>> ReplaceFromBytesAsync<TMetadata>(IGridFSBucket<TMetadata, ObjectId> bucket,
+                                                                                          IClientSessionHandle session,
+                                                                                          ObjectId id,
+                                                                                          Stream source,
+                                                                                          GridFSUploadOptions<TMetadata>? options)
+        where TMetadata : class
+        => bucket.ReplaceFromBytesAsync(session, id, source is MemoryStream memory ? memory.ToArray() : new Byte[10], options);
+
+    private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null, Action<IServiceCollection>? configureServices = null)
+        => GridFSTestServices.Create(_connectionString, databaseName,
+                                     gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder, configureServices);
+}

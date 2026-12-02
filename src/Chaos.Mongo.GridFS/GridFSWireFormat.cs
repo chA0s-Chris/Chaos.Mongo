@@ -21,6 +21,7 @@ internal static class GridFSWireFormat
     public const String FileChunkSizeElement = "chunkSize";
     public const String FileFilenameElement = "filename";
     public const String FileLengthElement = "length";
+    public const String FileMd5Element = "md5";
     public const String FileMetadataElement = "metadata";
     public const String FileUploadDateElement = "uploadDate";
     public const String FilesCollectionSuffix = ".files";

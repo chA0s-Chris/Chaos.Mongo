@@ -1,0 +1,315 @@
+// Copyright (c) 2025 Christian Flessa. All rights reserved.
+// This file is licensed under the MIT license. See LICENSE in the project root for more information.
+namespace Chaos.Mongo.GridFS;
+
+using Microsoft.Extensions.Logging;
+using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
+using MongoDB.Driver;
+
+internal partial class GridFSBucket<TMetadata, TFileId>
+{
+    private const Int64 ReplaceMaximumBatchBytes = 16 * 1024 * 1024;
+    private const Int32 ReplaceMaximumBatchChunks = 16;
+
+    /// <summary>
+    /// Gets or sets a hook that runs at the given step of a replace, inside the step's error handling. Only tests set it,
+    /// to inject failures.
+    /// </summary>
+    internal Func<GridFSReplaceStep, CancellationToken, Task>? ReplaceHook { get; set; }
+
+    private async Task AbortCallerTransactionAsync(IClientSessionHandle session)
+    {
+        try
+        {
+            if (session.IsInTransaction)
+                await session.AbortTransactionAsync(CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            Context.Logger.LogWarning(exception, "Aborting the transaction after a failed replace in GridFS bucket {BucketName} failed.", BucketName);
+        }
+    }
+
+    private async Task DeleteStagedChunksAsync(IClientSessionHandle session, ObjectId stagingId)
+    {
+        try
+        {
+            var filter = new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", stagingId));
+            await ChunksRaw.DeleteManyAsync(session, filter, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            Context.Logger.LogWarning(exception, "Deleting the staged chunks {StagingId} of a replace in GridFS bucket {BucketName} failed.", stagingId, BucketName);
+        }
+    }
+
+    /// <summary>
+    /// Deletes the old chunks, promotes the staged chunks to <paramref name="id"/> one by one, filtered on the full
+    /// <c>{ files_id, n }</c>, and updates the files document. It ignores cancellation, and on any failure it aborts the
+    /// caller's transaction before rethrowing, so the previous content stays readable.
+    /// </summary>
+    private async Task<GridFSFile<TMetadata, TFileId>> PromoteAsync(IClientSessionHandle session,
+                                                                    TFileId id,
+                                                                    BsonDocument existing,
+                                                                    ObjectId stagingId,
+                                                                    Staged staged,
+                                                                    Int32 chunkSizeBytes,
+                                                                    TMetadata? metadata)
+    {
+        var idValue = SerializeValue(IdSerializer, id);
+        var previousUploadDate = existing.GetValue(GridFSWireFormat.FileUploadDateElement, BsonNull.Value) is BsonDateTime previous
+            ? previous.MillisecondsSinceEpoch + 1
+            : Int64.MinValue;
+        var uploadDate = new BsonDateTime(Math.Max(Context.TimeProvider.GetUtcNow().ToUnixTimeMilliseconds(), previousUploadDate));
+        var set = new BsonDocument
+        {
+            { GridFSWireFormat.FileLengthElement, new BsonInt64(staged.Length) },
+            { GridFSWireFormat.FileChunkSizeElement, new BsonInt32(chunkSizeBytes) },
+            { GridFSWireFormat.FileUploadDateElement, uploadDate }
+        };
+        if (metadata is not null)
+            set.Add(GridFSWireFormat.FileMetadataElement, SerializeValue(MetadataSerializer, metadata));
+
+        var update = new BsonDocument
+        {
+            { "$set", set },
+            { "$unset", new BsonDocument(GridFSWireFormat.FileMd5Element, "") }
+        };
+
+        try
+        {
+            var deleteOptions = new DeleteOptions
+            {
+                Collation = Collation.Simple
+            };
+            await ChunksRaw.DeleteManyAsync(session, CreateIdFilter<BsonDocument>(GridFSWireFormat.ChunkFilesIdElement, id), deleteOptions, CancellationToken.None)
+                           .ConfigureAwait(false);
+            if (ReplaceHook is { } hook)
+                await hook(GridFSReplaceStep.AfterOldChunksDeleted, CancellationToken.None).ConfigureAwait(false);
+
+            for (var chunkNumber = 0; chunkNumber < staged.ChunkCount; chunkNumber++)
+            {
+                var chunkFilter = new BsonDocument
+                {
+                    { GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", stagingId) },
+                    { GridFSWireFormat.ChunkNumberElement, new BsonDocument("$eq", chunkNumber) }
+                };
+                var promote = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, idValue));
+                await ChunksRaw.UpdateOneAsync(session, chunkFilter, promote, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            }
+
+            var updateOptions = new UpdateOptions
+            {
+                Collation = Collation.Simple
+            };
+            await FilesRaw.UpdateOneAsync(session, CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), update, updateOptions, CancellationToken.None)
+                          .ConfigureAwait(false);
+        }
+        catch
+        {
+            await AbortCallerTransactionAsync(session).ConfigureAwait(false);
+            throw;
+        }
+
+        var replaced = new BsonDocument(existing).Merge(set, true);
+        replaced.Remove(GridFSWireFormat.FileMd5Element);
+        return BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(replaced);
+    }
+
+    private async Task<GridFSFile<TMetadata, TFileId>> ReplaceCoreAsync(IClientSessionHandle session,
+                                                                        TFileId id,
+                                                                        Int32 chunkSizeBytes,
+                                                                        TMetadata? metadata,
+                                                                        Func<Memory<Byte>, CancellationToken, ValueTask<Int32>> read,
+                                                                        CancellationToken cancellationToken)
+    {
+        await EnsureIndexesLazilyAsync(session, cancellationToken).ConfigureAwait(false);
+        var existing = await FindFirstFileDocumentAsync(CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), null, 0, session, cancellationToken)
+                           .ConfigureAwait(false)
+                       ?? throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
+
+        var stagingId = ObjectId.GenerateNewId();
+        var staged = await StageAsync(session, stagingId, chunkSizeBytes, read, cancellationToken).ConfigureAwait(false);
+        return await PromoteAsync(session, id, existing, stagingId, staged, chunkSizeBytes, metadata).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// Writes the new content as chunks under <paramref name="stagingId"/>, in batches of at most 16 chunks and 16 MiB.
+    /// A source error, a cancellation seen before a driver call or a chunk number beyond <see cref="Int32.MaxValue"/>
+    /// deletes the staged chunks and rethrows; a failed driver call is rethrown unchanged without clean-up.
+    /// </summary>
+    private async Task<Staged> StageAsync(IClientSessionHandle session,
+                                          ObjectId stagingId,
+                                          Int32 chunkSizeBytes,
+                                          Func<Memory<Byte>, CancellationToken, ValueTask<Int32>> read,
+                                          CancellationToken cancellationToken)
+    {
+        var batch = new List<BsonDocument>();
+        var batchBytes = 0L;
+        var length = 0L;
+        var chunkCount = 0L;
+        var insertedAny = false;
+        var buffer = new Byte[chunkSizeBytes];
+        var buffered = 0;
+
+        while (true)
+        {
+            Int32 count;
+            try
+            {
+                count = await read(buffer.AsMemory(buffered), cancellationToken).ConfigureAwait(false);
+            }
+            catch
+            {
+                if (insertedAny)
+                    await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
+
+                throw;
+            }
+
+            if (count == 0)
+                break;
+
+            buffered += count;
+            length = checked(length + count);
+            if (buffered < chunkSizeBytes)
+                continue;
+
+            await AddChunkAsync(buffer).ConfigureAwait(false);
+            buffer = new Byte[chunkSizeBytes];
+            buffered = 0;
+        }
+
+        if (buffered > 0)
+            await AddChunkAsync(buffer.AsSpan(0, buffered).ToArray()).ConfigureAwait(false);
+
+        await FlushAsync().ConfigureAwait(false);
+        return new Staged(length, (Int32)chunkCount);
+
+        async Task AddChunkAsync(Byte[] data)
+        {
+            if (chunkCount > Int32.MaxValue)
+            {
+                if (insertedAny)
+                    await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
+
+                throw new InvalidOperationException(
+                    $"The replacement content cannot be stored with a chunk size of {chunkSizeBytes} bytes: its chunk number would exceed {Int32.MaxValue}.");
+            }
+
+            batch.Add(new BsonDocument
+            {
+                { GridFSWireFormat.IdElement, ObjectId.GenerateNewId() },
+                { GridFSWireFormat.ChunkFilesIdElement, stagingId },
+                { GridFSWireFormat.ChunkNumberElement, (Int32)chunkCount },
+                { GridFSWireFormat.ChunkDataElement, new BsonBinaryData(data) }
+            });
+            chunkCount++;
+            batchBytes += data.Length;
+            if (batch.Count >= ReplaceMaximumBatchChunks || batchBytes + chunkSizeBytes > ReplaceMaximumBatchBytes)
+                await FlushAsync().ConfigureAwait(false);
+        }
+
+        async Task FlushAsync()
+        {
+            if (batch.Count == 0)
+                return;
+
+            if (cancellationToken.IsCancellationRequested)
+            {
+                if (insertedAny)
+                    await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
+
+                cancellationToken.ThrowIfCancellationRequested();
+            }
+
+            if (ReplaceHook is { } hook)
+                await hook(GridFSReplaceStep.StagingInsert, cancellationToken).ConfigureAwait(false);
+
+            await ChunksRaw.InsertManyAsync(session, batch, cancellationToken: cancellationToken).ConfigureAwait(false);
+            insertedAny = true;
+            batch.Clear();
+            batchBytes = 0;
+        }
+    }
+
+    /// <summary>
+    /// Validates a replace before it reads the source or sends any command, and returns the chunk size to use.
+    /// </summary>
+    private Int32 ValidateReplace(IClientSessionHandle session, TFileId id, GridFSUploadOptions<TMetadata>? options)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ThrowIfNull(id);
+        var chunkSizeBytes = ValidateUploadOptions(options);
+        if (!session.IsInTransaction)
+        {
+            throw new InvalidOperationException(
+                $"A replace in GridFS bucket '{BucketName}' needs a session in a transaction, so the old content is only removed together with the new.");
+        }
+
+        return chunkSizeBytes;
+    }
+
+    public async Task<GridFSFile<TMetadata, TFileId>> ReplaceFromBytesAsync(IClientSessionHandle session,
+                                                                            TFileId id,
+                                                                            ReadOnlyMemory<Byte> content,
+                                                                            GridFSUploadOptions<TMetadata>? options = null,
+                                                                            CancellationToken cancellationToken = default)
+    {
+        var chunkSizeBytes = ValidateReplace(session, id, options);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var offset = 0;
+        return await ReplaceCoreAsync(session, id, chunkSizeBytes, options?.Metadata, (buffer, _) =>
+        {
+            var count = Math.Min(buffer.Length, content.Length - offset);
+            content.Slice(offset, count).CopyTo(buffer);
+            offset += count;
+            return ValueTask.FromResult(count);
+        }, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<GridFSFile<TMetadata, TFileId>> ReplaceFromStreamAsync(IClientSessionHandle session,
+                                                                             TFileId id,
+                                                                             Stream source,
+                                                                             GridFSUploadOptions<TMetadata>? options = null,
+                                                                             CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        var chunkSizeBytes = ValidateReplace(session, id, options);
+        if (!source.CanSeek)
+        {
+            throw new ArgumentException("The source of a GridFS replace must be seekable, so a retried transaction can read it again.",
+                                        nameof(source));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        // ExecuteInTransactionAsync runs its callback again after a transient error, so the source returns to its
+        // starting position.
+        var startPosition = source.Position;
+        try
+        {
+            return await ReplaceCoreAsync(session, id, chunkSizeBytes, options?.Metadata, source.ReadAsync, cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            source.Position = startPosition;
+        }
+    }
+
+    /// <summary>
+    /// The content written by the staging phase.
+    /// </summary>
+    private readonly record struct Staged(Int64 Length, Int32 ChunkCount);
+}
+
+/// <summary>
+/// The steps of a replace at which <see cref="GridFSBucket{TMetadata,TFileId}.ReplaceHook"/> runs.
+/// </summary>
+internal enum GridFSReplaceStep
+{
+    StagingInsert,
+    AfterOldChunksDeleted
+}
