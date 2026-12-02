@@ -299,15 +299,24 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         cancellationToken.ThrowIfCancellationRequested();
 
         // ExecuteInTransactionAsync runs its callback again after a transient error, so the source returns to its
-        // starting position.
+        // starting position. It returns at the end of the source, before the destructive phase, so a failure to restore
+        // the position counts as a source error and cannot follow a replace that is already applied.
         var startPosition = source.Position;
         try
         {
-            return await ReplaceCoreAsync(session, id, chunkSizeBytes, options?.Metadata, source.ReadAsync, cancellationToken).ConfigureAwait(false);
+            return await ReplaceCoreAsync(session, id, chunkSizeBytes, options?.Metadata, async (buffer, token) =>
+            {
+                var count = await source.ReadAsync(buffer, token).ConfigureAwait(false);
+                if (count == 0)
+                    source.Position = startPosition;
+
+                return count;
+            }, cancellationToken).ConfigureAwait(false);
         }
-        finally
+        catch
         {
             source.Position = startPosition;
+            throw;
         }
     }
 

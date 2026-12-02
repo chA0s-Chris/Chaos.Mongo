@@ -265,6 +265,34 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task ReplaceFromStreamAsync_SourcePositionCannotBeRestored_KeepsThePreviousContentAndTheTransactionUsable()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplacePositionError");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var documents = helper.Database.GetCollection<BsonDocument>("documents");
+        await helper.Database.CreateCollectionAsync("documents");
+        var source = new RecordingSourceStream(GridFSUploads.Content((20 * ChunkSize) + 5))
+        {
+            PositionSetterException = new IOException("cannot seek")
+        };
+
+        await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            await documents.InsertOneAsync(session, new BsonDocument("_id", "other"), cancellationToken: token);
+            var replace = () => bucket.ReplaceFromStreamAsync(session, file.Id, source, cancellationToken: token);
+            await replace.Should().ThrowAsync<IOException>().WithMessage("cannot seek");
+        });
+
+        (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
     public async Task Replace_FailedDriverCallWhileStaging_IsRethrownUnchangedWithoutCleanUp([Values] ReplaceMethod method)
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceStagingFault");
