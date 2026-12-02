@@ -53,7 +53,8 @@ internal sealed class GridFSIndexes
 
         var files = database.GetCollection<BsonDocument>($"{bucketName}{GridFSWireFormat.FilesCollectionSuffix}", settings);
         var writeConcern = files.Settings.WriteConcern.IsAcknowledged ? files.Settings.WriteConcern : WriteConcern.Acknowledged;
-        _files = files.WithReadPreference(ReadPreference.Primary).WithWriteConcern(writeConcern);
+        // The emptiness check must see files that are not yet majority-committed, so it reads with the local read concern.
+        _files = files.WithReadPreference(ReadPreference.Primary).WithReadConcern(ReadConcern.Local).WithWriteConcern(writeConcern);
         _chunks = database.GetCollection<BsonDocument>($"{bucketName}{GridFSWireFormat.ChunksCollectionSuffix}", settings)
                           .WithReadPreference(ReadPreference.Primary)
                           .WithWriteConcern(writeConcern);
@@ -396,7 +397,7 @@ internal sealed class GridFSIndexes
     }
 
     /// <summary>
-    /// Returns whether the files collection has no documents, reading from the primary.
+    /// Returns whether the files collection has no documents, reading from the primary with the local read concern.
     /// </summary>
     private async Task<Boolean> IsFilesCollectionEmptyAsync(CancellationToken cancellationToken)
         => !await _files.Find(FilterDefinition<BsonDocument>.Empty)
