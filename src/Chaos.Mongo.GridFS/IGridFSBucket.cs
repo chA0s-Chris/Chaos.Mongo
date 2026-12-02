@@ -318,8 +318,9 @@ public interface IGridFSBucket<TMetadata, TFileId>
     ///     usable. A failed server call while staging is rethrown unchanged, with its error labels. A failure after the old
     ///     chunks were deleted aborts the transaction before it is rethrown, so the previous content stays readable. A
     ///     transaction callback that catches this exception must rethrow it: the driver returns from an aborted
-    ///     transaction without committing any of its writes. That phase ignores cancellation. Each chunk is written twice,
-    ///     which suits small and medium files.
+    ///     transaction without committing any of its writes. The session is then no longer in a transaction, so a later
+    ///     write with it is committed on its own. That phase ignores cancellation. Each chunk is written twice, which suits
+    ///     small and medium files.
     ///     </para>
     /// </remarks>
     Task<GridFSFile<TMetadata, TFileId>> ReplaceFromBytesAsync(IClientSessionHandle session,

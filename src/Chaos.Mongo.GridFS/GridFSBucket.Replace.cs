@@ -315,6 +315,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         }
         catch
         {
+            // A position that cannot be restored replaces the original exception on purpose: a retried transaction would
+            // otherwise read the source from the wrong position and store the wrong content.
             source.Position = startPosition;
             throw;
         }
