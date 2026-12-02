@@ -2,6 +2,8 @@
 
 Chaos.Mongo extends the MongoDB driver's index manager with `CreateOneOrUpdateAsync`. It creates a missing index and recreates an existing named index when its specification differs from the desired definition.
 
+GridFS buckets manage their own indexes and never drop or recreate one; see [GridFS: Indexes](gridfs.md#indexes).
+
 ```csharp
 using Chaos.Mongo;
 using MongoDB.Driver;

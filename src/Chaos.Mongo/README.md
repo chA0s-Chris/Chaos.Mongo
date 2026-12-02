@@ -49,8 +49,9 @@ public sealed class UserRepository(IMongoHelper mongo)
 
 - [`Chaos.Mongo.EventStore`](https://www.nuget.org/packages/Chaos.Mongo.EventStore) adds aggregate-based event sourcing.
 - [`Chaos.Mongo.Outbox`](https://www.nuget.org/packages/Chaos.Mongo.Outbox) adds transactional message persistence and background delivery.
+- [`Chaos.Mongo.GridFS`](https://www.nuget.org/packages/Chaos.Mongo.GridFS) adds GridFS file storage with typed metadata and transaction support.
 
-Both extension packages reference `Chaos.Mongo`; they are installed separately and are not part of this core package.
+The extension packages reference `Chaos.Mongo`; they are installed separately and are not part of this core package.
 
 ## Documentation
 

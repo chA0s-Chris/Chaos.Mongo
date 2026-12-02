@@ -1,6 +1,6 @@
 # Getting Started with Chaos.Mongo
 
-`Chaos.Mongo` registers a MongoDB client, database, and helper APIs with Microsoft dependency injection. It also provides the foundation used by the Event Store and Transactional Outbox packages.
+`Chaos.Mongo` registers a MongoDB client, database, and helper APIs with Microsoft dependency injection. It also provides the foundation used by the Event Store, Transactional Outbox and GridFS packages.
 
 ## Installation
 
@@ -23,7 +23,7 @@ var app = builder.Build();
 app.Run();
 ```
 
-`AddMongo` returns a `MongoBuilder`, which is used to register migrations, configurators, queues, event stores, and the outbox.
+`AddMongo` returns a `MongoBuilder`, which is used to register migrations, configurators, queues, event stores, the outbox, and [GridFS](gridfs.md) buckets.
 
 ## Connection setup
 

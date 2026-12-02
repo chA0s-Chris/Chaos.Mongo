@@ -6,7 +6,7 @@ Guidance for testing application code that depends on Chaos.Mongo.
 
 Chaos.Mongo's core services are plain interfaces — `IMongoHelper`, `IMongoMigrationRunner`,
 `IMongoConfiguratorRunner`, `IMongoQueue<TPayload>`, `IEventStore<TAggregate>` (`Chaos.Mongo.EventStore`), `IOutbox`
-(`Chaos.Mongo.Outbox`), and similar — so unit tests that only exercise in-memory logic can depend on a hand-crafted
+(`Chaos.Mongo.Outbox`), `IGridFSBucket<TMetadata>` (`Chaos.Mongo.GridFS`), and similar — so unit tests that only exercise in-memory logic can depend on a hand-crafted
 test double instead of a real database. Implement only the members your code under test uses; throw
 `NotImplementedException` from the rest so an unexpected call fails loudly instead of returning a misleading default:
 
@@ -132,9 +132,35 @@ first delivery. Pass a higher `attemptCount` to test how the publisher treats a 
 like one the processor delivers: `IsLocked` is `true`, `LockedUtc` is the current UTC time and `LockId` is a generated
 value. The other state members keep their defaults.
 
+## Testing GridFS Code
+
+`GridFSFile<TMetadata, TFileId>` has public `init` setters, so a test double of `IGridFSBucket<TMetadata>` or
+`IGridFSBucket<TMetadata, TFileId>` can return stored files without a database:
+
+```csharp
+using Chaos.Mongo.GridFS;
+using MongoDB.Bson;
+
+var file = new GridFSFile<InvoiceAttachment, ObjectId>
+{
+    Id = ObjectId.GenerateNewId(),
+    Filename = "invoice.pdf",
+    Length = 1024,
+    ChunkSizeBytes = 261120,
+    UploadDateUtc = DateTime.UtcNow,
+    Metadata = new InvoiceAttachment { InvoiceNumber = "A-1001" }
+};
+```
+
+Only the package can create `GridFSUploadStream<TMetadata, TFileId>` and `GridFSDownloadStream<TMetadata, TFileId>`,
+so a double throws `NotImplementedException` from the methods that open streams. Test code that opens streams, and
+transaction and index behaviour, against a real replica set instead, as described in
+[Integration Tests](#integration-tests-a-real-database).
+
 ## Related documentation
 
 - [Getting Started](getting-started.md)
 - [Database migrations](migrations.md)
 - [Distributed locking](distributed-locking.md)
 - [Message queues](queues.md)
+- [GridFS](gridfs.md)

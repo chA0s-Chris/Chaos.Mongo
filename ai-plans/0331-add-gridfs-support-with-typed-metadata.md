@@ -180,7 +180,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 
 ### Layer 7: Documentation
 
-- [ ] `src/Chaos.Mongo.GridFS/README.md` is completed, and a new `docs/gridfs.md` covers:
+- [x] `src/Chaos.Mongo.GridFS/README.md` is completed, and a new `docs/gridfs.md` covers:
   - registration, resolution and the bucket settings;
   - an example that filters and updates a metadata member through `bucket.Files` with the caller's session;
   - the rules under "Sessions and transactions", the stream retry rule and large files;
@@ -193,7 +193,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
     - the synchronous stream members;
     - the clashing type names;
   - the `GuidSerializer` handling.
-- [ ] These places include the new package:
+- [x] These places include the new package:
   - the intro, installation, package and documentation sections of the root `README.md`;
   - `SECURITY.md`;
   - `docs/getting-started.md`;
@@ -206,7 +206,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
   - `docs/testing.md` (test doubles for `GridFSFile`);
   - `docs/compatibility-policy.md` (the index names `filename_1_uploadDate_1` and `files_id_1_n_1` become contract);
   - the project overview in `src/AGENTS.md`.
-- [ ] On this branch, `bash ./build.sh PackCheck` passes.
+- [x] On this branch, `bash ./build.sh PackCheck` passes.
 
 ## Technical Details
 

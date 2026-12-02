@@ -23,7 +23,8 @@ API: a breaking change to a public type or member ships only in a major release.
   newer version is used yet.
 - Default collection names, index names, lock names, persisted enum values (names or numbers, depending on their
   representation) and metric names, tags and units are contract: changing one is a breaking change. The queue's
-  processing index is named `IX_Queue_Processing`.
+  processing index is named `IX_Queue_Processing`. The GridFS indexes are named `filename_1_uploadDate_1` and
+  `files_id_1_n_1`, as in the GridFS specification.
 - A closed generic type's default collection name is derived from its type arguments, recursively formatted the
   same way, and never from the assembly identity of any type argument: `Envelope<A>` and `Envelope<B>` get different
   names, and a package upgrade that only changes a type argument's assembly version never changes the name. A type

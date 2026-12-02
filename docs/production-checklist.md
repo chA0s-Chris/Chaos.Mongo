@@ -95,6 +95,26 @@ A message only reaches `Failed` with a finite `WithMaxRetries(...)`; by default,
 **Metrics:** the meter `OutboxMetrics.MeterName` (`Chaos.Mongo.Outbox`), tagged per outbox with `outbox.destination`;
 see [Metrics](transactional-outbox.md#metrics) and set up the [Suggested Alerts](transactional-outbox.md#suggested-alerts).
 
+## Chaos.Mongo.GridFS
+
+**Indexes**
+
+| Collection | Index | Created |
+|---|---|---|
+| `{bucketName}.files` | `filename_1_uploadDate_1` on `{ filename: 1, uploadDate: 1 }` | While automatic index creation is on (the default): by the bucket's configurator for registered buckets, and by the lazy check before the first upload or replace. The lazy check creates indexes on a populated collection only for registered buckets. Always by `IGridFSBucket.EnsureIndexesAsync`. See [GridFS: Indexes](gridfs.md#indexes) |
+| `{bucketName}.chunks` | `files_id_1_n_1`, unique, on `{ files_id: 1, n: 1 }` | As above. Uploads with caller-supplied IDs require it and fail without it |
+
+Existing indexes with the same keys are kept, whatever their names. Uploads list the indexes once per bucket and
+service provider, so the application needs read access to them; creating them needs `createIndex`. With a role that
+lacks it, create the indexes before deployment and turn automatic index creation off. Create the indexes before a
+transaction first uses a bucket: index creation inside a transaction gives up after 5 seconds when that transaction
+already touched the files collection. See [Indexes and Transactions](gridfs.md#indexes-and-transactions).
+
+**Retention.** Files are kept until deleted. Uploads that fail without clean-up, for example after a crash, leave
+orphaned chunks; remove them with [`DeleteOrphanedChunksAsync`](gridfs.md#orphaned-chunks).
+
+**Metrics:** none.
+
 ## Related documentation
 
 - [Configuration](configuration.md)

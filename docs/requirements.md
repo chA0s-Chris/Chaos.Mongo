@@ -16,7 +16,9 @@ single-node replica set suffices), because [transactions](transactions.md) requi
 change-stream notifications also need a replica set or sharded cluster; a standalone server still
 works through polling alone, bounded by `WithLockLeaseTime(...)`/the lease recovery interval, without real-time
 notification of newly published items. Other features, including migrations and the optional
-`TryStartTransactionAsync`/`TryStartSessionAsync` fallback, run against a standalone server too.
+`TryStartTransactionAsync`/`TryStartSessionAsync` fallback, run against a standalone server too. [GridFS](gridfs.md)
+operations inside a transaction, including every replace, need a replica set or sharded cluster; GridFS operations
+without a transaction also work on a standalone server.
 
 The minimum supported server line is **MongoDB 7.0**. Some features need a newer server:
 

@@ -170,6 +170,7 @@ lives:
 | [Tamper-evidence anchors](event-store.md#anchoring) | Prefix `Integrity`: `IntegrityAnchors`, `IntegrityAnchorLeaves` and so on | `WithCollectionPrefix(prefix)` on both `IntegrityAnchoringBuilder` and `IntegrityVerificationBuilder`, with the same value |
 | [Queues](queues.md) | `_Queue.` followed by a name derived from the payload type | `MongoQueueBuilder<TPayload>.WithCollectionName(name)` |
 | [Outboxes](transactional-outbox.md) | `Outbox` | `OutboxBuilder.WithCollectionName(name)`, distinct for every outbox |
+| [GridFS buckets](gridfs.md#registration) | No default: `{bucketName}.files` and `{bucketName}.chunks` for the name you pass | `GridFSBuilder.WithBucket<TMetadata>(bucketName, ...)` or `IGridFSBucketProvider.GetBucket<TMetadata>(bucketName)` |
 | Locks and migration history | `_locks` and `_migrations` | `MongoOptions.LockCollectionName` and `MigrationHistoryCollectionName` |
 
 Setting `UseDefaultCollectionNames` to `false` makes `IMongoHelper.GetCollection<T>()` throw `KeyNotFoundException`
