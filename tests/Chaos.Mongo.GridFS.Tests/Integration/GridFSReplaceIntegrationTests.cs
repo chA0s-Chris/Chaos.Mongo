@@ -296,6 +296,30 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task ReplaceFromStreamAsync_SourceThatAbortsTheTransaction_ThrowsAndKeepsThePreviousContent([Values(4, 16)] Int32 chunkCount)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceSourceAborts");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = new RecordingSourceStream(GridFSUploads.Content(chunkCount * ChunkSize))
+        {
+            // ReSharper disable once AccessToDisposedClosure
+            EndOfContentAction = () => session.AbortTransaction()
+        };
+
+        var act = session.Invoking(s => bucket.ReplaceFromStreamAsync(s, file.Id, source));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction ended or changed*previous content was deleted*");
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
     public async Task ReplaceFromStreamAsync_SourcePositionCannotBeRestored_KeepsThePreviousContentAndTheTransactionUsable()
     {
         var databaseName = TestDatabases.NewName("GridFSReplacePositionError");
@@ -371,6 +395,35 @@ public class GridFSReplaceIntegrationTests
             await documents.InsertOneAsync(session, new BsonDocument("_id", "other"), cancellationToken: token);
             var replace = () => Replace(bucket, method, session, file.Id, new MemoryStream(GridFSUploads.Content(5 * ChunkSize)), null);
             await replace.Should().ThrowAsync<InvalidOperationException>().WithMessage("destructive failure");
+            stillInTransaction = session.IsInTransaction;
+        });
+
+        stillInTransaction.Should().BeFalse();
+        (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
+    public async Task Replace_ClockFailureAfterStagingThatTheCallerCatches_CommitsNothing([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceClockFailure");
+        var clock = new FailingTimeProvider();
+        await using var serviceProvider = CreateServices(databaseName, configureServices: services => services.AddSingleton<TimeProvider>(clock));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var documents = helper.Database.GetCollection<BsonDocument>("documents");
+        await helper.Database.CreateCollectionAsync("documents");
+        clock.Fails = true;
+        var stillInTransaction = true;
+
+        await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            await documents.InsertOneAsync(session, new BsonDocument("_id", "other"), cancellationToken: token);
+            var replace = () => Replace(bucket, method, session, file.Id, new MemoryStream(GridFSUploads.Content(5 * ChunkSize)), null);
+            await replace.Should().ThrowAsync<InvalidOperationException>().WithMessage("clock failed");
             stillInTransaction = session.IsInTransaction;
         });
 
@@ -495,4 +548,14 @@ public class GridFSReplaceIntegrationTests
     private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null, Action<IServiceCollection>? configureServices = null)
         => GridFSTestServices.Create(_connectionString, databaseName,
                                      gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder, configureServices);
+
+    /// <summary>
+    /// A clock that throws once <see cref="Fails"/> is set, to fail a replace right after staging.
+    /// </summary>
+    private sealed class FailingTimeProvider : TimeProvider
+    {
+        public Boolean Fails { get; set; }
+
+        public override DateTimeOffset GetUtcNow() => Fails ? throw new InvalidOperationException("clock failed") : base.GetUtcNow();
+    }
 }
