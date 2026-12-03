@@ -319,6 +319,8 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
 - **Staging phase.** All new chunks are written under a temporary `files_id`.
   - On an error from the source stream, or on a cancellation seen before a driver call or before the destructive
     phase starts, the replace deletes its temporary chunks and rethrows. The caller's transaction stays usable.
+  - If reading the source ends or replaces the caller's transaction, the replace deletes its temporary chunks and
+    throws `InvalidOperationException` before the destructive phase starts.
   - A failed driver call is rethrown unchanged, with its error labels and without clean-up, because the server has
     already aborted the transaction or its state is unknown.
 - **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID one chunk
@@ -410,7 +412,8 @@ It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` 
 - **The 5-second limit.** If the caller's transaction has already touched an existing files collection, index
   creation outside the session waits for that transaction to end. Index creation inside a transaction therefore
   sends `maxTimeMS: 5000`; when it expires, the upload throws `InvalidOperationException` saying that the bucket's
-  indexes must exist before a transaction uses it. Create them with a configurator or `EnsureIndexesAsync` first.
+  indexes must exist before a transaction uses it. Building the indexes of a bucket that already holds many chunks can
+  also take longer than that. Create them with a configurator or `EnsureIndexesAsync` first.
 
 ### Permissions
 
@@ -464,11 +467,13 @@ members always use the same one.
   `NotSupportedException`. `Flush` and `FlushAsync` do nothing, so asynchronous writers such as
   `StreamWriter.WriteAsync`/`FlushAsync`, `GZipStream` and `JsonSerializer.SerializeAsync` work. On download streams,
   `Seek`, `Position` and `Length` work synchronously because they do no I/O; upload streams report `Position` and
-  `Length` as the bytes written and cannot seek. Only `DisposeAsync` can clean up an unfinished upload: a
-  synchronous `Dispose` closes it without clean-up and logs a warning.
-- **Clashing type names.** `IGridFSBucket<…>`, `GridFSException`, `GridFSFileNotFoundException`,
-  `GridFSDownloadStream<…>` and `GridFSUploadStream<…>` also exist in `MongoDB.Driver.GridFS`. The clash only
-  matters in a file that imports both namespaces; resolve it with a using alias:
+  `Length` as the bytes written and cannot seek. The driver closes a download stream's server cursor synchronously,
+  so disposing a stream that was not read to the end, and the first read after a seek, block for that round trip.
+  Only `DisposeAsync` can clean up an unfinished upload: a synchronous `Dispose` closes it without clean-up and logs
+  a warning.
+- **Clashing type names.** `IGridFSBucket<TMetadata>`, `GridFSException` and `GridFSFileNotFoundException` also exist
+  in `MongoDB.Driver.GridFS`. The stream types share their names but not their number of type parameters, so they do
+  not clash. The clash only matters in a file that imports both namespaces; resolve it with a using alias:
 
   ```csharp
   using Chaos.Mongo.GridFS;
