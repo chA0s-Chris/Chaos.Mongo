@@ -290,10 +290,10 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         }
 
         Byte[] data;
-        if (_bufferedBytes == _chunkSizeBytes)
+        if (_bufferedBytes == _chunkSizeBytes && _chunkBuffer is { } fullChunk)
         {
             // A full chunk takes over the buffer, and the next write allocates a new one.
-            data = _chunkBuffer!;
+            data = fullChunk;
             _chunkBuffer = null;
         }
         else
