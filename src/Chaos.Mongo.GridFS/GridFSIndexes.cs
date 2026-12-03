@@ -85,7 +85,8 @@ internal sealed class GridFSIndexes
     /// </param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <exception cref="InvalidOperationException">
-    /// Inside a transaction, index creation waited for the caller's transaction until the time limit expired.
+    /// Inside a transaction, index creation did not finish within the time limit, for example because it waited for the
+    /// caller's transaction.
     /// </exception>
     public async Task<GridFSIndexState> EnsureLazilyAsync(Boolean automaticCreation,
                                                           Boolean isRegistered,
@@ -390,8 +391,9 @@ internal sealed class GridFSIndexes
         catch (MongoException exception) when (maxTime is not null && IsMaxTimeExpired(exception))
         {
             throw new InvalidOperationException(
-                $"The indexes of GridFS bucket '{_bucketName}' must exist before a transaction uses it: creating them waited for the caller's " +
-                "transaction, which has already used the bucket. Create them with EnsureIndexesAsync before the transaction starts.",
+                $"The indexes of GridFS bucket '{_bucketName}' must exist before a transaction uses it: creating them did not finish within " +
+                $"{TransactionIndexCreationTimeout.TotalSeconds:0} seconds, for example because the caller's transaction has already used the bucket " +
+                "or the bucket holds many chunks. Create them with EnsureIndexesAsync before the transaction starts.",
                 exception);
         }
     }
