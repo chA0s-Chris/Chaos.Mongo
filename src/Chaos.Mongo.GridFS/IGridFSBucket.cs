@@ -100,7 +100,10 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// The metadata does not serialize to a BSON document, or the session is in a transaction and the source cannot seek.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
-    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// Outside a transaction, the bucket's write concern is unacknowledged, or reading the source ended or replaced the
+    /// session's transaction. The upload then writes no further chunks.
+    /// </exception>
     /// <remarks>
     /// Inside a transaction the source must be seekable: the upload returns it to its starting position afterwards, so
     /// a callback of <c>ExecuteInTransactionAsync</c> that is retried after a transient error reads the same content.
