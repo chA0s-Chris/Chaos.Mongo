@@ -317,11 +317,10 @@ public interface IGridFSBucket<TMetadata, TFileId>
     ///     A source error, or a cancellation seen before a server call or before the old chunks are deleted, deletes the
     ///     staged chunks and keeps the transaction usable. A failed server call while staging is rethrown unchanged, with
     ///     its error labels. A failure after staging aborts the transaction before it is rethrown, so the previous content
-    ///     stays readable. A
-    ///     transaction callback that catches this exception must rethrow it: the driver returns from an aborted
-    ///     transaction without committing any of its writes. The session is then no longer in a transaction, so a later
-    ///     write with it is committed on its own. That phase ignores cancellation. Each chunk is written twice, which suits
-    ///     small and medium files.
+    ///     stays readable. A transaction callback that catches this exception must rethrow it: the driver returns from
+    ///     an aborted transaction without committing any of its writes. The session is then no longer in a transaction,
+    ///     so a later write with it is committed on its own. That phase ignores cancellation. Each chunk is written
+    ///     twice, which suits small and medium files.
     ///     </para>
     /// </remarks>
     Task<GridFSFile<TMetadata, TFileId>> ReplaceFromBytesAsync(IClientSessionHandle session,
@@ -356,7 +355,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
     /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document, or the source cannot seek.</exception>
     /// <exception cref="InvalidOperationException">
-    /// Reading the source ended or replaced the session's transaction. The replace stops before the old chunks are deleted.
+    /// The source ended or replaced the session's transaction. The replace stops before the old chunks are deleted.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <inheritdoc cref="ReplaceFromBytesAsync" path="/remarks"/>

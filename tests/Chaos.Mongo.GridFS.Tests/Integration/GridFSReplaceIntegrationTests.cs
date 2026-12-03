@@ -320,6 +320,30 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task ReplaceFromStreamAsync_SourcePositionThatAbortsTheTransaction_ThrowsAndKeepsThePreviousContent()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplacePositionAborts");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = new RecordingSourceStream(GridFSUploads.Content(4 * ChunkSize))
+        {
+            // ReSharper disable once AccessToDisposedClosure
+            PositionGetterAction = () => session.AbortTransaction()
+        };
+
+        var act = session.Invoking(s => bucket.ReplaceFromStreamAsync(s, file.Id, source));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction ended or changed*previous content was deleted*");
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
     public async Task ReplaceFromStreamAsync_SourcePositionCannotBeRestored_KeepsThePreviousContentAndTheTransactionUsable()
     {
         var databaseName = TestDatabases.NewName("GridFSReplacePositionError");

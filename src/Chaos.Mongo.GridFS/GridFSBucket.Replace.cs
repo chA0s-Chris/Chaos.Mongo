@@ -128,13 +128,13 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     }
 
     private async Task<GridFSFile<TMetadata, TFileId>> ReplaceCoreAsync(IClientSessionHandle session,
+                                                                        GridFSTransactionState transaction,
                                                                         TFileId id,
                                                                         Int32 chunkSizeBytes,
                                                                         TMetadata? metadata,
                                                                         Func<Memory<Byte>, CancellationToken, ValueTask<Int32>> read,
                                                                         CancellationToken cancellationToken)
     {
-        var transaction = GridFSTransactionState.Capture(session);
         await EnsureIndexesLazilyAsync(session, cancellationToken).ConfigureAwait(false);
         var existing = await FindFirstFileDocumentAsync(CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), null, 0, session, cancellationToken)
                            .ConfigureAwait(false)
@@ -282,14 +282,15 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
 
         throw new InvalidOperationException(
-            $"The session's transaction ended or changed while GridFS bucket '{BucketName}' read the new content, so the replace " +
-            "stopped before the previous content was deleted. The source must not end the session's transaction.");
+            $"The session's transaction ended or changed during a replace in GridFS bucket '{BucketName}', so the replace stopped " +
+            "before the previous content was deleted. The source must not end the session's transaction.");
     }
 
     /// <summary>
-    /// Validates a replace before it reads the source or sends any command, and returns the chunk size to use.
+    /// Validates a replace before it reads the source or sends any command, and returns the chunk size to use and the
+    /// session's transaction, captured before the source is used, so a source that ends it is detected.
     /// </summary>
-    private Int32 ValidateReplace(IClientSessionHandle session, TFileId id, GridFSUploadOptions<TMetadata>? options)
+    private (Int32 ChunkSizeBytes, GridFSTransactionState Transaction) ValidateReplace(IClientSessionHandle session, TFileId id, GridFSUploadOptions<TMetadata>? options)
     {
         ArgumentNullException.ThrowIfNull(session);
         ThrowIfNull(id);
@@ -300,7 +301,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                 $"A replace in GridFS bucket '{BucketName}' needs a session in a transaction, so the old content is only removed together with the new.");
         }
 
-        return chunkSizeBytes;
+        return (chunkSizeBytes, GridFSTransactionState.Capture(session));
     }
 
     public async Task<GridFSFile<TMetadata, TFileId>> ReplaceFromBytesAsync(IClientSessionHandle session,
@@ -309,11 +310,11 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                             GridFSUploadOptions<TMetadata>? options = null,
                                                                             CancellationToken cancellationToken = default)
     {
-        var chunkSizeBytes = ValidateReplace(session, id, options);
+        var (chunkSizeBytes, transaction) = ValidateReplace(session, id, options);
         cancellationToken.ThrowIfCancellationRequested();
 
         var offset = 0;
-        return await ReplaceCoreAsync(session, id, chunkSizeBytes, options?.Metadata, (buffer, _) =>
+        return await ReplaceCoreAsync(session, transaction, id, chunkSizeBytes, options?.Metadata, (buffer, _) =>
         {
             var count = Math.Min(buffer.Length, content.Length - offset);
             content.Slice(offset, count).CopyTo(buffer);
@@ -329,7 +330,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                              CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var chunkSizeBytes = ValidateReplace(session, id, options);
+        var (chunkSizeBytes, transaction) = ValidateReplace(session, id, options);
         if (!source.CanSeek)
         {
             throw new ArgumentException("The source of a GridFS replace must be seekable, so a retried transaction can read it again.",
@@ -344,7 +345,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         var startPosition = source.Position;
         try
         {
-            return await ReplaceCoreAsync(session, id, chunkSizeBytes, options?.Metadata, async (buffer, token) =>
+            return await ReplaceCoreAsync(session, transaction, id, chunkSizeBytes, options?.Metadata, async (buffer, token) =>
             {
                 var count = await source.ReadAsync(buffer, token).ConfigureAwait(false);
                 if (count == 0)
