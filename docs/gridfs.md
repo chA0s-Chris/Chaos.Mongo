@@ -317,8 +317,8 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
 ```
 
 - **Staging phase.** All new chunks are written under a temporary `files_id`.
-  - On an error from the source stream, or on a cancellation seen before a driver call, the replace deletes its
-    temporary chunks and rethrows. The caller's transaction stays usable.
+  - On an error from the source stream, or on a cancellation seen before a driver call or before the destructive
+    phase starts, the replace deletes its temporary chunks and rethrows. The caller's transaction stays usable.
   - A failed driver call is rethrown unchanged, with its error labels and without clean-up, because the server has
     already aborted the transaction or its state is unknown.
 - **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID one chunk
@@ -372,7 +372,8 @@ GridFS needs two indexes:
 | `{bucketName}.files` | `{ filename: 1, uploadDate: 1 }` | `filename_1_uploadDate_1` |
 | `{bucketName}.chunks` | `{ files_id: 1, n: 1 }`, unique | `files_id_1_n_1` |
 
-They are created with the bucket's write concern when it is acknowledged, and with `WriteConcern.Acknowledged`
+They are created with the simple collation, so they match how IDs are compared even on a collection with another
+default collation. They use the bucket's write concern when it is acknowledged, and `WriteConcern.Acknowledged`
 otherwise. Existing indexes are matched by their keys, whatever their names; a non-partial unique chunks index among
 them is enough. Matching indexes that are non-unique or partial are kept: the package never drops or recreates an
 index.
@@ -465,9 +466,9 @@ members always use the same one.
   `Seek`, `Position` and `Length` work synchronously because they do no I/O; upload streams report `Position` and
   `Length` as the bytes written and cannot seek. Only `DisposeAsync` can clean up an unfinished upload: a
   synchronous `Dispose` closes it without clean-up and logs a warning.
-- **Clashing type names.** `IGridFSBucket<…>`, `GridFSFileNotFoundException`, `GridFSDownloadStream<…>` and
-  `GridFSUploadStream<…>` also exist in `MongoDB.Driver.GridFS`. The clash only matters in a file that imports both
-  namespaces; resolve it with a using alias:
+- **Clashing type names.** `IGridFSBucket<…>`, `GridFSException`, `GridFSFileNotFoundException`,
+  `GridFSDownloadStream<…>` and `GridFSUploadStream<…>` also exist in `MongoDB.Driver.GridFS`. The clash only
+  matters in a file that imports both namespaces; resolve it with a using alias:
 
   ```csharp
   using Chaos.Mongo.GridFS;
