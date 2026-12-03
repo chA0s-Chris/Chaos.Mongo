@@ -161,6 +161,27 @@ public class GridFSSerializationSetupTests
     }
 
     [Test]
+    public void GetBucket_FileClassMapWithFilenameDefaultValue_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<FilenameDefaultValueMetadata>(cm => cm.GetMemberMap(f => f.Filename).SetDefaultValue("unnamed"));
+
+        AssertResolutionThrows<FilenameDefaultValueMetadata>("*'Filename'*no default value*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapWithGuidIdWithoutRepresentation_ThrowsInvalidOperationException()
+    {
+        BsonClassMap.RegisterClassMap<GridFSFile<UnspecifiedGuidIdMetadata, Guid>>(cm =>
+        {
+            cm.SetIgnoreExtraElements(true);
+            cm.MapIdMember(f => f.Id).SetElementName("_id").SetSerializer(new GuidSerializer(GuidRepresentation.Unspecified));
+            MapRemainingMembers(cm);
+        });
+
+        AssertResolutionThrows<UnspecifiedGuidIdMetadata, Guid>("*'Id'*'_id'*serializer*");
+    }
+
+    [Test]
     public void GetBucket_FileClassMapThatWritesNullMetadata_ThrowsInvalidOperationException()
     {
         RegisterFileClassMap<NullMetadataMetadata>(cm => cm.GetMemberMap(f => f.Metadata).SetIgnoreIfNull(false));
@@ -282,21 +303,27 @@ public class GridFSSerializationSetupTests
 
     private static void AssertResolutionThrows<TMetadata>(String messagePattern)
         where TMetadata : class
+        => AssertResolutionThrows<TMetadata, ObjectId>(messagePattern);
+
+    private static void AssertResolutionThrows<TMetadata, TFileId>(String messagePattern)
+        where TMetadata : class
+        where TFileId : notnull
     {
         using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
         var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
 
-        var act = () => provider.GetBucket<TMetadata>("mismatch");
+        var act = () => provider.GetBucket<TMetadata, TFileId>("mismatch");
 
-        act.Should().Throw<InvalidOperationException>().WithMessage($"*{typeof(GridFSFile<TMetadata, ObjectId>).FullName}*").And.Message.Should().Match(messagePattern);
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{typeof(GridFSFile<TMetadata, TFileId>).FullName}*").And.Message.Should().Match(messagePattern);
     }
 
     private static IGridFSBucket<TMetadata> ResolveBucket<TMetadata>(IServiceProvider serviceProvider)
         where TMetadata : class
         => serviceProvider.GetRequiredService<IGridFSBucket<TMetadata>>();
 
-    private static void MapRemainingMembers<TMetadata>(BsonClassMap<GridFSFile<TMetadata, ObjectId>> cm)
+    private static void MapRemainingMembers<TMetadata, TFileId>(BsonClassMap<GridFSFile<TMetadata, TFileId>> cm)
         where TMetadata : class
+        where TFileId : notnull
     {
         cm.MapMember(f => f.Filename).SetElementName("filename").SetIgnoreIfNull(true);
         cm.MapMember(f => f.Length).SetElementName("length").SetSerializer(new Int64Serializer());
@@ -320,6 +347,8 @@ public sealed class ElementNameMetadata;
 
 public sealed class ExtraElementsMetadata;
 
+public sealed class FilenameDefaultValueMetadata;
+
 public sealed class FilenameSerializerMetadata;
 
 public sealed class IgnoreIfDefaultMetadata;
@@ -341,6 +370,8 @@ public sealed class SerializerMetadata;
 public sealed class ShouldSerializeMetadata;
 
 public sealed class StringIdMetadata;
+
+public sealed class UnspecifiedGuidIdMetadata;
 
 /// <summary>
 /// Renames every member to its upper-case name, so tests can tell the application's element names from GridFS's.

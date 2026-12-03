@@ -89,13 +89,13 @@ internal static class GridFSSerializationSetup
         var memberMap = classMap.GetMemberMap(memberName);
         if (memberMap is null || !String.Equals(memberMap.ElementName, elementName, StringComparison.Ordinal) ||
             (pinned && memberMap.IgnoreIfDefault) ||
-            (omittedWhenNull && (!memberMap.IgnoreIfNull || memberMap.IsRequired)) ||
+            (omittedWhenNull && (!memberMap.IgnoreIfNull || memberMap.IsRequired || memberMap.DefaultValue is not null)) ||
             memberMap.ShouldSerializeMethod is not null ||
             (serializerMatches is not null && !serializerMatches(memberMap.GetSerializer())))
         {
             throw Mismatch(classMap.ClassType, $"member '{memberName}' must be mapped to the element '{elementName}'" +
                                                (pinned ? " with IgnoreIfDefault disabled," : String.Empty) +
-                                               (omittedWhenNull ? " with IgnoreIfNull enabled and IsRequired disabled," : String.Empty) +
+                                               (omittedWhenNull ? " with IgnoreIfNull enabled, IsRequired disabled and no default value," : String.Empty) +
                                                " without a ShouldSerialize method" +
                                                (serializerMatches is null ? String.Empty : " and with the GridFS serializer"));
         }
@@ -143,12 +143,14 @@ internal static class GridFSSerializationSetup
             var existing = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
             CheckIgnoreExtraElements(existing);
 
-            // Buckets with other metadata types share the chunks class map, so the ID must use its files_id serializer.
+            // Buckets with other metadata types share the chunks class map, so the ID must use its files_id serializer. A
+            // Guid serializer without a representation cannot write the ID.
             var filesIdSerializer = BsonClassMap.IsClassMapRegistered(typeof(GridFSChunk<TFileId>))
                 ? BsonClassMap.LookupClassMap(typeof(GridFSChunk<TFileId>)).GetMemberMap(nameof(GridFSChunk<TFileId>.FilesId))?.GetSerializer()
                 : null;
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Id), GridFSWireFormat.IdElement, true,
-                        filesIdSerializer is null ? null : s => AreEquivalent(filesIdSerializer, s));
+                        s => s is not GuidSerializer { GuidRepresentation: GuidRepresentation.Unspecified } &&
+                             (filesIdSerializer is null || AreEquivalent(filesIdSerializer, s)));
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Filename), GridFSWireFormat.FileFilenameElement, false,
                         s => s is StringSerializer { Representation: BsonType.String }, true);
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Length), GridFSWireFormat.FileLengthElement, true,
