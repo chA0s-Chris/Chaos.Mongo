@@ -329,6 +329,13 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
             _failure = ExceptionDispatchInfo.Capture(exception);
             throw;
         }
+        catch
+        {
+            // A failed or cancelled fetch may have consumed a batch on the server, so the next read reopens the cursor at
+            // this chunk instead of reading on.
+            DisposeCursor();
+            throw;
+        }
 
         return data.AsMemory(offset);
     }

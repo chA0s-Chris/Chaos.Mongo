@@ -224,6 +224,31 @@ public class GridFSDownloadValidationIntegrationTests
     }
 
     [Test]
+    public async Task OpenDownloadStreamAsync_ReadAfterAFailedBatchFetch_ReopensTheCursorAtTheNextChunk()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadRetryFetch");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)),
+                                                                    recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(40 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var fetches = 0;
+        ((GridFSBucket<TestMetadata, ObjectId>)bucket).BetweenDownloadBatchesHook = _ =>
+            fetches++ == 0 ? Task.FromException(new TimeoutException("fetch failed")) : Task.CompletedTask;
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id);
+        var received = new List<Byte>();
+
+        await stream.Invoking(s => ReadIntoAsync(s, received)).Should().ThrowAsync<TimeoutException>().WithMessage("fetch failed");
+        recorder.Clear();
+        await ReadIntoAsync(stream, received);
+        received.Should().Equal(content);
+        recorder.For("find", "bucket.chunks").Should().ContainSingle()
+                .Which.Command["filter"]["n"].Should().Be(new BsonDocument("$gte", 16L));
+    }
+
+    [Test]
     public async Task OpenDownloadStreamAsync_ReadAgainAfterTheCorruptionCheckWasCancelled_ThrowsTheCorruption()
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadRetryCancelled");
@@ -312,6 +337,14 @@ public class GridFSDownloadValidationIntegrationTests
 
         buffer[..total].Should().Equal(content.Skip(start).Take(count));
         stream.Position.Should().Be(start + total);
+    }
+
+    private static async Task ReadIntoAsync(Stream stream, List<Byte> received)
+    {
+        var buffer = new Byte[ChunkSize];
+        Int32 read;
+        while ((read = await stream.ReadAsync(buffer)) > 0)
+            received.AddRange(buffer[..read]);
     }
 
     private static String ExpectedReason(Corruption corruption)

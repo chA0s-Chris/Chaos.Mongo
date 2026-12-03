@@ -9,7 +9,9 @@ namespace Chaos.Mongo.GridFS;
 /// <typeparam name="TFileId">The type of the file's ID.</typeparam>
 /// <remarks>
 ///     <para>
-///     Only the asynchronous reads do I/O. <see cref="System.IO.Stream.Read(Byte[],Int32,Int32)"/> and
+///     Only the asynchronous reads do I/O, apart from closing the driver's cursor: disposing a stream that was not read to
+///     the end, and the first read after a seek, close the cursor on the server, which the driver does synchronously.
+///     <see cref="System.IO.Stream.Read(Byte[],Int32,Int32)"/> and
 ///     <see cref="System.IO.Stream.Write(Byte[],Int32,Int32)"/> throw <see cref="NotSupportedException"/>, while
 ///     <see cref="System.IO.Stream.Seek"/>, <see cref="System.IO.Stream.Position"/> and
 ///     <see cref="System.IO.Stream.Length"/> work synchronously.
