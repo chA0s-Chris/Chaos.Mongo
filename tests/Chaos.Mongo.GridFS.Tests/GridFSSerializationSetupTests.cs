@@ -86,6 +86,25 @@ public class GridFSSerializationSetupTests
     }
 
     [Test]
+    public void GetBucket_DefaultFileClassMapAfterOneWithOtherIdSerializer_ThrowsInvalidOperationExceptionNamingTheConflict()
+    {
+        BsonClassMap.RegisterClassMap<GridFSFile<CustomIdSerializerMetadata, Int16>>(cm =>
+        {
+            cm.SetIgnoreExtraElements(true);
+            cm.MapIdMember(f => f.Id).SetElementName("_id").SetSerializer(new Int16Serializer(BsonType.String));
+            MapRemainingMembers(cm);
+        });
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
+        _ = provider.GetBucket<CustomIdSerializerMetadata, Int16>("custom");
+
+        var act = () => provider.GetBucket<DefaultIdSerializerMetadata, Int16>("default");
+
+        act.Should().Throw<InvalidOperationException>()
+           .WithMessage($"*{typeof(GridFSFile<DefaultIdSerializerMetadata, Int16>).FullName}*serializes its ID differently*'{typeof(Int16).FullName}'*");
+    }
+
+    [Test]
     public void GetBucket_FileClassMapThatKeepsExtraElements_ThrowsInvalidOperationException()
     {
         RegisterFileClassMap<ExtraElementsMetadata>(cm => cm.SetIgnoreExtraElements(false));
@@ -125,6 +144,14 @@ public class GridFSSerializationSetupTests
         RegisterFileClassMap<SerializerMetadata>(cm => cm.GetMemberMap(f => f.UploadDateUtc).SetSerializer(new DateTimeSerializer(DateTimeKind.Local)));
 
         AssertResolutionThrows<SerializerMetadata>("*'UploadDateUtc'*'uploadDate'*serializer*");
+    }
+
+    [Test]
+    public void GetBucket_FileClassMapWithDateOnlyUploadDate_ThrowsInvalidOperationException()
+    {
+        RegisterFileClassMap<DateOnlyUploadDateMetadata>(cm => cm.GetMemberMap(f => f.UploadDateUtc).SetSerializer(new DateTimeSerializer(true)));
+
+        AssertResolutionThrows<DateOnlyUploadDateMetadata>("*'UploadDateUtc'*'uploadDate'*serializer*");
     }
 
     [Test]
@@ -342,6 +369,12 @@ public class GridFSSerializationSetupTests
             change(cm);
         });
 }
+
+public sealed class CustomIdSerializerMetadata;
+
+public sealed class DateOnlyUploadDateMetadata;
+
+public sealed class DefaultIdSerializerMetadata;
 
 public sealed class ElementNameMetadata;
 

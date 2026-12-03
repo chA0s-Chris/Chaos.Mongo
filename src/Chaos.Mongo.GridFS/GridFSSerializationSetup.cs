@@ -50,7 +50,7 @@ internal static class GridFSSerializationSetup
         {
             var fileClassMap = RegisterFileClassMap<TMetadata, TFileId>();
             var idSerializer = fileClassMap.IdMemberMap.GetSerializer();
-            RegisterChunkClassMap<TFileId>(idSerializer);
+            RegisterChunkClassMap<TFileId>(idSerializer, fileClassMap.ClassType);
         }
     }
 
@@ -105,7 +105,7 @@ internal static class GridFSSerializationSetup
         => new($"The class map of '{classType.FullName}' does not match the GridFS wire format: its {detail}. " +
                "Remove the class map and let Chaos.Mongo.GridFS register it.");
 
-    private static void RegisterChunkClassMap<TFileId>(IBsonSerializer idSerializer)
+    private static void RegisterChunkClassMap<TFileId>(IBsonSerializer idSerializer, Type fileType)
         where TFileId : notnull
     {
         if (BsonClassMap.IsClassMapRegistered(typeof(GridFSChunk<TFileId>)))
@@ -114,7 +114,19 @@ internal static class GridFSSerializationSetup
             CheckIgnoreExtraElements(existing);
             CheckMember(existing, nameof(GridFSChunk<TFileId>.Id), GridFSWireFormat.IdElement, true,
                         s => s is ObjectIdSerializer { Representation: BsonType.ObjectId });
-            CheckMember(existing, nameof(GridFSChunk<TFileId>.FilesId), GridFSWireFormat.ChunkFilesIdElement, true, s => AreEquivalent(idSerializer, s));
+            CheckMember(existing, nameof(GridFSChunk<TFileId>.FilesId), GridFSWireFormat.ChunkFilesIdElement, true, null);
+
+            // The chunks class map takes its files_id serializer from the first files class map of this ID type, so a
+            // later files class map with another ID serializer conflicts with that one, not with the chunks class map.
+            if (existing.GetMemberMap(nameof(GridFSChunk<TFileId>.FilesId)) is { } filesIdMemberMap &&
+                !AreEquivalent(idSerializer, filesIdMemberMap.GetSerializer()))
+            {
+                throw new InvalidOperationException(
+                    $"The class map of '{fileType.FullName}' serializes its ID differently from the files class map that GridFS buckets " +
+                    $"with the ID type '{typeof(TFileId).FullName}' already use. Use the same ID serializer in every files class map of " +
+                    "that ID type.");
+            }
+
             CheckMember(existing, nameof(GridFSChunk<TFileId>.N), GridFSWireFormat.ChunkNumberElement, true,
                         s => s is Int32Serializer { Representation: BsonType.Int32 });
             CheckMember(existing, nameof(GridFSChunk<TFileId>.Data), GridFSWireFormat.ChunkDataElement, true,
@@ -158,7 +170,7 @@ internal static class GridFSSerializationSetup
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.ChunkSizeBytes), GridFSWireFormat.FileChunkSizeElement, true,
                         s => s is Int32Serializer { Representation: BsonType.Int32 });
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.UploadDateUtc), GridFSWireFormat.FileUploadDateElement, true,
-                        s => s is DateTimeSerializer { Kind: DateTimeKind.Utc, Representation: BsonType.DateTime });
+                        s => s is DateTimeSerializer { Kind: DateTimeKind.Utc, Representation: BsonType.DateTime, DateOnly: false });
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Metadata), GridFSWireFormat.FileMetadataElement, false, null, true);
             if (existing.IdMemberMap is null)
                 throw Mismatch(existing.ClassType, $"member '{nameof(GridFSFile<TMetadata, TFileId>.Id)}' must be its ID member");
