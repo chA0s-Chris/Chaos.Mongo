@@ -87,14 +87,16 @@ public class GridFSUploadIntegrationTests
 
         var container = await MongoDbTestContainer.StartContainerAsync();
         var localPath = $"/tmp/{file.Id}";
-        var result = await container.ExecAsync([
-            "sh", "-c",
-            $"mongofiles --quiet --username mongo --password mongo --authenticationDatabase admin --db {databaseName} --prefix bucket " +
-            $"get_id '{{\"$oid\":\"{file.Id}\"}}' --local {localPath} && base64 -w0 {localPath} && rm {localPath}"
+        var mongofiles = $"mongofiles --quiet --username mongo --password mongo --authenticationDatabase admin --db {databaseName} --prefix bucket";
+        var byName = await container.ExecAsync(["sh", "-c", $"{mongofiles} get tool.bin --local {localPath} && base64 -w0 {localPath} && rm {localPath}"]);
+        var byId = await container.ExecAsync([
+            "sh", "-c", $"{mongofiles} get_id '{{\"$oid\":\"{file.Id}\"}}' --local {localPath} && base64 -w0 {localPath} && rm {localPath}"
         ]);
 
-        result.ExitCode.Should().Be(0, result.Stderr);
-        Convert.FromBase64String(result.Stdout.Trim()).Should().Equal(content);
+        byName.ExitCode.Should().Be(0, byName.Stderr);
+        Convert.FromBase64String(byName.Stdout.Trim()).Should().Equal(content);
+        byId.ExitCode.Should().Be(0, byId.Stderr);
+        Convert.FromBase64String(byId.Stdout.Trim()).Should().Equal(content);
     }
 
     [Test]
