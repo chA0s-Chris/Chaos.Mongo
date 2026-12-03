@@ -245,7 +245,36 @@ public class GridFSDownloadValidationIntegrationTests
         await ReadIntoAsync(stream, received);
         received.Should().Equal(content);
         recorder.For("find", "bucket.chunks").Should().ContainSingle()
-                .Which.Command["filter"]["n"].Should().Be(new BsonDocument("$gte", 16L));
+                .Which.Command["filter"]["n"].Should().Be(new BsonDocument("$not", new BsonDocument("$lt", 15L)));
+    }
+
+    [Test]
+    public async Task OpenDownloadStreamAsync_DuplicateChunkWhereAFailedBatchFetchResumes_ThrowsGridFSCorruptFileException()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadRetryDuplicate");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var id = ObjectId.GenerateNewId();
+        var content = GridFSUploads.Content(40 * ChunkSize);
+        var chunks = Enumerable.Range(0, 40)
+                               .Select(n => GridFSDownloadIntegrationTests.Chunk(id, n, content[(n * ChunkSize)..((n + 1) * ChunkSize)]))
+                               .ToList();
+
+        // The first batch holds 16 chunks and ends with one copy of chunk 15; the other copy starts the next batch.
+        chunks.Add(GridFSDownloadIntegrationTests.Chunk(id, 15, content[(15 * ChunkSize)..(16 * ChunkSize)]));
+        await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(GridFSDownloadIntegrationTests.FilesDocument(id, content.Length, ChunkSize));
+        await database.GetCollection<BsonDocument>("bucket.chunks").InsertManyAsync(chunks);
+        var fetches = 0;
+        ((GridFSBucket<TestMetadata, ObjectId>)bucket).BetweenDownloadBatchesHook = _ =>
+            fetches++ == 0 ? Task.FromException(new TimeoutException("fetch failed")) : Task.CompletedTask;
+        await using var stream = await bucket.OpenDownloadStreamAsync(id);
+        var received = new List<Byte>();
+
+        await stream.Invoking(s => ReadIntoAsync(s, received)).Should().ThrowAsync<TimeoutException>().WithMessage("fetch failed");
+        var readAgain = stream.Invoking(s => ReadIntoAsync(s, received));
+
+        await readAgain.Should().ThrowAsync<GridFSCorruptFileException>().WithMessage("*chunk 15 is out of order where chunk 16 was expected*");
     }
 
     [Test]

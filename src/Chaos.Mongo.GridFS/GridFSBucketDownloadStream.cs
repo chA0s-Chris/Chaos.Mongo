@@ -30,6 +30,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     private Boolean _isFullRead = true;
     private String? _pendingCorruption;
     private Int64 _position;
+    private Int64? _resumedAfterChunkNumber;
 
     public GridFSBucketDownloadStream(GridFSBucket<TMetadata, TFileId> bucket, GridFSStoredFile stored, IClientSessionHandle? session)
     {
@@ -208,8 +209,19 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         if (_cursor is null || _cursorNextChunkNumber != chunkNumber)
             await OpenCursorAsync(chunkNumber, cancellationToken).ConfigureAwait(false);
 
-        var chunk = await NextChunkDocumentAsync(cancellationToken).ConfigureAwait(false)
-                    ?? throw await CorruptAsync($"chunk {chunkNumber} is missing", cancellationToken).ConfigureAwait(false);
+        var chunk = await NextChunkDocumentAsync(cancellationToken).ConfigureAwait(false);
+
+        // A resumed full read returns the chunk it read last again, which was already checked.
+        if (_resumedAfterChunkNumber is { } resumedAfter)
+        {
+            _resumedAfterChunkNumber = null;
+            if (chunk is not null && ReadChunkNumber(chunk) == resumedAfter)
+                chunk = await NextChunkDocumentAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        if (chunk is null)
+            throw await CorruptAsync($"chunk {chunkNumber} is missing", cancellationToken).ConfigureAwait(false);
+
         var number = ReadChunkNumber(chunk);
         if (number is null)
         {
@@ -286,9 +298,19 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         DisposeCursor();
         var filter = new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", _stored.Id));
 
-        // A full read starts without a filter on n, so chunks with an invalid number are found as extra chunks.
-        if (!_isFullRead || chunkNumber > 0)
+        // A full read starts without a filter on n, so chunks with an invalid number are found as extra chunks. A full
+        // read that resumes after a failed batch fetch also returns the chunk it read last and every chunk whose number
+        // is not a number, so a duplicate or an invalid chunk at the point where it resumes is still found.
+        _resumedAfterChunkNumber = null;
+        if (!_isFullRead)
+        {
             filter.Add(GridFSWireFormat.ChunkNumberElement, new BsonDocument("$gte", chunkNumber));
+        }
+        else if (chunkNumber > 0)
+        {
+            filter.Add(GridFSWireFormat.ChunkNumberElement, new BsonDocument("$not", new BsonDocument("$lt", chunkNumber - 1)));
+            _resumedAfterChunkNumber = chunkNumber - 1;
+        }
 
         var options = new FindOptions<BsonDocument>
         {
