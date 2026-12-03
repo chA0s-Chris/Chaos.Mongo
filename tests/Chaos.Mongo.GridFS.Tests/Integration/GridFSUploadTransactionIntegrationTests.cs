@@ -121,6 +121,33 @@ public class GridFSUploadTransactionIntegrationTests
     }
 
     [Test]
+    public async Task UploadFromStreamAsync_SourceThatAbortsTheTransaction_ThrowsAndWritesNoChunksOutsideIt()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadSourceAborts");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await CreateCollectionsAsync(helper.Database);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = new RecordingSourceStream(GridFSUploads.Content(20 * ChunkSize))
+        {
+            // The transaction ends before the first batch of 16 chunks is full.
+            // ReSharper disable once AccessToDisposedClosure
+            AfterReadAction = position =>
+            {
+                if (position == 8 * ChunkSize)
+                    session.AbortTransaction();
+            }
+        };
+
+        var act = session.Invoking(s => bucket.UploadFromStreamAsync("a.bin", source, session: s));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state of the session changed*");
+        await AssertEmptyAsync(helper.Database);
+    }
+
+    [Test]
     public async Task UploadFromStreamAsync_SourcePositionCannotBeRestored_StoresNothingAndKeepsTheTransactionUsable()
     {
         var databaseName = TestDatabases.NewName("GridFSUploadPositionError");

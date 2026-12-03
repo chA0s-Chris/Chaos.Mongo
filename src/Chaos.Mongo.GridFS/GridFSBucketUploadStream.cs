@@ -373,6 +373,9 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         if (_batch.Count == 0)
             return;
 
+        // A source read by UploadFromStreamAsync may end the transaction between two batches. The batch is then not
+        // written, because it would be committed on its own outside the transaction.
+        EnsureTransactionStateUnchanged();
         await AbortIfCancellationRequestedAsync(cancellationToken).ConfigureAwait(false);
         try
         {

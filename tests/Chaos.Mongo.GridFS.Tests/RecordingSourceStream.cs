@@ -19,6 +19,11 @@ public sealed class RecordingSourceStream : Stream
     }
 
     /// <summary>
+    /// Gets or sets an action that every read runs after it copied its bytes, with the position it reached.
+    /// </summary>
+    public Action<Int64>? AfterReadAction { get; set; }
+
+    /// <summary>
     /// Gets the number of bytes read so far.
     /// </summary>
     public Int64 BytesRead => Interlocked.Read(ref _position);
@@ -68,6 +73,7 @@ public sealed class RecordingSourceStream : Stream
         var count = (Int32)Math.Min(buffer.Length, _content.Length - _position);
         _content.AsSpan((Int32)_position, count).CopyTo(buffer);
         Interlocked.Add(ref _position, count);
+        AfterReadAction?.Invoke(_position);
         return count;
     }
 
