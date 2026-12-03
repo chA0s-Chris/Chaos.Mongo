@@ -319,8 +319,8 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
 - **Staging phase.** All new chunks are written under a temporary `files_id`.
   - On an error from the source stream, or on a cancellation seen before a driver call or before the destructive
     phase starts, the replace deletes its temporary chunks and rethrows. The caller's transaction stays usable.
-  - If reading the source ends or replaces the caller's transaction, the replace deletes its temporary chunks and
-    throws `InvalidOperationException` before the destructive phase starts.
+  - If the source ends or replaces the caller's transaction, the replace deletes its temporary chunks and throws
+    `InvalidOperationException` before the destructive phase starts.
   - A failed driver call is rethrown unchanged, with its error labels and without clean-up, because the server has
     already aborted the transaction or its state is unknown.
 - **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID one chunk
@@ -339,7 +339,8 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
 
 - **Transaction binding.** An upload stream records whether its session was in a transaction when it was opened, and
   which one. Once that changes, `WriteAsync`, `CompleteAsync` and `AbortAsync` throw `InvalidOperationException`, and
-  `DisposeAsync` does nothing.
+  `DisposeAsync` does nothing. `UploadFromStreamAsync` checks it before each batch of chunks, so a source that ends the
+  transaction stops the upload with the same exception instead of writing chunks outside it.
 - **Download streams.** A download stream opened inside a transaction must finish its reads and seeks before the
   transaction ends.
 - **Hand-managed transactions.** With a transaction you manage yourself, an upload can return normally and
@@ -452,9 +453,9 @@ remain; remove them with [`DeleteOrphanedChunksAsync`](#orphaned-chunks).
 
 `WithGridFS` tries to register a `GuidSerializer` with `GuidRepresentation.Standard`, as the event store does, and
 keeps any `Guid` serializer that is already registered. The `_id` and `files_id` members of a bucket with `Guid` IDs
-use the registered serializer when it has a specified representation, and otherwise their own Standard serializer.
-Either way, `Guid` IDs are stored as BSON binary subtype 4 unless you registered another representation, and both
-members always use the same one.
+use the registered serializer unless it writes binary data without a specified representation, and then their own
+Standard serializer. Either way, `Guid` IDs are stored as BSON binary subtype 4 unless you registered another
+representation, and both members always use the same one.
 
 ## Differences from the MongoDB Driver
 

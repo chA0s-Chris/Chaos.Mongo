@@ -101,7 +101,7 @@ see [Metrics](transactional-outbox.md#metrics) and set up the [Suggested Alerts]
 
 | Collection | Index | Created |
 |---|---|---|
-| `{bucketName}.files` | `filename_1_uploadDate_1` on `{ filename: 1, uploadDate: 1 }` | While automatic index creation is on (the default): by the bucket's configurator for registered buckets, and by the lazy check before the first upload or replace. The lazy check creates indexes on a populated collection only for registered buckets. Always by `IGridFSBucket.EnsureIndexesAsync`. See [GridFS: Indexes](gridfs.md#indexes) |
+| `{bucketName}.files` | `filename_1_uploadDate_1` on `{ filename: 1, uploadDate: 1 }` | While automatic index creation is on (the default): by the bucket's configurator for registered buckets, and by the lazy check before the first upload or replace. The lazy check creates indexes on a populated collection only for registered buckets. Always by `IGridFSBucket<TMetadata, TFileId>.EnsureIndexesAsync`. See [GridFS: Indexes](gridfs.md#indexes) |
 | `{bucketName}.chunks` | `files_id_1_n_1`, unique, on `{ files_id: 1, n: 1 }` | As above. Uploads with caller-supplied IDs require it and fail without it |
 
 Existing indexes with the same keys are kept, whatever their names. Uploads list the indexes once per bucket and
