@@ -47,6 +47,11 @@ public sealed class RecordingSourceStream : Stream
     public override Boolean CanWrite => false;
 
     /// <summary>
+    /// Gets or sets an action that a read at the end of the content runs before it reports the end.
+    /// </summary>
+    public Action? EndOfContentAction { get; set; }
+
+    /// <summary>
     /// Gets or sets an exception that a read at the end of the content throws instead of reporting the end.
     /// </summary>
     public Exception? EndOfContentException { get; set; }
@@ -91,8 +96,13 @@ public sealed class RecordingSourceStream : Stream
 
     public override Int32 Read(Span<Byte> buffer)
     {
-        if (EndOfContentException is not null && _position == _content.Length)
-            throw EndOfContentException;
+        if (_position == _content.Length)
+        {
+            if (EndOfContentException is not null)
+                throw EndOfContentException;
+
+            EndOfContentAction?.Invoke();
+        }
 
         var count = (Int32)Math.Min(buffer.Length, _content.Length - _position);
         _content.AsSpan((Int32)_position, count).CopyTo(buffer);

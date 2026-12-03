@@ -148,8 +148,9 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
     /// <summary>
     /// Writes the new content as chunks under <paramref name="stagingId"/>, in batches of at most 16 chunks and 16 MiB.
-    /// A source error, a cancellation seen before a driver call or a chunk number beyond <see cref="Int32.MaxValue"/>
-    /// deletes the staged chunks and rethrows; a failed driver call is rethrown unchanged without clean-up.
+    /// A source error, a cancellation seen before a driver call or at the end of staging, or a chunk number beyond
+    /// <see cref="Int32.MaxValue"/> deletes the staged chunks and rethrows; a failed driver call is rethrown unchanged
+    /// without clean-up.
     /// </summary>
     private async Task<Staged> StageAsync(IClientSessionHandle session,
                                           ObjectId stagingId,
@@ -197,6 +198,17 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             await AddChunkAsync(buffer.AsSpan(0, buffered).ToArray()).ConfigureAwait(false);
 
         await FlushAsync().ConfigureAwait(false);
+
+        // The destructive phase ignores cancellation, so a cancellation requested since the last check stops the replace
+        // here, while the previous content is still in place.
+        if (cancellationToken.IsCancellationRequested)
+        {
+            if (insertedAny)
+                await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
+
+            cancellationToken.ThrowIfCancellationRequested();
+        }
+
         return new Staged(length, chunkCount);
 
         async Task AddChunkAsync(Byte[] data)

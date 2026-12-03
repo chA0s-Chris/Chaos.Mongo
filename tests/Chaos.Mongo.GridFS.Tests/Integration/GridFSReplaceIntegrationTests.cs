@@ -265,6 +265,37 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task ReplaceFromStreamAsync_CancelledWhenTheSourceEndsOnABatchBoundary_KeepsThePreviousContentAndTheTransactionUsable(
+        [Values(0, 16)] Int32 chunkCount)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceLateCancel");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var documents = helper.Database.GetCollection<BsonDocument>("documents");
+        await helper.Database.CreateCollectionAsync("documents");
+        using var cancellation = new CancellationTokenSource();
+        var cancelled = cancellation.Token;
+        var source = new RecordingSourceStream(GridFSUploads.Content(chunkCount * ChunkSize))
+        {
+            EndOfContentAction = cancellation.Cancel
+        };
+
+        await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            await documents.InsertOneAsync(session, new BsonDocument("_id", "other"), cancellationToken: token);
+            var replace = () => bucket.ReplaceFromStreamAsync(session, file.Id, source, cancellationToken: cancelled);
+            await replace.Should().ThrowAsync<OperationCanceledException>();
+        });
+
+        (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
     public async Task ReplaceFromStreamAsync_SourcePositionCannotBeRestored_KeepsThePreviousContentAndTheTransactionUsable()
     {
         var databaseName = TestDatabases.NewName("GridFSReplacePositionError");

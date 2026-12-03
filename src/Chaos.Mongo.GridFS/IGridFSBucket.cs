@@ -314,8 +314,8 @@ public interface IGridFSBucket<TMetadata, TFileId>
     ///     <see cref="GridFSFileChangedException"/>.
     ///     </para>
     ///     <para>
-    ///     A source error, or a cancellation seen before a server call, deletes the staged chunks and keeps the transaction
-    ///     usable. A failed server call while staging is rethrown unchanged, with its error labels. A failure after the old
+    ///     A source error, or a cancellation seen before a server call or before the old chunks are deleted, deletes the
+    ///     staged chunks and keeps the transaction usable. A failed server call while staging is rethrown unchanged, with its error labels. A failure after the old
     ///     chunks were deleted aborts the transaction before it is rethrown, so the previous content stays readable. A
     ///     transaction callback that catches this exception must rethrow it: the driver returns from an aborted
     ///     transaction without committing any of its writes. The session is then no longer in a transaction, so a later
