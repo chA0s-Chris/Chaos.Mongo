@@ -55,13 +55,14 @@ internal static class GridFSSerializationSetup
     }
 
     /// <summary>
-    /// Resolves the serializer of the file ID once. A <see cref="Guid"/> ID uses the registry's serializer only when
-    /// it has a specified representation, and otherwise a serializer with <see cref="GuidRepresentation.Standard"/>.
+    /// Resolves the serializer of the file ID once. A <see cref="Guid"/> ID uses the registry's serializer unless it
+    /// writes binary data without a specified representation, and then a serializer with
+    /// <see cref="GuidRepresentation.Standard"/>.
     /// </summary>
     internal static IBsonSerializer ResolveIdSerializer<TFileId>()
     {
         var serializer = BsonSerializer.LookupSerializer<TFileId>();
-        return serializer is GuidSerializer { GuidRepresentation: GuidRepresentation.Unspecified }
+        return IsUnspecifiedBinaryGuidSerializer(serializer)
             ? GuidStandardSerializer
             : serializer;
     }
@@ -100,6 +101,14 @@ internal static class GridFSSerializationSetup
                                                (serializerMatches is null ? String.Empty : " and with the GridFS serializer"));
         }
     }
+
+    /// <summary>
+    /// Returns whether <paramref name="serializer"/> writes a <see cref="Guid"/> as binary data without a specified
+    /// representation, so it cannot serialize one. A <see cref="Guid"/> serializer with another BSON type, such as a
+    /// string, needs no representation.
+    /// </summary>
+    private static Boolean IsUnspecifiedBinaryGuidSerializer(IBsonSerializer serializer)
+        => serializer is GuidSerializer { Representation: BsonType.Binary, GuidRepresentation: GuidRepresentation.Unspecified };
 
     private static InvalidOperationException Mismatch(Type classType, String detail)
         => new($"The class map of '{classType.FullName}' does not match the GridFS wire format: its {detail}. " +
@@ -156,12 +165,12 @@ internal static class GridFSSerializationSetup
             CheckIgnoreExtraElements(existing);
 
             // Buckets with other metadata types share the chunks class map, so the ID must use its files_id serializer. A
-            // Guid serializer without a representation cannot write the ID.
+            // binary Guid serializer without a representation cannot write the ID.
             var filesIdSerializer = BsonClassMap.IsClassMapRegistered(typeof(GridFSChunk<TFileId>))
                 ? BsonClassMap.LookupClassMap(typeof(GridFSChunk<TFileId>)).GetMemberMap(nameof(GridFSChunk<TFileId>.FilesId))?.GetSerializer()
                 : null;
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Id), GridFSWireFormat.IdElement, true,
-                        s => s is not GuidSerializer { GuidRepresentation: GuidRepresentation.Unspecified } &&
+                        s => !IsUnspecifiedBinaryGuidSerializer(s) &&
                              (filesIdSerializer is null || AreEquivalent(filesIdSerializer, s)));
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Filename), GridFSWireFormat.FileFilenameElement, false,
                         s => s is StringSerializer { Representation: BsonType.String }, true);

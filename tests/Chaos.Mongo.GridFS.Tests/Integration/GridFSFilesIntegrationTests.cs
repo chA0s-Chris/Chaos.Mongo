@@ -96,7 +96,19 @@ public class GridFSFilesIntegrationTests
     {
         BsonSerializer.RegisterSerializer(new MongoDB.Bson.Serialization.Serializers.GuidSerializer(GuidRepresentation.CSharpLegacy));
 
-        await AssertGuidRoundTripAsync(BsonBinarySubType.UuidLegacy);
+        await AssertGuidRoundTripAsync(id => new BsonBinaryData(id, GuidRepresentation.CSharpLegacy));
+    }
+
+    [Test]
+    public void GuidIds_ApplicationRegisteredStringSerializer_RoundTrip() => RunIsolated(nameof(GuidIds_ApplicationRegisteredStringSerializer_IsolatedCase));
+
+    [Test]
+    [Explicit("Runs in an isolated process through GuidIds_ApplicationRegisteredStringSerializer_RoundTrip.")]
+    public async Task GuidIds_ApplicationRegisteredStringSerializer_IsolatedCase()
+    {
+        BsonSerializer.RegisterSerializer(new MongoDB.Bson.Serialization.Serializers.GuidSerializer(BsonType.String));
+
+        await AssertGuidRoundTripAsync(id => new BsonString(id.ToString()));
     }
 
     [Test]
@@ -108,7 +120,7 @@ public class GridFSFilesIntegrationTests
     {
         _ = BsonSerializer.LookupSerializer<Guid>();
 
-        await AssertGuidRoundTripAsync(BsonBinarySubType.UuidStandard);
+        await AssertGuidRoundTripAsync(id => new BsonBinaryData(id, GuidRepresentation.Standard));
     }
 
     [Test]
@@ -116,9 +128,9 @@ public class GridFSFilesIntegrationTests
 
     [Test]
     [Explicit("Runs in an isolated process through GuidIds_NoSerializerRegistered_RoundTrip.")]
-    public async Task GuidIds_NoSerializerRegistered_IsolatedCase() => await AssertGuidRoundTripAsync(BsonBinarySubType.UuidStandard);
+    public async Task GuidIds_NoSerializerRegistered_IsolatedCase() => await AssertGuidRoundTripAsync(id => new BsonBinaryData(id, GuidRepresentation.Standard));
 
-    private async Task AssertGuidRoundTripAsync(BsonBinarySubType expectedSubType)
+    private async Task AssertGuidRoundTripAsync(Func<Guid, BsonValue> expectedStoredId)
     {
         var databaseName = TestDatabases.NewName("GridFSGuidIds");
         await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
@@ -148,8 +160,8 @@ public class GridFSFilesIntegrationTests
         file.Id.Should().Be(id);
         chunk.FilesId.Should().Be(id);
         chunk.Data.Should().Equal(1, 2, 3);
-        rawFile["_id"].AsBsonBinaryData.SubType.Should().Be(expectedSubType);
-        rawChunk["files_id"].AsBsonBinaryData.SubType.Should().Be(expectedSubType);
+        rawFile["_id"].Should().Be(expectedStoredId(id));
+        rawChunk["files_id"].Should().Be(expectedStoredId(id));
         rawChunk["data"].AsBsonBinaryData.SubType.Should().Be(BsonBinarySubType.Binary);
     }
 
