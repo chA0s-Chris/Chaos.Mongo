@@ -64,7 +64,11 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
             ObjectDisposedException.ThrowIf(_disposed, this);
             return _position;
         }
-        set => Seek(value, SeekOrigin.Begin);
+        set
+        {
+            ArgumentOutOfRangeException.ThrowIfNegative(value);
+            Seek(value, SeekOrigin.Begin);
+        }
     }
 
     public override async ValueTask DisposeAsync()

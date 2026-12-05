@@ -97,6 +97,7 @@ public class GridFSDownloadValidationIntegrationTests
         stream.Invoking(s => s.Write([1], 0, 1)).Should().Throw<NotSupportedException>();
         stream.Invoking(s => s.SetLength(1)).Should().Throw<NotSupportedException>();
         stream.Invoking(s => s.Seek(-1, SeekOrigin.Begin)).Should().Throw<IOException>();
+        stream.Invoking(s => s.Position = -1).Should().Throw<ArgumentOutOfRangeException>();
         stream.Invoking(s => s.Flush()).Should().NotThrow();
         await stream.Invoking(s => s.FlushAsync()).Should().NotThrowAsync();
         stream.Seek(10, SeekOrigin.Begin).Should().Be(10);
