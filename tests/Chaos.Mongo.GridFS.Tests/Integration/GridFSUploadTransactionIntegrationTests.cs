@@ -148,6 +148,71 @@ public class GridFSUploadTransactionIntegrationTests
     }
 
     [Test]
+    public async Task UploadFromStreamAsync_SourceThatAbortsTheTransactionAndThrows_KeepsTheChunksOfACommittedFileWithTheSameId()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadSourceAbortsThrows");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        IGridFSBucket<TestMetadata, ObjectId> bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await bucket.EnsureIndexesAsync();
+        var id = ObjectId.GenerateNewId();
+        var content = GridFSUploads.Content(20 * ChunkSize);
+        await bucket.UploadFromBytesAsync(id, "a.bin", content);
+        var files = helper.Database.GetCollection<BsonDocument>("bucket.files");
+        var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+
+        // The transaction deletes the file to store new content under its ID.
+        await files.DeleteOneAsync(session, new BsonDocument("_id", id));
+        await chunks.DeleteManyAsync(session, new BsonDocument("files_id", id));
+        var source = new RecordingSourceStream(GridFSUploads.Content(40 * ChunkSize))
+        {
+            // The transaction ends after the first batch of 16 chunks was inserted, and the source then fails. The abort
+            // restores the committed file.
+            // ReSharper disable once AccessToDisposedClosure
+            AfterReadAction = position =>
+            {
+                if (position != 20 * ChunkSize)
+                    return;
+
+                session.AbortTransaction();
+                throw new IOException("source failed");
+            }
+        };
+
+        var act = session.Invoking(s => bucket.UploadFromStreamAsync(id, "b.bin", source, session: s));
+
+        await act.Should().ThrowAsync<IOException>().WithMessage("source failed");
+        (await chunks.CountDocumentsAsync(new BsonDocument("files_id", id))).Should().Be(20);
+        (await DownloadAsync(helper.Database, id)).Should().Equal(content);
+    }
+
+    [Test]
+    public async Task UploadFromStreamAsync_SourcePositionThatAbortsTheTransaction_ThrowsAndStoresNothing()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadPositionAborts");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await CreateCollectionsAsync(helper.Database);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = new RecordingSourceStream(GridFSUploads.Content(20 * ChunkSize))
+        {
+            // The upload reads the position once, before it reads the source.
+            // ReSharper disable once AccessToDisposedClosure
+            PositionGetterAction = () => session.AbortTransaction()
+        };
+
+        var act = session.Invoking(s => bucket.UploadFromStreamAsync("a.bin", source, session: s));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state of the session changed*");
+        source.BytesRead.Should().Be(0);
+        await AssertEmptyAsync(helper.Database);
+    }
+
+    [Test]
     public async Task UploadFromStreamAsync_SourcePositionCannotBeRestored_StoresNothingAndKeepsTheTransactionUsable()
     {
         var databaseName = TestDatabases.NewName("GridFSUploadPositionError");

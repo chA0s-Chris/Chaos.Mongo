@@ -15,17 +15,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                                           GridFSUploadOptions<TMetadata>? options,
                                                                                           IClientSessionHandle? session,
                                                                                           CancellationToken cancellationToken)
-    {
-        if (id is null)
-            throw new ArgumentNullException(nameof(id));
-
-        ArgumentNullException.ThrowIfNull(filename);
-        var chunkSizeBytes = ValidateUploadOptions(options);
-        EnsureAcknowledgedWriteConcern(session);
-        cancellationToken.ThrowIfCancellationRequested();
-
-        return Task.FromResult(new GridFSBucketUploadStream<TMetadata, TFileId>(this, id, idGenerated, filename, options?.Metadata, chunkSizeBytes, session));
-    }
+        => OpenUploadStreamCoreAsync(id, idGenerated, filename, options, session, null, cancellationToken);
 
     internal async Task<GridFSFile<TMetadata, TFileId>> UploadFromBytesCoreAsync(TFileId id,
                                                                                  Boolean idGenerated,
@@ -50,9 +40,13 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     {
         ArgumentNullException.ThrowIfNull(source);
 
+        // The transaction is captured before the source is used, so a source that ends it cannot make the upload write
+        // outside it.
+        var transaction = GridFSTransactionState.Capture(session);
+
         // ExecuteInTransactionAsync runs its callback again after a transient error, so a retried upload must be able to
         // read the same content again.
-        var inTransaction = session?.IsInTransaction == true;
+        var inTransaction = transaction.InTransaction;
         if (inTransaction && !source.CanSeek)
         {
             throw new ArgumentException("Inside a transaction, the source of a GridFS upload must be seekable, so a retried transaction can read it again.",
@@ -62,7 +56,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         var startPosition = inTransaction ? source.Position : 0;
         try
         {
-            await using var stream = await OpenUploadStreamCoreAsync(id, idGenerated, filename, options, session, cancellationToken).ConfigureAwait(false);
+            await using var stream = await OpenUploadStreamCoreAsync(id, idGenerated, filename, options, session, transaction, cancellationToken)
+                .ConfigureAwait(false);
             await stream.CopyFromAsync(source, cancellationToken).ConfigureAwait(false);
 
             // The source returns to its starting position before the files document is inserted, so a failure to restore
@@ -81,6 +76,32 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
             throw;
         }
+    }
+
+    private Task<GridFSBucketUploadStream<TMetadata, TFileId>> OpenUploadStreamCoreAsync(TFileId id,
+                                                                                         Boolean idGenerated,
+                                                                                         String filename,
+                                                                                         GridFSUploadOptions<TMetadata>? options,
+                                                                                         IClientSessionHandle? session,
+                                                                                         GridFSTransactionState? transaction,
+                                                                                         CancellationToken cancellationToken)
+    {
+        if (id is null)
+            throw new ArgumentNullException(nameof(id));
+
+        ArgumentNullException.ThrowIfNull(filename);
+        var chunkSizeBytes = ValidateUploadOptions(options);
+        EnsureAcknowledgedWriteConcern(session);
+        cancellationToken.ThrowIfCancellationRequested();
+
+        return Task.FromResult(new GridFSBucketUploadStream<TMetadata, TFileId>(this,
+                                                                                id,
+                                                                                idGenerated,
+                                                                                filename,
+                                                                                options?.Metadata,
+                                                                                chunkSizeBytes,
+                                                                                session,
+                                                                                transaction ?? GridFSTransactionState.Capture(session)));
     }
 
     /// <summary>

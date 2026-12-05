@@ -39,7 +39,8 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
                                     String filename,
                                     TMetadata? metadata,
                                     Int32 chunkSizeBytes,
-                                    IClientSessionHandle? session)
+                                    IClientSessionHandle? session,
+                                    GridFSTransactionState transactionState)
     {
         _bucket = bucket;
         Id = id;
@@ -48,7 +49,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         _metadata = metadata;
         _chunkSizeBytes = chunkSizeBytes;
         _session = session;
-        _transactionState = GridFSTransactionState.Capture(session);
+        _transactionState = transactionState;
         _logger = bucket.Context.Logger;
     }
 
@@ -146,17 +147,24 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
             return;
 
         _disposed = true;
-        if (_state == UploadState.Open && !TransactionStateChanged)
+        if (_state == UploadState.Open)
         {
-            _state = UploadState.Aborted;
-            try
+            if (TransactionStateChanged)
             {
-                await CleanUpAsync(CancellationToken.None).ConfigureAwait(false);
+                LogChunksKeptAfterTransactionChange();
             }
-            catch (Exception exception)
+            else
             {
-                _logger.LogWarning(exception, "Cleaning up the aborted upload of GridFS file {FileId} in bucket {BucketName} failed; its chunks remain as orphans.",
-                                   Id, _bucket.BucketName);
+                _state = UploadState.Aborted;
+                try
+                {
+                    await CleanUpAsync(CancellationToken.None).ConfigureAwait(false);
+                }
+                catch (Exception exception)
+                {
+                    _logger.LogWarning(exception, "Cleaning up the aborted upload of GridFS file {FileId} in bucket {BucketName} failed; its chunks remain as orphans.",
+                                       Id, _bucket.BucketName);
+                }
             }
         }
 
@@ -259,6 +267,14 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     {
         _state = UploadState.Aborted;
         ReleaseBuffers();
+        if (TransactionStateChanged)
+        {
+            // A delete outside the original transaction could remove chunks that its abort restored, such as those of a
+            // file the transaction had deleted before uploading under the same ID.
+            LogChunksKeptAfterTransactionChange();
+            return;
+        }
+
         try
         {
             await CleanUpAsync(CancellationToken.None).ConfigureAwait(false);
@@ -394,6 +410,17 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         _insertedFirstChunk = true;
         _batch.Clear();
         _batchBytes = 0;
+    }
+
+    private void LogChunksKeptAfterTransactionChange()
+    {
+        if (!_insertedFirstChunk)
+            return;
+
+        _logger.LogWarning("The transaction state of the session changed while the upload of GridFS file {FileId} in bucket {BucketName} was open, so its " +
+                           "chunks were not deleted. Chunks it wrote outside a transaction or in a committed transaction remain as orphans; remove " +
+                           "them with DeleteOrphanedChunksAsync once no upload with this ID is running.",
+                           Id, _bucket.BucketName);
     }
 
     private void ReleaseBuffers()

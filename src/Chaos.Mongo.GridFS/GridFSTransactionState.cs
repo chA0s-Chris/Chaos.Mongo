@@ -25,7 +25,21 @@ internal readonly record struct GridFSTransactionState(Boolean HasSession, Boole
 
     /// <summary>
     /// Returns whether the transaction state of <paramref name="session"/> differs from this captured state, for example
-    /// because the transaction was aborted or committed, or another transaction was started.
+    /// because the transaction was aborted or committed, or another transaction was started. A disposed session counts
+    /// as changed, because its transaction state can no longer be read.
     /// </summary>
-    public Boolean HasChanged(IClientSessionHandle? session) => HasSession && Capture(session) != this;
+    public Boolean HasChanged(IClientSessionHandle? session)
+    {
+        if (!HasSession)
+            return false;
+
+        try
+        {
+            return Capture(session) != this;
+        }
+        catch (ObjectDisposedException)
+        {
+            return true;
+        }
+    }
 }

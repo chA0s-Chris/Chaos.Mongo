@@ -43,7 +43,14 @@ public sealed class RecordingSourceStream : Stream
 
     public override Int64 Position
     {
-        get => _canSeek ? _position : throw new NotSupportedException();
+        get
+        {
+            if (!_canSeek)
+                throw new NotSupportedException();
+
+            PositionGetterAction?.Invoke();
+            return _position;
+        }
         set
         {
             if (!_canSeek)
@@ -55,6 +62,11 @@ public sealed class RecordingSourceStream : Stream
             Interlocked.Exchange(ref _position, value);
         }
     }
+
+    /// <summary>
+    /// Gets or sets an action that reading <see cref="Position"/> runs before it returns the position.
+    /// </summary>
+    public Action? PositionGetterAction { get; set; }
 
     /// <summary>
     /// Gets or sets an exception that setting <see cref="Position"/> throws.

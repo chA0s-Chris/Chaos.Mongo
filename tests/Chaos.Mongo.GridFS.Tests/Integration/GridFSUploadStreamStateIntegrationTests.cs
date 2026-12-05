@@ -349,6 +349,30 @@ public class GridFSUploadStreamStateIntegrationTests
         await GridFSUploadTransactionIntegrationTests.AssertEmptyAsync(helper.Database);
     }
 
+    [Test]
+    public async Task DisposeAsync_AfterTheSessionWasDisposed_KeepsTheChunksAndLogsAWarning()
+    {
+        var databaseName = TestDatabases.NewName("GridFSStreamSessionDisposed");
+        var recorder = new CommandRecorder();
+        var logger = new RecordingLogger<GridFSBucketProvider>();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder,
+                                                                    services => services.AddSingleton<ILogger<GridFSBucketProvider>>(logger));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var session = await helper.Client.StartSessionAsync();
+        var stream = await bucket.OpenUploadStreamAsync("a.bin", session: session);
+        await stream.WriteAsync(GridFSUploads.Content(17 * ChunkSize));
+        session.Dispose();
+        recorder.Clear();
+
+        await stream.Invoking(s => s.DisposeAsync().AsTask()).Should().NotThrowAsync();
+
+        recorder.Commands.Should().BeEmpty();
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(16);
+        logger.Entries.Should().ContainSingle(e => e.Level == LogLevel.Warning && e.Message.Contains("transaction state of the session changed"));
+    }
+
     private static RecordedCommand AssertCleanUpCommand(CommandRecorder recorder, BsonValue id)
     {
         var delete = recorder.For("delete", "bucket.chunks").Should().ContainSingle().Subject;
