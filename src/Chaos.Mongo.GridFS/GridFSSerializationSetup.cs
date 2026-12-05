@@ -140,6 +140,9 @@ internal static class GridFSSerializationSetup
                         s => s is Int32Serializer { Representation: BsonType.Int32 });
             CheckMember(existing, nameof(GridFSChunk<TFileId>.Data), GridFSWireFormat.ChunkDataElement, true,
                         s => s is ByteArraySerializer { Representation: BsonType.Binary });
+            if (existing.IdMemberMap is null)
+                throw Mismatch(existing.ClassType, $"member '{nameof(GridFSChunk<TFileId>.Id)}' must be its ID member");
+
             return;
         }
 

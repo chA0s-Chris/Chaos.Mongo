@@ -67,6 +67,25 @@ public class GridFSSerializationSetupTests
     }
 
     [Test]
+    public void GetBucket_ChunkClassMapWithoutIdMember_ThrowsInvalidOperationException()
+    {
+        BsonClassMap.RegisterClassMap<GridFSChunk<SByte>>(cm =>
+        {
+            cm.SetIgnoreExtraElements(true);
+            cm.MapMember(c => c.Id).SetElementName("_id").SetSerializer(new ObjectIdSerializer());
+            cm.MapMember(c => c.FilesId).SetElementName("files_id");
+            cm.MapMember(c => c.N).SetElementName("n").SetSerializer(new Int32Serializer());
+            cm.MapMember(c => c.Data).SetElementName("data").SetSerializer(new ByteArraySerializer());
+        });
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
+
+        var act = () => provider.GetBucket<TestMetadata, SByte>("signedbytes");
+
+        act.Should().Throw<InvalidOperationException>().WithMessage($"*{typeof(GridFSChunk<SByte>).FullName}*'Id'*ID member*");
+    }
+
+    [Test]
     public void GetBucket_ChunkClassMapWithStringObjectIds_ThrowsInvalidOperationException()
     {
         BsonClassMap.RegisterClassMap<GridFSChunk<UInt16>>(cm =>
