@@ -33,8 +33,8 @@ public class MongoBuilderExtensionsTests
     [Test]
     public void WithBucket_DuplicateName_ThrowsInvalidOperationException()
     {
-        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("files", null)
-                                                                        .WithBucket<OtherMetadata>("files", null));
+        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("files")
+                                                                        .WithBucket<OtherMetadata>("files"));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*'files'*already registered*");
     }
@@ -46,7 +46,7 @@ public class MongoBuilderExtensionsTests
     [TestCase("system.files")]
     public void WithBucket_InvalidName_ThrowsArgumentException(String bucketName)
     {
-        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>(bucketName, null));
+        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>(bucketName));
 
         act.Should().Throw<ArgumentException>().Which.ParamName.Should().Be("bucketName");
     }
@@ -54,9 +54,17 @@ public class MongoBuilderExtensionsTests
     [Test]
     public void WithBucket_NullName_ThrowsArgumentNullException()
     {
-        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>(null!, null));
+        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>(null!));
 
         act.Should().Throw<ArgumentNullException>().Which.ParamName.Should().Be("bucketName");
+    }
+
+    [Test]
+    public void WithBucket_NullConfigure_ThrowsArgumentNullException()
+    {
+        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("a", null!));
+
+        act.Should().Throw<ArgumentNullException>().Which.ParamName.Should().Be("configure");
     }
 
     [Test]
@@ -75,8 +83,8 @@ public class MongoBuilderExtensionsTests
     [Test]
     public void WithBucket_SameTypePairTwice_ThrowsInvalidOperationException()
     {
-        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("first", null)
-                                                                        .WithBucket<TestMetadata, ObjectId>("second", null));
+        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("first")
+                                                                        .WithBucket<TestMetadata, ObjectId>("second"));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*'second'*already registered for the bucket 'first'*");
     }
@@ -84,8 +92,8 @@ public class MongoBuilderExtensionsTests
     [Test]
     public void WithBucket_SameMetadataWithOtherFileIdType_IsAccepted()
     {
-        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("first", null)
-                                                                        .WithBucket<TestMetadata, Guid>("second", null));
+        var act = () => CreateMongoBuilder().WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("first")
+                                                                        .WithBucket<TestMetadata, Guid>("second"));
 
         act.Should().NotThrow();
     }
@@ -114,7 +122,7 @@ public class MongoBuilderExtensionsTests
     {
         var builder = CreateMongoBuilder().WithGridFS();
 
-        var act = () => builder.WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("files", null));
+        var act = () => builder.WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("files"));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*already registered*");
     }

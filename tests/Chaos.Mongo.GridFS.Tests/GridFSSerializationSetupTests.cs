@@ -265,7 +265,7 @@ public class GridFSSerializationSetupTests
     {
         RegisterFileClassMap<InjectedMismatchMetadata>(cm => cm.GetMemberMap(f => f.ChunkSizeBytes).SetElementName("chunk_size"));
         using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit",
-                                                              gridFS => gridFS.WithBucket<InjectedMismatchMetadata>("injected", null));
+                                                              gridFS => gridFS.WithBucket<InjectedMismatchMetadata>("injected"));
 
         serviceProvider.Invoking(ResolveBucket<InjectedMismatchMetadata>)
                        .Should().Throw<InvalidOperationException>().WithMessage("*'ChunkSizeBytes'*'chunkSize'*");

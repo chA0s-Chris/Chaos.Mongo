@@ -222,7 +222,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
   - Each operation gets its own name, as in the driver.
   - The session is an optional `IClientSessionHandle? session = null` parameter, as in `IMongoMigration.ApplyAsync`.
   - The upload methods without an `id` parameter are declared on the derived `IGridFSBucket<TMetadata>`. RS0026 allows this because it only compares overloads within the declaring type.
-  - Both `WithBucket` overloads take `configure` as a required, nullable parameter.
+  - `WithBucket<TMetadata>` and `WithBucket<TMetadata, TFileId>` each have an overload with only the bucket name, for the default settings, and one with a required, non-nullable `configure`.
 
 ### Public contract (illustrative)
 

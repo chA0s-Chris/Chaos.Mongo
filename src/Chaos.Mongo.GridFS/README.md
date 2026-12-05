@@ -30,7 +30,7 @@ public sealed class InvoiceAttachment
 }
 
 services.AddMongo("mongodb://localhost:27017", "shop")
-        .WithGridFS(gridFS => gridFS.WithBucket<InvoiceAttachment>("invoiceAttachments", null));
+        .WithGridFS(gridFS => gridFS.WithBucket<InvoiceAttachment>("invoiceAttachments"));
 ```
 
 Upload and download a file:

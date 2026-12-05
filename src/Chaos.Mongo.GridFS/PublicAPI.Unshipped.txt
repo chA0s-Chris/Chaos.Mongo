@@ -7,8 +7,10 @@ Chaos.Mongo.GridFS.GridFSBucketBuilder.WithReadPreference(MongoDB.Driver.ReadPre
 Chaos.Mongo.GridFS.GridFSBucketBuilder.WithWriteConcern(MongoDB.Driver.WriteConcern! writeConcern) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
 Chaos.Mongo.GridFS.GridFSBuilder
 Chaos.Mongo.GridFS.GridFSBuilder.WithAutomaticIndexCreation(bool enabled) -> Chaos.Mongo.GridFS.GridFSBuilder!
-Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata, TFileId>(string! bucketName, System.Action<Chaos.Mongo.GridFS.GridFSBucketBuilder!>? configure) -> Chaos.Mongo.GridFS.GridFSBuilder!
-Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata>(string! bucketName, System.Action<Chaos.Mongo.GridFS.GridFSBucketBuilder!>? configure) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata, TFileId>(string! bucketName) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata, TFileId>(string! bucketName, System.Action<Chaos.Mongo.GridFS.GridFSBucketBuilder!>! configure) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata>(string! bucketName) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata>(string! bucketName, System.Action<Chaos.Mongo.GridFS.GridFSBucketBuilder!>! configure) -> Chaos.Mongo.GridFS.GridFSBuilder!
 Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>
 Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.ChunkSizeBytes.get -> int
 Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.ChunkSizeBytes.init -> void

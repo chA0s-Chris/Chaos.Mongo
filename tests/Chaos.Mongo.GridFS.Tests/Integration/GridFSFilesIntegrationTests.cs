@@ -23,7 +23,7 @@ public class GridFSFilesIntegrationTests
     {
         var databaseName = TestDatabases.NewName("GridFSFilesMetadata");
         await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
-                                                                    gridFS => gridFS.WithBucket<TestMetadata>("attachments", null));
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("attachments"));
         var helper = serviceProvider.GetRequiredService<IMongoHelper>();
         var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
         var id = ObjectId.GenerateNewId();
@@ -80,7 +80,7 @@ public class GridFSFilesIntegrationTests
         var databaseName = TestDatabases.NewName("GridFSFilesMismatch");
         var recorder = new CommandRecorder();
         await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
-                                                                    gridFS => gridFS.WithBucket<CommandlessMismatchMetadata>("files", null), recorder);
+                                                                    gridFS => gridFS.WithBucket<CommandlessMismatchMetadata>("files"), recorder);
 
         serviceProvider.Invoking(sp => sp.GetRequiredService<IGridFSBucket<CommandlessMismatchMetadata>>())
                        .Should().Throw<InvalidOperationException>().WithMessage($"*{typeof(GridFSFile<CommandlessMismatchMetadata, ObjectId>).FullName}*'Filename'*");

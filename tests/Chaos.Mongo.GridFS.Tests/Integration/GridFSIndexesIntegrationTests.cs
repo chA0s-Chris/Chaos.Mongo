@@ -24,7 +24,7 @@ public class GridFSIndexesIntegrationTests
     {
         var databaseName = TestDatabases.NewName("GridFSConfigurator");
         await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
-                                                                    gridFS => gridFS.WithBucket<TestMetadata>("attachments", null));
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("attachments"));
         var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
         await database.GetCollection<BsonDocument>("attachments.files").InsertOneAsync(new BsonDocument("filename", "existing"));
 
@@ -41,7 +41,7 @@ public class GridFSIndexesIntegrationTests
         var databaseName = TestDatabases.NewName("GridFSConfiguratorOff");
         await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
                                                                     gridFS => gridFS.WithAutomaticIndexCreation(false)
-                                                                                    .WithBucket<TestMetadata>("attachments", null));
+                                                                                    .WithBucket<TestMetadata>("attachments"));
         var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
 
         await serviceProvider.GetRequiredService<IMongoConfiguratorRunner>().RunConfiguratorsAsync();

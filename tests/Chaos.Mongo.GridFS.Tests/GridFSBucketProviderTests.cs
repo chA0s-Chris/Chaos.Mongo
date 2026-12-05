@@ -86,7 +86,7 @@ public class GridFSBucketProviderTests
     public void GetBucket_RegisteredBucketWithoutSettings_UsesDatabaseSettings()
     {
         const String connectionString = "mongodb://localhost:27017/?readPreference=secondaryPreferred&readConcernLevel=majority&w=majority";
-        using var serviceProvider = GridFSTestServices.Create(connectionString, "unit", gridFS => gridFS.WithBucket<TestMetadata>("attachments", null));
+        using var serviceProvider = GridFSTestServices.Create(connectionString, "unit", gridFS => gridFS.WithBucket<TestMetadata>("attachments"));
 
         var registered = (GridFSBucket<TestMetadata, ObjectId>)serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
         var unregistered = (GridFSBucket<OtherMetadata, ObjectId>)serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<OtherMetadata>("other");
@@ -120,7 +120,7 @@ public class GridFSBucketProviderTests
     public void GetBucket_RegisteredGuidBucket_ResolvesOnlyItsTypePair()
     {
         using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit",
-                                                              gridFS => gridFS.WithBucket<TestMetadata, Guid>("scans", null));
+                                                              gridFS => gridFS.WithBucket<TestMetadata, Guid>("scans"));
 
         var injected = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata, Guid>>();
 
@@ -132,7 +132,7 @@ public class GridFSBucketProviderTests
     public void GetBucket_RegisteredNameWithOtherTypeArguments_ThrowsInvalidOperationException()
     {
         using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit",
-                                                              gridFS => gridFS.WithBucket<TestMetadata>("attachments", null));
+                                                              gridFS => gridFS.WithBucket<TestMetadata>("attachments"));
         var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
 
         provider.Invoking(p => p.GetBucket<OtherMetadata>("attachments")).Should().Throw<InvalidOperationException>().WithMessage("*'attachments'*");
@@ -143,7 +143,7 @@ public class GridFSBucketProviderTests
     public void GetBucket_RegisteredObjectIdBucket_ReturnsOneInstanceForEveryForm()
     {
         using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit",
-                                                              gridFS => gridFS.WithBucket<TestMetadata, ObjectId>("attachments", null));
+                                                              gridFS => gridFS.WithBucket<TestMetadata, ObjectId>("attachments"));
         var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
 
         var injected = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
