@@ -92,7 +92,8 @@ public class GridFSLazyIndexesIntegrationTests
     }
 
     [Test]
-    public async Task Upload_AutomaticIndexCreationOff_CreatesNoIndexes([Values] IndexCreationSetting setting, [Values] Boolean registered)
+    public async Task Upload_AutomaticIndexCreationOff_CreatesIndexesOnlyForUnregisteredBucketsUnderTheGlobalSetting(
+        [Values] IndexCreationSetting setting, [Values] Boolean registered)
     {
         var databaseName = TestDatabases.NewName("GridFSLazyOff");
         var recorder = new CommandRecorder();
