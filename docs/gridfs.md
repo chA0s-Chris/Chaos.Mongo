@@ -397,8 +397,8 @@ check raises its error and is not cached. `DropAsync` resets the cache entry.
 
 ### Lazy Index Check
 
-The lazy check runs before an upload or a replace writes its first chunk, while the cache has no entry for the
-bucket. It never runs before reads, renames or deletes.
+The lazy check runs before an upload's first write to the server, or at the start of a replace, while the cache has no
+entry for the bucket. It never runs before reads, renames or deletes.
 
 - It runs outside the caller's session, because `listIndexes` is not allowed in a multi-document transaction.
 - With automatic creation on, it creates missing indexes on an empty files collection, as read from the primary with
