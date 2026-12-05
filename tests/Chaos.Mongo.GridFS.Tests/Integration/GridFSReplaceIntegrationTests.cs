@@ -308,6 +308,7 @@ public class GridFSReplaceIntegrationTests
         session.StartTransaction();
         var source = new RecordingSourceStream(GridFSUploads.Content(chunkCount * ChunkSize))
         {
+            // The replace reads the source before the session is disposed.
             // ReSharper disable once AccessToDisposedClosure
             EndOfContentAction = () => session.AbortTransaction()
         };
@@ -332,6 +333,7 @@ public class GridFSReplaceIntegrationTests
         session.StartTransaction();
         var source = new RecordingSourceStream(GridFSUploads.Content(4 * ChunkSize))
         {
+            // The replace reads the position before the session is disposed.
             // ReSharper disable once AccessToDisposedClosure
             PositionGetterAction = () => session.AbortTransaction()
         };
@@ -397,6 +399,61 @@ public class GridFSReplaceIntegrationTests
         recorder.Commands.Should().NotContain(c => c.Name == "delete");
         recorder.For("insert", "bucket.chunks").Should().ContainSingle();
         await session.AbortTransactionAsync();
+    }
+
+    [Test]
+    public async Task ReplaceFromStreamAsync_SourceThatDeletesTheFile_ThrowsGridFSFileNotFoundExceptionAndKeepsThePreviousContent()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceSourceDeletes");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var files = helper.Database.GetCollection<BsonDocument>("bucket.files");
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = new RecordingSourceStream(GridFSUploads.Content(4 * ChunkSize))
+        {
+            // The replace reads the source before the session is disposed.
+            // ReSharper disable once AccessToDisposedClosure
+            EndOfContentAction = () => files.DeleteOne(session, new BsonDocument("_id", file.Id))
+        };
+
+        var act = session.Invoking(s => bucket.ReplaceFromStreamAsync(s, file.Id, source));
+
+        await act.Should().ThrowAsync<GridFSFileNotFoundException>().WithMessage("*was deleted during the replace*");
+        session.IsInTransaction.Should().BeFalse();
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
+    public async Task ReplaceFromBytesAsync_StagedChunkDeletedBeforeItIsMoved_ThrowsAndKeepsThePreviousContent()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceStagedDeleted");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        ((GridFSBucket<TestMetadata, ObjectId>)bucket).ReplaceHook = async (step, _) =>
+        {
+            // The replace runs the hook before the session is disposed.
+            // ReSharper disable once AccessToDisposedClosure
+            if (step == GridFSReplaceStep.AfterOldChunksDeleted)
+                await chunks.DeleteManyAsync(session, FilterDefinition<BsonDocument>.Empty);
+        };
+
+        var act = session.Invoking(s => bucket.ReplaceFromBytesAsync(s, file.Id, GridFSUploads.Content(4 * ChunkSize)));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*staged chunk 0*was deleted before it was moved*");
+        session.IsInTransaction.Should().BeFalse();
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await chunks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
     }
 
     [Test]

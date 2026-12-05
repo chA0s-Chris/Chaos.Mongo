@@ -56,7 +56,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
     /// <summary>
     /// Builds the files update, deletes the old chunks, promotes the staged chunks to <paramref name="id"/> one by one,
-    /// filtered on the full <c>{ files_id, n }</c>, updates the files document and builds the result. It ignores
+    /// filtered on the full <c>{ files_id, n }</c>, updates the files document and builds the result. A staged chunk or a
+    /// files document that the source deleted through the session fails the replace. It ignores
     /// cancellation, and on any failure it aborts the caller's transaction before rethrowing, so the previous content stays
     /// readable.
     /// </summary>
@@ -109,15 +110,23 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                     { GridFSWireFormat.ChunkNumberElement, new BsonDocument("$eq", (Int32)chunkNumber) }
                 };
                 var promote = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, idValue));
-                await ChunksRaw.UpdateOneAsync(session, chunkFilter, promote, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                var promoted = await ChunksRaw.UpdateOneAsync(session, chunkFilter, promote, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                if (promoted.MatchedCount != 1)
+                {
+                    throw new InvalidOperationException(
+                        $"The staged chunk {chunkNumber} of the replace of GridFS file {id} in bucket '{BucketName}' was deleted before it was moved to the file.");
+                }
             }
 
             var updateOptions = new UpdateOptions
             {
                 Collation = Collation.Simple
             };
-            await FilesRaw.UpdateOneAsync(session, CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), update, updateOptions, CancellationToken.None)
-                          .ConfigureAwait(false);
+            var updated = await FilesRaw.UpdateOneAsync(session, CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), update, updateOptions, CancellationToken.None)
+                                        .ConfigureAwait(false);
+            if (updated.MatchedCount != 1)
+                throw new GridFSFileNotFoundException($"The GridFS file {id} in bucket '{BucketName}' was deleted during the replace.");
+
             return BuildReplacedFile(existing, set);
         }
         catch

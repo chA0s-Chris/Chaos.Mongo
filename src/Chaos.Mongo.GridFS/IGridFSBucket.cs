@@ -350,13 +350,13 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// The session is not in a transaction; the transaction has already used the bucket and its missing indexes could not
-    /// be created; or the new content needs a chunk number beyond <see cref="Int32.MaxValue"/> at its chunk size.
+    /// be created; the new content needs a chunk number beyond <see cref="Int32.MaxValue"/> at its chunk size; or the
+    /// source ended or replaced the session's transaction, and the replace stopped before the old chunks were deleted.
     /// </exception>
-    /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
+    /// <exception cref="GridFSFileNotFoundException">
+    /// No file has the ID, or the source deleted the file through the session. The transaction is aborted in the second case.
+    /// </exception>
     /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document, or the source cannot seek.</exception>
-    /// <exception cref="InvalidOperationException">
-    /// The source ended or replaced the session's transaction. The replace stops before the old chunks are deleted.
-    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <inheritdoc cref="ReplaceFromBytesAsync" path="/remarks"/>
     Task<GridFSFile<TMetadata, TFileId>> ReplaceFromStreamAsync(IClientSessionHandle session,
