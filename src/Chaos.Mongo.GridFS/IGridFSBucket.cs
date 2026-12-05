@@ -165,6 +165,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="ArgumentNullException"><paramref name="filename"/> is <c>null</c>.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the name, or the revision does not exist.</exception>
     /// <exception cref="GridFSCorruptFileException">The files document fails validation.</exception>
+    /// <inheritdoc cref="OpenDownloadStreamAsync" path="/remarks"/>
     Task<GridFSDownloadStream<TMetadata, TFileId>> OpenDownloadStreamByNameAsync(String filename,
                                                                                  Int32 revision = -1,
                                                                                  IClientSessionHandle? session = null,

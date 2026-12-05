@@ -15,7 +15,11 @@ public enum Corruption
     FractionalLength,
     NegativeLength,
     StringLength,
+    FractionalDecimal128Length,
+    Decimal128LengthAboveInt64,
     MissingChunkSize,
+    NaNDecimal128ChunkSize,
+    Decimal128ChunkSizeAboveInt64,
     FractionalChunkSize,
     ZeroChunkSize,
     ChunkSizeAboveInt32,
@@ -384,6 +388,10 @@ public class GridFSDownloadValidationIntegrationTests
             Corruption.FractionalLength => "its length 10.5 is not an integral number",
             Corruption.NegativeLength => "its length -1 is negative",
             Corruption.StringLength => "its length 10 is not an integral number",
+            Corruption.FractionalDecimal128Length => "its length 10.5 is not an integral number",
+            Corruption.Decimal128LengthAboveInt64 => "its length 9223372036854775808 is not an integral number",
+            Corruption.NaNDecimal128ChunkSize => "its chunkSize NaN is not an integral number",
+            Corruption.Decimal128ChunkSizeAboveInt64 => "its chunkSize 1E+19 is not an integral number",
             Corruption.MissingChunkSize => "it has no chunkSize",
             Corruption.FractionalChunkSize => "its chunkSize 4.5 is not an integral number",
             Corruption.ZeroChunkSize => $"its chunk size 0 is not between 1 and {Int32.MaxValue}",
@@ -414,6 +422,18 @@ public class GridFSDownloadValidationIntegrationTests
                 break;
             case Corruption.StringLength:
                 files["length"] = "10";
+                break;
+            case Corruption.FractionalDecimal128Length:
+                files["length"] = new BsonDecimal128(Decimal128.Parse("10.5"));
+                break;
+            case Corruption.Decimal128LengthAboveInt64:
+                files["length"] = new BsonDecimal128(Decimal128.Parse("9223372036854775808"));
+                break;
+            case Corruption.NaNDecimal128ChunkSize:
+                files["chunkSize"] = new BsonDecimal128(Decimal128.QNaN);
+                break;
+            case Corruption.Decimal128ChunkSizeAboveInt64:
+                files["chunkSize"] = new BsonDecimal128(Decimal128.Parse("1E+19"));
                 break;
             case Corruption.MissingChunkSize:
                 files.Remove("chunkSize");

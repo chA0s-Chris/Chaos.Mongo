@@ -115,8 +115,46 @@ internal sealed class GridFSStoredFile
             BsonInt64 int64 => int64.Value,
             // 2^63 is the first double above Int64.MaxValue.
             BsonDouble { Value: var number } when Double.IsInteger(number) && number >= Int64.MinValue && number < 9223372036854775808.0 => (Int64)number,
+            BsonDecimal128 { Value: var number } when TryConvertToInt64(number, out var integral) => integral,
             _ => throw Corrupt(id, bucketName, $"its {elementName} {value} is not an integral number")
         };
+    }
+
+    /// <summary>
+    /// Converts a <see cref="Decimal128"/> that is an integer in the <see cref="Int64"/> range, in any notation such as
+    /// <c>10</c>, <c>10.00</c> or <c>1E+1</c>.
+    /// </summary>
+    private static Boolean TryConvertToInt64(Decimal128 value, out Int64 result)
+    {
+        result = 0;
+        if (Decimal128.IsNaN(value) || Decimal128.IsInfinity(value))
+            return false;
+
+        // The value is its significand times ten to the power of its exponent. 2^63 is the magnitude of Int64.MinValue.
+        var magnitude = new UInt128(Decimal128.GetSignificandHighBits(value), Decimal128.GetSignificandLowBits(value));
+        var limit = (UInt128)Int64.MaxValue + 1;
+        for (var exponent = Decimal128.GetExponent(value); exponent < 0 && magnitude != 0; exponent++)
+        {
+            if (magnitude % 10 != 0)
+                return false;
+
+            magnitude /= 10;
+        }
+
+        for (var exponent = Decimal128.GetExponent(value); exponent > 0 && magnitude != 0; exponent--)
+        {
+            if (magnitude > limit / 10)
+                return false;
+
+            magnitude *= 10;
+        }
+
+        var negative = Decimal128.IsNegative(value);
+        if (magnitude > (negative ? limit : limit - 1))
+            return false;
+
+        result = negative ? unchecked((Int64)(0UL - (UInt64)magnitude)) : (Int64)magnitude;
+        return true;
     }
 
     private Boolean SameValue(BsonDocument current, String elementName)

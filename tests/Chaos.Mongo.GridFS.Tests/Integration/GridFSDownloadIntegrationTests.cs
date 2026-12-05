@@ -17,7 +17,8 @@ public enum LegacyFormat
 {
     NoFilename,
     Int32LengthAndChunkSize,
-    DoubleLengthAndChunkSize
+    DoubleLengthAndChunkSize,
+    Decimal128LengthAndChunkSize
 }
 
 [Category("Integration")]
@@ -111,6 +112,7 @@ public class GridFSDownloadIntegrationTests
         recorder.CommandStarted += command =>
         {
             if (command.Name == "getMore" && command.Command["collection"] == "bucket.chunks")
+                // The download raises the event before the destination is disposed.
                 // ReSharper disable once AccessToDisposedClosure
                 writtenAtGetMores.Add(destination.Length);
         };
@@ -160,9 +162,14 @@ public class GridFSDownloadIntegrationTests
             case LegacyFormat.Int32LengthAndChunkSize:
                 files["length"] = new BsonInt32(10);
                 break;
-            default:
+            case LegacyFormat.DoubleLengthAndChunkSize:
                 files["length"] = new BsonDouble(10);
                 files["chunkSize"] = new BsonDouble(4);
+                break;
+            default:
+                // Other notations of the same integers, one with a positive and one with a negative exponent.
+                files["length"] = new BsonDecimal128(Decimal128.Parse("1E+1"));
+                files["chunkSize"] = new BsonDecimal128(Decimal128.Parse("4.00"));
                 break;
         }
 
