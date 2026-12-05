@@ -28,7 +28,11 @@ public abstract class GridFSDownloadStream<TMetadata, TFileId> : Stream
     where TMetadata : class
     where TFileId : notnull
 {
-    private protected GridFSDownloadStream() { }
+    /// <summary>
+    /// Initializes a new instance of the <see cref="GridFSDownloadStream{TMetadata,TFileId}"/> class, for example for a
+    /// test double.
+    /// </summary>
+    protected GridFSDownloadStream() { }
 
     /// <summary>
     /// Gets the file the stream reads.

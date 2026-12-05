@@ -87,6 +87,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>A task that completes when the content is written.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="destination"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The destination cannot write.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
     /// <exception cref="GridFSCorruptFileException">The file fails validation.</exception>
     /// <exception cref="GridFSFileChangedException">The file changed or was deleted while it was read.</exception>
@@ -109,6 +110,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>A task that completes when the content is written.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="filename"/> or <paramref name="destination"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The destination cannot write.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the name, or the revision does not exist.</exception>
     /// <exception cref="GridFSCorruptFileException">The file fails validation.</exception>
     /// <exception cref="GridFSFileChangedException">The file changed or was deleted while it was read.</exception>

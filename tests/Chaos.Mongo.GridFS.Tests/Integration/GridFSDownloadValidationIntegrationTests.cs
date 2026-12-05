@@ -109,6 +109,24 @@ public class GridFSDownloadValidationIntegrationTests
     }
 
     [Test]
+    public async Task OpenDownloadStreamAsync_ReadWithACancelledTokenFromTheCachedChunk_ThrowsAndKeepsThePosition()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadStreamCancelled");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(2 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id);
+        await AssertReadAsync(stream, content, 10);
+
+        var act = stream.Invoking(s => s.ReadAsync(new Byte[10], new CancellationToken(true)).AsTask());
+
+        await act.Should().ThrowAsync<OperationCanceledException>();
+        stream.Position.Should().Be(10);
+        await AssertReadAsync(stream, content, 10);
+    }
+
+    [Test]
     public async Task OpenDownloadStreamAsync_ReadsAfterSeeks_ReturnTheCorrectBytes()
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadStreamSeek");

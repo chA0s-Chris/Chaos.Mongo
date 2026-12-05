@@ -125,6 +125,23 @@ public class GridFSDownloadIntegrationTests
     }
 
     [Test]
+    public async Task DownloadToStream_NonWritableDestination_ThrowsArgumentExceptionBeforeAnyCommand([Values] Boolean byName)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadNonWritable");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", ReadOnlyMemory<Byte>.Empty);
+        await using var destination = new MemoryStream([], false);
+        recorder.Clear();
+
+        var act = destination.Invoking(d => byName ? bucket.DownloadToStreamByNameAsync("a.bin", d) : bucket.DownloadToStreamAsync(file.Id, d));
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("destination");
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
     public async Task Download_ZeroLengthFile_ReturnsEmptyContentWithoutQueryingTheChunks([Values] DownloadMethod method,
                                                                                           [Values] Boolean withAnEmptyChunk)
     {

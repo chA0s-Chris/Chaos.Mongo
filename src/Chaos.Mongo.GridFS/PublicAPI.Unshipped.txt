@@ -14,6 +14,7 @@ Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata>(string! bucketName, Syste
 Chaos.Mongo.GridFS.GridFSCorruptFileException
 Chaos.Mongo.GridFS.GridFSCorruptFileException.GridFSCorruptFileException(string! message, System.Exception? innerException = null) -> void
 Chaos.Mongo.GridFS.GridFSDownloadStream<TMetadata, TFileId>
+Chaos.Mongo.GridFS.GridFSDownloadStream<TMetadata, TFileId>.GridFSDownloadStream() -> void
 abstract Chaos.Mongo.GridFS.GridFSDownloadStream<TMetadata, TFileId>.File.get -> Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!
 Chaos.Mongo.GridFS.GridFSException
 Chaos.Mongo.GridFS.GridFSException.GridFSException(string! message, System.Exception? innerException = null) -> void

@@ -78,6 +78,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
 
         _disposed = true;
         DisposeCursor();
+        _chunkData = null;
         await base.DisposeAsync().ConfigureAwait(false);
     }
 
@@ -100,6 +101,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     public override async ValueTask<Int32> ReadAsync(Memory<Byte> buffer, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        cancellationToken.ThrowIfCancellationRequested();
         if (buffer.IsEmpty || _position >= _stored.Length)
             return 0;
 
@@ -159,6 +161,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         {
             _disposed = true;
             DisposeCursor();
+            _chunkData = null;
         }
 
         base.Dispose(disposing);

@@ -16,6 +16,13 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         return await FindFirstFileDocumentAsync(filter, null, 0, session, cancellationToken).ConfigureAwait(false);
     }
 
+    private static void ThrowIfNotWritable(Stream destination)
+    {
+        ArgumentNullException.ThrowIfNull(destination);
+        if (!destination.CanWrite)
+            throw new ArgumentException("The destination of a GridFS download must be writable.", nameof(destination));
+    }
+
     private static void ThrowIfNull(TFileId id)
     {
         if (id is null)
@@ -143,7 +150,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                             CancellationToken cancellationToken = default)
     {
         ThrowIfNull(id);
-        ArgumentNullException.ThrowIfNull(destination);
+        ThrowIfNotWritable(destination);
         var stored = await FindFileAsync(id, session, cancellationToken).ConfigureAwait(false);
         await DownloadToStreamCoreAsync(stored, destination, session, cancellationToken).ConfigureAwait(false);
     }
@@ -155,7 +162,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                   CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(filename);
-        ArgumentNullException.ThrowIfNull(destination);
+        ThrowIfNotWritable(destination);
         var stored = await FindFileByNameAsync(filename, revision, session, cancellationToken).ConfigureAwait(false);
         await DownloadToStreamCoreAsync(stored, destination, session, cancellationToken).ConfigureAwait(false);
     }
