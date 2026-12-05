@@ -344,6 +344,7 @@ public class GridFSUploadIntegrationTests
         using var session = withSession ? await serviceProvider.GetRequiredService<IMongoHelper>().Client.StartSessionAsync() : null;
         var source = new RecordingSourceStream(GridFSUploads.Content(10));
 
+        // The assertion below invokes the delegate before the session is disposed.
         // ReSharper disable once AccessToDisposedClosure
         var act = () => Upload(bucket, method, ObjectId.GenerateNewId(), "a.bin", source, null, session);
 

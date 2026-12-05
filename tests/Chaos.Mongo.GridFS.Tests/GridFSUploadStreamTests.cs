@@ -57,6 +57,7 @@ public class GridFSUploadStreamTests
             3
         });
 
+        // The test covers the synchronous Dispose on purpose.
         // ReSharper disable once MethodHasAsyncOverload
         stream.Dispose();
 

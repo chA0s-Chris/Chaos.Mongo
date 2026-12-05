@@ -132,7 +132,8 @@ public class GridFSUploadTransactionIntegrationTests
         session.StartTransaction();
         var source = new RecordingSourceStream(GridFSUploads.Content(20 * ChunkSize))
         {
-            // The transaction ends before the first batch of 16 chunks is full.
+            // The transaction ends before the first batch of 16 chunks is full. The upload runs the action before the session
+            // is disposed.
             // ReSharper disable once AccessToDisposedClosure
             AfterReadAction = position =>
             {
@@ -169,7 +170,7 @@ public class GridFSUploadTransactionIntegrationTests
         var source = new RecordingSourceStream(GridFSUploads.Content(40 * ChunkSize))
         {
             // The transaction ends after the first batch of 16 chunks was inserted, and the source then fails. The abort
-            // restores the committed file.
+            // restores the committed file. The upload runs the action before the session is disposed.
             // ReSharper disable once AccessToDisposedClosure
             AfterReadAction = position =>
             {
@@ -200,7 +201,7 @@ public class GridFSUploadTransactionIntegrationTests
         session.StartTransaction();
         var source = new RecordingSourceStream(GridFSUploads.Content(20 * ChunkSize))
         {
-            // The upload reads the position once, before it reads the source.
+            // The upload reads the position once, before it reads the source and before the session is disposed.
             // ReSharper disable once AccessToDisposedClosure
             PositionGetterAction = () => session.AbortTransaction()
         };
@@ -236,6 +237,30 @@ public class GridFSUploadTransactionIntegrationTests
 
         (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
         await AssertEmptyAsync(helper.Database);
+    }
+
+    [Test]
+    public async Task UploadFromStreamAsync_InvalidOptionsAndSourcePositionThatCannotBeRestored_ThrowsTheValidationError()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadInvalidOptions");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = new RecordingSourceStream(GridFSUploads.Content(ChunkSize))
+        {
+            PositionSetterException = new IOException("cannot seek")
+        };
+        var options = new GridFSUploadOptions<TestMetadata>
+        {
+            ChunkSizeBytes = 0
+        };
+
+        var act = session.Invoking(s => bucket.UploadFromStreamAsync("a.bin", source, options, s));
+
+        await act.Should().ThrowAsync<ArgumentOutOfRangeException>();
+        source.BytesRead.Should().Be(0);
     }
 
     [Test]

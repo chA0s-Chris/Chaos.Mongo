@@ -44,6 +44,11 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         // outside it.
         var transaction = GridFSTransactionState.Capture(session);
 
+        // Opening the stream validates the arguments without sending a command, so invalid arguments are reported before
+        // the source is used.
+        await using var stream = await OpenUploadStreamCoreAsync(id, idGenerated, filename, options, session, transaction, cancellationToken)
+            .ConfigureAwait(false);
+
         // ExecuteInTransactionAsync runs its callback again after a transient error, so a retried upload must be able to
         // read the same content again.
         var inTransaction = transaction.InTransaction;
@@ -56,8 +61,6 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         var startPosition = inTransaction ? source.Position : 0;
         try
         {
-            await using var stream = await OpenUploadStreamCoreAsync(id, idGenerated, filename, options, session, transaction, cancellationToken)
-                .ConfigureAwait(false);
             await stream.CopyFromAsync(source, cancellationToken).ConfigureAwait(false);
 
             // The source returns to its starting position before the files document is inserted, so a failure to restore

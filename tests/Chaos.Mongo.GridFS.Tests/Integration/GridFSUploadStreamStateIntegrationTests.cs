@@ -60,6 +60,7 @@ public class GridFSUploadStreamStateIntegrationTests
         var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
         await GridFSUploadTransactionIntegrationTests.CreateCollectionsAsync(serviceProvider.GetRequiredService<IMongoHelper>().Database);
         using var cancellation = new CancellationTokenSource();
+        // The handler and the delegate run before the cancellation source is disposed.
         // ReSharper disable AccessToDisposedClosure
         recorder.CommandStarted += command =>
         {
