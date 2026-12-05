@@ -188,6 +188,13 @@ internal sealed class GridFSIndexes
     }
 
     /// <summary>
+    /// Returns whether an index uses the simple collation. <c>listIndexes</c> shows a collation only when it is not simple.
+    /// </summary>
+    private static Boolean HasSimpleCollation(BsonDocument index)
+        => !index.TryGetValue("collation", out var collation)
+           || (collation is BsonDocument document && document.GetValue("locale", BsonNull.Value) is BsonString { Value: "simple" });
+
+    /// <summary>
     /// Returns whether an index key value means ascending, comparing numerically, so <c>1</c>, <c>1L</c> and <c>1.0</c>
     /// match.
     /// </summary>
@@ -290,6 +297,8 @@ internal sealed class GridFSIndexes
                                _bucketName, _databaseName);
         }
 
+        WarnIfOnlyCollated(filesIndexes, FilesIndexKeys, "files");
+        WarnIfOnlyCollated(chunksIndexes, ChunksIndexKeys, "chunks");
         var state = new GridFSIndexState(hasUniqueChunksIndex)
         {
             HasPendingUniqueChunksIndex = !hasUniqueChunksIndex
@@ -407,6 +416,22 @@ internal sealed class GridFSIndexes
                         .Limit(1)
                         .AnyAsync(cancellationToken)
                         .ConfigureAwait(false);
+
+    /// <summary>
+    /// Logs a warning when an existing index has the given keys but none of those indexes uses the simple collation. The
+    /// package's queries use the simple collation, so such an index cannot serve their string comparisons.
+    /// </summary>
+    private void WarnIfOnlyCollated(List<BsonDocument> indexes, String[] fields, String collection)
+    {
+        var matching = indexes.FindAll(index => MatchesKeys(index, fields));
+        if (matching.Count == 0 || matching.Exists(HasSimpleCollation))
+            return;
+
+        _logger.LogWarning("The {Collection} collection of GridFS bucket {BucketName} in database {DatabaseName} has its {{ {Keys} }} index only with a " +
+                           "non-simple collation. GridFS queries use the simple collation, so queries on string file names or IDs cannot use that " +
+                           "index and scan the collection. Create the index with the simple collation.",
+                           collection, _bucketName, _databaseName, String.Join(", ", fields.Select(field => $"{field}: 1")));
+    }
 
     /// <summary>
     /// The result of an index check.

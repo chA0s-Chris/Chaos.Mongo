@@ -247,6 +247,46 @@ public class GridFSIndexesIntegrationTests
         (await IndexNamesAsync(database, "bucket.chunks")).Should().BeEquivalentTo("_id_", "unique", "non_unique");
     }
 
+    [Test]
+    public async Task EnsureIndexesAsync_ExistingIndexesWithACaseInsensitiveCollation_KeepsThemAndLogsAWarningForEach()
+    {
+        var databaseName = TestDatabases.NewName("GridFSIndexesCollated");
+        var logger = new RecordingLogger<GridFSBucketProvider>();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    configureServices: services => services.AddSingleton<ILogger<GridFSBucketProvider>>(logger));
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var caseInsensitive = new CreateCollectionOptions
+        {
+            Collation = new Collation("en", strength: CollationStrength.Secondary)
+        };
+        await database.CreateCollectionAsync("bucket.files", caseInsensitive);
+        await database.CreateCollectionAsync("bucket.chunks", caseInsensitive);
+
+        // The indexes take the collections' default collation, as with a tool that does not set one.
+        await database.GetCollection<BsonDocument>("bucket.files").Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(new BsonDocument
+        {
+            { "filename", 1 },
+            { "uploadDate", 1 }
+        }));
+        await database.GetCollection<BsonDocument>("bucket.chunks").Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(new BsonDocument
+        {
+            { "files_id", 1 },
+            { "n", 1 }
+        }, new CreateIndexOptions
+        {
+            Unique = true
+        }));
+
+        await serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, String>("bucket").EnsureIndexesAsync();
+
+        (await IndexNamesAsync(database, "bucket.files")).Should().BeEquivalentTo("_id_", "filename_1_uploadDate_1");
+        (await IndexNamesAsync(database, "bucket.chunks")).Should().BeEquivalentTo("_id_", "files_id_1_n_1");
+        var warnings = logger.Entries.Where(e => e.Level == LogLevel.Warning && e.Message.Contains("non-simple collation")).Select(e => e.Message).ToList();
+        warnings.Should().HaveCount(2);
+        warnings.Should().ContainSingle(m => m.Contains("files collection") && m.Contains("{ filename: 1, uploadDate: 1 }"));
+        warnings.Should().ContainSingle(m => m.Contains("chunks collection") && m.Contains("{ files_id: 1, n: 1 }"));
+    }
+
     [TestCase(false, false)]
     [TestCase(true, true)]
     public async Task EnsureIndexesAsync_ChunksIndexThatIsNotUniqueOrIsPartial_KeepsItAndLogsAWarning(Boolean unique, Boolean partial)
