@@ -12,6 +12,7 @@ using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
 using NUnit.Framework;
+using System.IO.Compression;
 using DriverGridFSBucket = MongoDB.Driver.GridFS.GridFSBucket;
 using DriverGridFSBucketOptions = MongoDB.Driver.GridFS.GridFSBucketOptions;
 using DriverGridFSFileInfo = MongoDB.Driver.GridFS.GridFSFileInfo;
@@ -256,13 +257,28 @@ public class GridFSUploadIntegrationTests
     }
 
     [Test]
+    public async Task UploadFromStreamAsync_NonReadableSource_ThrowsArgumentExceptionBeforeAnyCommand()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadNonReadable");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, gridFS => gridFS.WithBucket<TestMetadata>("bucket"), recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await using var source = new GZipStream(Stream.Null, CompressionMode.Compress);
+
+        var act = source.Invoking(s => bucket.UploadFromStreamAsync("a.bin", s));
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("source");
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
     public async Task Upload_NullIdOrFilename_ThrowsArgumentNullExceptionBeforeAnyCommand([Values] UploadMethod method,
                                                                                           [Values("id", "filename")] String parameter)
     {
         var databaseName = TestDatabases.NewName("GridFSUploadNullArgument");
         var recorder = new CommandRecorder();
         await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
-                                                                    gridFS => gridFS.WithBucket<TestMetadata, String>("bucket", null), recorder);
+                                                                    gridFS => gridFS.WithBucket<TestMetadata, String>("bucket"), recorder);
         var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata, String>>();
         var source = new RecordingSourceStream(GridFSUploads.Content(10));
         var id = parameter == "id" ? null : "file";

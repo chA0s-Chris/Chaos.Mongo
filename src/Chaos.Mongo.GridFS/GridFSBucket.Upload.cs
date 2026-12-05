@@ -39,6 +39,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                                   CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
+        if (!source.CanRead)
+            throw new ArgumentException("The source of a GridFS upload must be readable.", nameof(source));
 
         // The transaction is captured before the source is used, so a source that ends it cannot make the upload write
         // outside it.

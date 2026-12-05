@@ -32,6 +32,7 @@ Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata>.GridFSUploadOptions() -> void
 Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata>.Metadata.get -> TMetadata?
 Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata>.Metadata.init -> void
 Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>
+Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>.GridFSUploadStream() -> void
 abstract Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>.AbortAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 abstract Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>.CompleteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!>!
 abstract Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>.Id.get -> TFileId

@@ -31,7 +31,11 @@ public abstract class GridFSUploadStream<TMetadata, TFileId> : Stream
     where TMetadata : class
     where TFileId : notnull
 {
-    private protected GridFSUploadStream() { }
+    /// <summary>
+    /// Initializes a new instance of the <see cref="GridFSUploadStream{TMetadata,TFileId}"/> class, for example for a
+    /// test double.
+    /// </summary>
+    protected GridFSUploadStream() { }
 
     /// <summary>
     /// Gets the ID of the file, set when the stream is opened.

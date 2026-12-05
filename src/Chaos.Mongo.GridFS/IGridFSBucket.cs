@@ -97,7 +97,8 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <returns>The stored file.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/>, <paramref name="filename"/> or <paramref name="source"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// The metadata does not serialize to a BSON document, or the session is in a transaction and the source cannot seek.
+    /// The source cannot read; the metadata does not serialize to a BSON document; or the session is in a transaction and
+    /// the source cannot seek.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <exception cref="InvalidOperationException">
