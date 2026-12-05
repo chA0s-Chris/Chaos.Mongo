@@ -39,17 +39,18 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                                   CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(source);
-        if (!source.CanRead)
-            throw new ArgumentException("The source of a GridFS upload must be readable.", nameof(source));
 
-        // The transaction is captured before the source is used, so a source that ends it cannot make the upload write
-        // outside it.
+        // The transaction is captured before any member of the source is used, so a source that ends it cannot make the
+        // upload write outside it.
         var transaction = GridFSTransactionState.Capture(session);
 
         // Opening the stream validates the arguments without sending a command, so invalid arguments are reported before
         // the source is used.
         await using var stream = await OpenUploadStreamCoreAsync(id, idGenerated, filename, options, session, transaction, cancellationToken)
             .ConfigureAwait(false);
+
+        if (!source.CanRead)
+            throw new ArgumentException("The source of a GridFS upload must be readable.", nameof(source));
 
         // ExecuteInTransactionAsync runs its callback again after a transient error, so a retried upload must be able to
         // read the same content again.

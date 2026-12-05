@@ -341,8 +341,8 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         if (!_idGenerated && indexState?.HasUniqueChunksIndex != true)
         {
             _logger.LogWarning("The aborted upload of GridFS file {FileId} in bucket {BucketName} leaves orphaned chunks: without a confirmed non-partial " +
-                               "unique index on {{ files_id: 1, n: 1 }}, they could belong to another upload with the same ID. Remove them with " +
-                               "DeleteOrphanedChunksAsync once no upload with this ID is running.",
+                               "unique index on {{ files_id: 1, n: 1 }}, they could belong to another upload with the same ID. Remove them " +
+                               "once no upload with this ID is running.",
                                Id, _bucket.BucketName);
             return;
         }
@@ -419,7 +419,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
 
         _logger.LogWarning("The transaction state of the session changed while the upload of GridFS file {FileId} in bucket {BucketName} was open, so its " +
                            "chunks were not deleted. Chunks it wrote outside a transaction or in a committed transaction remain as orphans; remove " +
-                           "them with DeleteOrphanedChunksAsync once no upload with this ID is running.",
+                           "them once no upload with this ID is running.",
                            Id, _bucket.BucketName);
     }
 

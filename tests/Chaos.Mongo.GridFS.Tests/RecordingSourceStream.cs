@@ -28,7 +28,19 @@ public sealed class RecordingSourceStream : Stream
     /// </summary>
     public Int64 BytesRead => Interlocked.Read(ref _position);
 
-    public override Boolean CanRead => true;
+    public override Boolean CanRead
+    {
+        get
+        {
+            CanReadGetterAction?.Invoke();
+            return true;
+        }
+    }
+
+    /// <summary>
+    /// Gets or sets an action that reading <see cref="CanRead"/> runs before it returns.
+    /// </summary>
+    public Action? CanReadGetterAction { get; set; }
 
     public override Boolean CanSeek => _canSeek;
 

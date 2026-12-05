@@ -214,6 +214,30 @@ public class GridFSUploadTransactionIntegrationTests
     }
 
     [Test]
+    public async Task UploadFromStreamAsync_SourceCanReadThatAbortsTheTransaction_ThrowsAndStoresNothing()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadCanReadAborts");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await CreateCollectionsAsync(helper.Database);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = new RecordingSourceStream(GridFSUploads.Content(20 * ChunkSize))
+        {
+            // The upload reads CanRead once, before it reads the source and before the session is disposed.
+            // ReSharper disable once AccessToDisposedClosure
+            CanReadGetterAction = () => session.AbortTransaction()
+        };
+
+        var act = session.Invoking(s => bucket.UploadFromStreamAsync("a.bin", source, session: s));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state of the session changed*");
+        source.BytesRead.Should().Be(0);
+        await AssertEmptyAsync(helper.Database);
+    }
+
+    [Test]
     public async Task UploadFromStreamAsync_SourcePositionCannotBeRestored_StoresNothingAndKeepsTheTransactionUsable()
     {
         var databaseName = TestDatabases.NewName("GridFSUploadPositionError");
