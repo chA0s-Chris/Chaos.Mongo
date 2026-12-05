@@ -356,7 +356,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="GridFSFileNotFoundException">
     /// No file has the ID, or the source deleted the file through the session. The transaction is aborted in the second case.
     /// </exception>
-    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document, or the source cannot seek.</exception>
+    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document, or the source cannot read or seek.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <inheritdoc cref="ReplaceFromBytesAsync" path="/remarks"/>
     Task<GridFSFile<TMetadata, TFileId>> ReplaceFromStreamAsync(IClientSessionHandle session,

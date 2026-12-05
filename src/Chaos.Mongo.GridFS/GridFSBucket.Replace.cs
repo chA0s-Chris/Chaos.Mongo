@@ -11,6 +11,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 {
     private const Int64 ReplaceMaximumBatchBytes = 16 * 1024 * 1024;
     private const Int32 ReplaceMaximumBatchChunks = 16;
+    private const Int32 ReplacePromotionBatchSize = 1000;
 
     /// <summary>
     /// Gets or sets a hook that runs at the given step of a replace, inside the step's error handling. Only tests set it,
@@ -55,11 +56,11 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     }
 
     /// <summary>
-    /// Builds the files update, deletes the old chunks, promotes the staged chunks to <paramref name="id"/> one by one,
-    /// filtered on the full <c>{ files_id, n }</c>, updates the files document and builds the result. A staged chunk or a
-    /// files document that the source deleted through the session fails the replace. It ignores
-    /// cancellation, and on any failure it aborts the caller's transaction before rethrowing, so the previous content stays
-    /// readable.
+    /// Builds the files update, deletes the old chunks, promotes the staged chunks to <paramref name="id"/> with one update
+    /// per chunk, filtered on the full <c>{ files_id, n }</c> and sent in ordered batches, updates the files document and
+    /// builds the result. A staged chunk or a files document that the source deleted through the session fails the
+    /// replace. It ignores cancellation, and on any failure it aborts the caller's transaction before rethrowing, so the
+    /// previous content stays readable.
     /// </summary>
     private async Task<GridFSFile<TMetadata, TFileId>> PromoteAsync(IClientSessionHandle session,
                                                                     TFileId id,
@@ -102,6 +103,14 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             if (ReplaceHook is { } hook)
                 await hook(GridFSReplaceStep.AfterOldChunksDeleted, CancellationToken.None).ConfigureAwait(false);
 
+            // Each chunk is still moved by its own update on the full { files_id, n }, which a sharded chunks collection
+            // needs to change the shard key, but the updates are sent in ordered batches instead of one round trip each.
+            var promote = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, idValue));
+            var bulkWriteOptions = new BulkWriteOptions
+            {
+                IsOrdered = true
+            };
+            var batch = new List<WriteModel<BsonDocument>>();
             for (var chunkNumber = 0L; chunkNumber < staged.ChunkCount; chunkNumber++)
             {
                 var chunkFilter = new BsonDocument
@@ -109,12 +118,17 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                     { GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", stagingId) },
                     { GridFSWireFormat.ChunkNumberElement, new BsonDocument("$eq", (Int32)chunkNumber) }
                 };
-                var promote = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, idValue));
-                var promoted = await ChunksRaw.UpdateOneAsync(session, chunkFilter, promote, cancellationToken: CancellationToken.None).ConfigureAwait(false);
-                if (promoted.MatchedCount != 1)
+                batch.Add(new UpdateOneModel<BsonDocument>(chunkFilter, promote));
+                if (batch.Count == ReplacePromotionBatchSize || chunkNumber == staged.ChunkCount - 1)
                 {
-                    throw new InvalidOperationException(
-                        $"The staged chunk {chunkNumber} of the replace of GridFS file {id} in bucket '{BucketName}' was deleted before it was moved to the file.");
+                    var promoted = await ChunksRaw.BulkWriteAsync(session, batch, bulkWriteOptions, CancellationToken.None).ConfigureAwait(false);
+                    if (promoted.MatchedCount != batch.Count)
+                    {
+                        throw new InvalidOperationException(
+                            $"A staged chunk of the replace of GridFS file {id} in bucket '{BucketName}' was deleted before it was moved to the file.");
+                    }
+
+                    batch.Clear();
                 }
             }
 
@@ -150,9 +164,19 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                        ?? throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
 
         // The result is built from the stored document after the destructive phase. A stored document that cannot be
-        // read as the bucket's file type fails here, before anything is written, so the transaction stays usable.
+        // read as the bucket's file type fails here, before anything is written, so the transaction stays usable. The
+        // probe sets the fields that the replace overwrites, so a file with unreadable values for them can be repaired.
         var metadataValue = metadata is null ? null : SerializeValue(MetadataSerializer, metadata);
-        _ = BuildReplacedFile(existing, metadataValue is null ? new BsonDocument() : new BsonDocument(GridFSWireFormat.FileMetadataElement, metadataValue));
+        var probe = new BsonDocument
+        {
+            { GridFSWireFormat.FileLengthElement, new BsonInt64(0) },
+            { GridFSWireFormat.FileChunkSizeElement, new BsonInt32(chunkSizeBytes) },
+            { GridFSWireFormat.FileUploadDateElement, new BsonDateTime(0) }
+        };
+        if (metadataValue is not null)
+            probe.Add(GridFSWireFormat.FileMetadataElement, metadataValue);
+
+        _ = BuildReplacedFile(existing, probe);
 
         var stagingId = ObjectId.GenerateNewId();
         var staged = await StageAsync(session, transaction, stagingId, chunkSizeBytes, read, cancellationToken).ConfigureAwait(false);
@@ -340,6 +364,9 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     {
         ArgumentNullException.ThrowIfNull(source);
         var (chunkSizeBytes, transaction) = ValidateReplace(session, id, options);
+        if (!source.CanRead)
+            throw new ArgumentException("The source of a GridFS replace must be readable.", nameof(source));
+
         if (!source.CanSeek)
         {
             throw new ArgumentException("The source of a GridFS replace must be seekable, so a retried transaction can read it again.",
