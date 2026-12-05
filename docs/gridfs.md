@@ -86,8 +86,9 @@ services.AddMongo("mongodb://localhost:27017", "shop")
                 .WithReadPreference(ReadPreference.SecondaryPreferred)));
 ```
 
-The `configure` argument of `WithGridFS` is optional: `WithGridFS()` alone enables unregistered buckets. The
-`configure` argument of `WithBucket` is required but may be `null` to keep the defaults.
+The `configure` argument of `WithGridFS` is optional: `WithGridFS()` alone enables unregistered buckets. Pass only the
+bucket name to `WithBucket` to keep the default settings, for example
+`WithBucket<InvoiceAttachment>("invoiceAttachments")`.
 
 ### Bucket Settings
 
@@ -323,10 +324,10 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
     `InvalidOperationException` before the destructive phase starts.
   - A failed driver call is rethrown unchanged, with its error labels and without clean-up, because the server has
     already aborted the transaction or its state is unknown.
-- **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID one chunk
-  at a time, and the files document is updated: `length`, `chunkSize` and `uploadDate` are set, `metadata` is
-  set when the options provide it (a replace cannot clear metadata), and `md5` is removed. This phase ignores the
-  cancellation token. **On any failure, the replace aborts the caller's transaction before rethrowing.** A
+- **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID with one update
+  per chunk, sent in ordered batches, and the files document is updated: `length`, `chunkSize` and `uploadDate` are set,
+  `metadata` is set when the options provide it (a replace cannot clear metadata), and `md5` is removed. This phase
+  ignores the cancellation token. **On any failure, the replace aborts the caller's transaction before rethrowing.** A
   transaction callback that catches this exception must rethrow it: the driver returns from an aborted transaction
   without committing any of its writes. The session is then no longer in a transaction, so a later write with it is
   committed on its own.
@@ -435,6 +436,10 @@ it, create the indexes before deployment and turn automatic index creation off; 
 - `listIndexes` also lists indexes that are still being built, so a unique chunks index counts as present as soon as
   its build starts, before it enforces uniqueness. Build the chunks index before uploads with caller-supplied IDs run
   against the bucket.
+- The package's queries use the simple collation. An existing index with matching keys but another collation, for
+  example one that took a case-insensitive default collation of its collection, still counts as present, and the
+  index check logs a warning. Such an index cannot serve queries on string file names or IDs, so downloads by name and
+  operations on files with string IDs scan the collection. Create the indexes with the simple collation instead.
 - Deletes outside a transaction and the reuse of the same ID must be serialized by the application.
 
 ## Clean-up and Cancellation

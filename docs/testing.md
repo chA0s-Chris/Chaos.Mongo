@@ -153,9 +153,10 @@ var file = new GridFSFile<InvoiceAttachment, ObjectId>
 };
 ```
 
-Only the package can create `GridFSUploadStream<TMetadata, TFileId>` and `GridFSDownloadStream<TMetadata, TFileId>`,
-so a double throws `NotImplementedException` from the methods that open streams. Test code that opens streams, and
-transaction and index behaviour, against a real replica set instead, as described in
+`GridFSUploadStream<TMetadata, TFileId>` and `GridFSDownloadStream<TMetadata, TFileId>` are abstract classes with
+protected constructors, so a double can return its own stream subclass from the methods that open streams, for example
+one that writes to a `MemoryStream` and returns a `GridFSFile<TMetadata, TFileId>` from `CompleteAsync`. Test
+transaction and index behaviour, and the package's own streams, against a real replica set instead, as described in
 [Integration Tests](#integration-tests-a-real-database).
 
 ## Related documentation
