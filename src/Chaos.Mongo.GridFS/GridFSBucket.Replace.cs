@@ -11,7 +11,6 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 {
     private const Int64 ReplaceMaximumBatchBytes = 16 * 1024 * 1024;
     private const Int32 ReplaceMaximumBatchChunks = 16;
-    private const Int32 ReplacePromotionBatchSize = 1000;
 
     /// <summary>
     /// Gets or sets a hook that runs at the given step of a replace, inside the step's error handling. Only tests set it,
@@ -56,13 +55,14 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     }
 
     /// <summary>
-    /// Builds the files update, deletes the old chunks, promotes the staged chunks to <paramref name="id"/> with one update
-    /// per chunk, filtered on the full <c>{ files_id, n }</c> and sent in ordered batches, updates the files document and
-    /// builds the result. A staged chunk or a files document that the source deleted through the session fails the
-    /// replace. It ignores cancellation, and on any failure it aborts the caller's transaction before rethrowing, so the
-    /// previous content stays readable.
+    /// Builds the files update, checks that the session is still in the replace's transaction, deletes the old chunks,
+    /// promotes the staged chunks to <paramref name="id"/> with one update command per chunk, filtered on the full
+    /// <c>{ files_id, n }</c>, and updates the files document, which it returns as stored. A staged chunk or a files
+    /// document that the source deleted through the session fails the replace. It ignores cancellation, and on any failure
+    /// it aborts the caller's transaction before rethrowing, so the previous content stays readable.
     /// </summary>
     private async Task<GridFSFile<TMetadata, TFileId>> PromoteAsync(IClientSessionHandle session,
+                                                                    GridFSTransactionState transaction,
                                                                     TFileId id,
                                                                     BsonDocument existing,
                                                                     ObjectId stagingId,
@@ -94,6 +94,10 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                 { "$unset", new BsonDocument(GridFSWireFormat.FileMd5Element, "") }
             };
 
+            // The ID serializer and the clock run the application's code, which could end or replace the transaction, so
+            // the transaction is checked again right before the first destructive write.
+            await ThrowIfTransactionChangedAsync(session, transaction, stagingId, staged.ChunkCount > 0).ConfigureAwait(false);
+
             var deleteOptions = new DeleteOptions
             {
                 Collation = Collation.Simple
@@ -103,14 +107,10 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             if (ReplaceHook is { } hook)
                 await hook(GridFSReplaceStep.AfterOldChunksDeleted, CancellationToken.None).ConfigureAwait(false);
 
-            // Each chunk is still moved by its own update on the full { files_id, n }, which a sharded chunks collection
-            // needs to change the shard key, but the updates are sent in ordered batches instead of one round trip each.
+            // Each chunk is moved by its own update command on the full { files_id, n }. A sharded chunks collection needs
+            // the full shard key to change it, and allows only one such change per command when the chunk moves to another
+            // shard.
             var promote = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, idValue));
-            var bulkWriteOptions = new BulkWriteOptions
-            {
-                IsOrdered = true
-            };
-            var batch = new List<WriteModel<BsonDocument>>();
             for (var chunkNumber = 0L; chunkNumber < staged.ChunkCount; chunkNumber++)
             {
                 var chunkFilter = new BsonDocument
@@ -118,30 +118,27 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                     { GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", stagingId) },
                     { GridFSWireFormat.ChunkNumberElement, new BsonDocument("$eq", (Int32)chunkNumber) }
                 };
-                batch.Add(new UpdateOneModel<BsonDocument>(chunkFilter, promote));
-                if (batch.Count == ReplacePromotionBatchSize || chunkNumber == staged.ChunkCount - 1)
+                var promoted = await ChunksRaw.UpdateOneAsync(session, chunkFilter, promote, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                if (promoted.MatchedCount != 1)
                 {
-                    var promoted = await ChunksRaw.BulkWriteAsync(session, batch, bulkWriteOptions, CancellationToken.None).ConfigureAwait(false);
-                    if (promoted.MatchedCount != batch.Count)
-                    {
-                        throw new InvalidOperationException(
-                            $"A staged chunk of the replace of GridFS file {id} in bucket '{BucketName}' was deleted before it was moved to the file.");
-                    }
-
-                    batch.Clear();
+                    throw new InvalidOperationException(
+                        $"A staged chunk of the replace of GridFS file {id} in bucket '{BucketName}' was deleted before it was moved to the file.");
                 }
             }
 
-            var updateOptions = new UpdateOptions
+            // The result is the files document as stored, so a change that the source made through the session, such as a
+            // rename, is part of it.
+            var updateOptions = new FindOneAndUpdateOptions<BsonDocument>
             {
-                Collation = Collation.Simple
+                Collation = Collation.Simple,
+                ReturnDocument = ReturnDocument.After
             };
-            var updated = await FilesRaw.UpdateOneAsync(session, CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), update, updateOptions, CancellationToken.None)
-                                        .ConfigureAwait(false);
-            if (updated.MatchedCount != 1)
-                throw new GridFSFileNotFoundException($"The GridFS file {id} in bucket '{BucketName}' was deleted during the replace.");
+            var updated = await FilesRaw.FindOneAndUpdateAsync(session, CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), update, updateOptions,
+                                                               CancellationToken.None)
+                                        .ConfigureAwait(false)
+                          ?? throw new GridFSFileNotFoundException($"The GridFS file {id} in bucket '{BucketName}' was deleted during the replace.");
 
-            return BuildReplacedFile(existing, set);
+            return BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(updated);
         }
         catch
         {
@@ -180,7 +177,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
         var stagingId = ObjectId.GenerateNewId();
         var staged = await StageAsync(session, transaction, stagingId, chunkSizeBytes, read, cancellationToken).ConfigureAwait(false);
-        return await PromoteAsync(session, id, existing, stagingId, staged, chunkSizeBytes, metadataValue).ConfigureAwait(false);
+        return await PromoteAsync(session, transaction, id, existing, stagingId, staged, chunkSizeBytes, metadataValue).ConfigureAwait(false);
     }
 
     /// <summary>

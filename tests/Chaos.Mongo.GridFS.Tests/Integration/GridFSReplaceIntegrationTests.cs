@@ -526,6 +526,57 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task Replace_ClockThatAbortsTheTransaction_ThrowsAndKeepsThePreviousContent([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceClockAborts");
+        var clock = new CallbackTimeProvider();
+        await using var serviceProvider = CreateServices(databaseName, configureServices: services => services.AddSingleton<TimeProvider>(clock));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+
+        // The clock ends the transaction after staging and returns normally. The replace reads it before the session is
+        // disposed.
+        // ReSharper disable once AccessToDisposedClosure
+        clock.Callback = () => session.AbortTransaction();
+
+        var act = session.Invoking(s => Replace(bucket, method, s, file.Id, new MemoryStream(GridFSUploads.Content(5 * ChunkSize)), null));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction ended or changed*previous content was deleted*");
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
+    public async Task ReplaceFromStreamAsync_SourceThatRenamesTheFile_ReturnsTheStoredFile()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceSourceRenames");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(3 * ChunkSize));
+        var files = helper.Database.GetCollection<BsonDocument>("bucket.files");
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var source = new RecordingSourceStream(GridFSUploads.Content(4 * ChunkSize))
+        {
+            // The replace reads the source before the session is disposed.
+            // ReSharper disable once AccessToDisposedClosure
+            EndOfContentAction = () => files.UpdateOne(session, new BsonDocument("_id", file.Id), new BsonDocument("$set", new BsonDocument("filename", "b.bin")))
+        };
+
+        var replaced = await bucket.ReplaceFromStreamAsync(session, file.Id, source);
+        await session.CommitTransactionAsync();
+
+        replaced.Filename.Should().Be("b.bin");
+        var stored = await bucket.Files.Find(f => f.Id == file.Id).SingleAsync();
+        replaced.Should().BeEquivalentTo(stored);
+    }
+
+    [Test]
     public async Task Replace_StoredMetadataThatCannotBeReadAndTheCallerCatches_WritesNothingAndKeepsTheTransactionUsable([Values] ReplaceMethod method)
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceUnreadable");
@@ -576,15 +627,15 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
-    public async Task Replace_ManyChunks_MovesThemWithOneUpdateCommandPerThousandChunks()
+    public async Task Replace_ManyChunks_MovesEachChunkWithItsOwnUpdateCommand()
     {
-        var databaseName = TestDatabases.NewName("GridFSReplaceBatched");
+        var databaseName = TestDatabases.NewName("GridFSReplacePerChunk");
         var recorder = new CommandRecorder();
         await using var serviceProvider = CreateServices(databaseName, recorder);
         var helper = serviceProvider.GetRequiredService<IMongoHelper>();
         var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
         var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(3 * ChunkSize));
-        var content = GridFSUploads.Content(1001);
+        var content = GridFSUploads.Content(5);
         var options = new GridFSUploadOptions<TestMetadata>
         {
             ChunkSizeBytes = 1
@@ -593,7 +644,8 @@ public class GridFSReplaceIntegrationTests
 
         await helper.ExecuteInTransactionAsync((_, session, token) => bucket.ReplaceFromBytesAsync(session, file.Id, content, options, token));
 
-        recorder.For("update", "bucket.chunks").Should().HaveCount(2);
+        // A sharded chunks collection allows only one shard key change per command when the chunk moves to another shard.
+        recorder.For("update", "bucket.chunks").Should().HaveCount(5).And.OnlyContain(c => c.Command["updates"].AsBsonArray.Count == 1);
         (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
     }
 
@@ -684,6 +736,20 @@ public class GridFSReplaceIntegrationTests
     private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null, Action<IServiceCollection>? configureServices = null)
         => GridFSTestServices.Create(_connectionString, databaseName,
                                      gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder, configureServices);
+
+    /// <summary>
+    /// A clock that runs <see cref="Callback"/> before it returns the time.
+    /// </summary>
+    private sealed class CallbackTimeProvider : TimeProvider
+    {
+        public Action? Callback { get; set; }
+
+        public override DateTimeOffset GetUtcNow()
+        {
+            Callback?.Invoke();
+            return base.GetUtcNow();
+        }
+    }
 
     /// <summary>
     /// A clock that throws once <see cref="Fails"/> is set, to fail a replace right after staging.
