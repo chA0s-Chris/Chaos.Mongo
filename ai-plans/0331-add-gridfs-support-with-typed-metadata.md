@@ -168,7 +168,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
   - the chunk size from the options or the bucket default;
   - the metadata given in the options, or the previous metadata when the options carry none.
 - [x] A source failure while a replace is staging leaves the previous content readable and the caller's transaction usable. A later commit persists the callback's other writes.
-- [x] A failed driver call while staging is rethrown unchanged, with its error labels, and no clean-up runs.
+- [x] A failed driver call while staging skips clean-up. It is rethrown unchanged if a rewind is unnecessary or succeeds. If the operation and rewind both fail, a non-retryable `AggregateException` contains both errors.
 - [x] A failure in the destructive phase that the caller catches leaves the previous content readable, and commits none of the callback's writes.
 - [x] A full download that overlaps a committed replace throws `GridFSFileChangedException`. This holds for a replace with the same length under a fixed `TimeProvider`, and for one that changes the chunk count.
 - [x] Tests cover these behaviours.
@@ -421,8 +421,8 @@ services.AddMongo(...)
 `ReplaceFrom…Async` requires an active transaction and keeps the ID and filename.
 
 - **Staging phase.** It writes all new chunks under a temporary `files_id`, a fresh `ObjectId`.
-  - On a source error, or on a cancellation the package's own check sees before a driver call, it deletes its temporary chunks in the session and rethrows. The caller's transaction stays usable.
-  - A failed driver call is rethrown unchanged, with its error labels and without clean-up. The server has already aborted the transaction, or its state is unknown.
+  - On a source error or cancellation seen before a driver call, it deletes temporary chunks in the original active transaction and rethrows. If the transaction changed after staging writes, it logs the staging ID and leaves any committed chunks for orphan recovery.
+  - A failed driver call skips clean-up because the server has already aborted the transaction or its state is unknown. If rewinding also fails, the operation throws a non-retryable `AggregateException` containing the driver and rewind errors.
 - **Destructive phase.** It deletes the old chunks, then promotes the temporary chunks with one `updateOne` per chunk, filtered on the full `{ files_id, n }`. Per-chunk updates also change shard keys correctly. Then it updates the files document:
   - `$set` on `length`, `chunkSize` and `uploadDate`;
   - `$set` on `metadata` when the options provide it; otherwise the stored metadata is kept, so a replace cannot clear metadata;

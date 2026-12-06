@@ -41,12 +41,23 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         }
     }
 
-    private async Task DeleteStagedChunksAsync(IClientSessionHandle session, ObjectId stagingId)
+    private async Task DeleteStagedChunksAsync(IClientSessionHandle session, GridFSTransactionState transaction, ObjectId stagingId)
     {
+        if (transaction.HasChanged(session))
+        {
+            Context.Logger.LogWarning("The GridFS replace transaction for bucket {BucketName} changed after writing staged chunks {StagingId}. " +
+                                      "If that transaction committed, its staged chunks may remain.", BucketName, stagingId);
+            return;
+        }
+
         try
         {
             var filter = new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", stagingId));
-            await ChunksRaw.DeleteManyAsync(session, filter, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+            await ChunksRaw.DeleteManyAsync(session, filter, new DeleteOptions
+                           {
+                               Collation = Collation.Simple
+                           }, CancellationToken.None)
+                           .ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -56,7 +67,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
     /// <summary>
     /// Builds the files update, checks that the session is still in the replace's transaction, deletes the old chunks,
-    /// promotes the staged chunks to <paramref name="id"/> with one update command per chunk, filtered on the full
+    /// promotes the staged chunks to the stored file ID with one update command per chunk, filtered on the full
     /// <c>{ files_id, n }</c>, and updates the files document, which it returns as stored. A staged chunk or a files
     /// document that the source deleted through the session fails the replace. It ignores cancellation, and on any failure
     /// it aborts the replace's transaction before rethrowing, so the previous content stays readable. A transaction that
@@ -64,7 +75,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     /// </summary>
     private async Task<GridFSFile<TMetadata, TFileId>> PromoteAsync(IClientSessionHandle session,
                                                                     GridFSTransactionState transaction,
-                                                                    TFileId id,
+                                                                    BsonValue idValue,
                                                                     BsonDocument existing,
                                                                     ObjectId stagingId,
                                                                     Staged staged,
@@ -75,7 +86,6 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         {
             // Everything after staging runs inside this handler, so a failure, even of the application's clock, aborts
             // the transaction and cannot commit the staged chunks under their temporary ID.
-            var idValue = SerializeValue(IdSerializer, id);
             var previousUploadDate = existing.GetValue(GridFSWireFormat.FileUploadDateElement, BsonNull.Value) is BsonDateTime previous
                 ? previous.MillisecondsSinceEpoch + 1
                 : Int64.MinValue;
@@ -95,15 +105,14 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                 { "$unset", new BsonDocument(GridFSWireFormat.FileMd5Element, "") }
             };
 
-            // The ID serializer and the clock run the application's code, which could end or replace the transaction, so
-            // the transaction is checked again right before the first destructive write.
+            // The clock runs application code that could end or replace the transaction.
             await ThrowIfTransactionChangedAsync(session, transaction, stagingId, staged.ChunkCount > 0).ConfigureAwait(false);
 
             var deleteOptions = new DeleteOptions
             {
                 Collation = Collation.Simple
             };
-            await ChunksRaw.DeleteManyAsync(session, CreateIdFilter<BsonDocument>(GridFSWireFormat.ChunkFilesIdElement, id), deleteOptions, CancellationToken.None)
+            await ChunksRaw.DeleteManyAsync(session, CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.ChunkFilesIdElement, idValue), deleteOptions, CancellationToken.None)
                            .ConfigureAwait(false);
             if (ReplaceHook is { } hook)
                 await hook(GridFSReplaceStep.AfterOldChunksDeleted, CancellationToken.None).ConfigureAwait(false);
@@ -112,6 +121,10 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             // the full shard key to change it, and allows only one such change per command when the chunk moves to another
             // shard.
             var promote = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, idValue));
+            var promoteOptions = new UpdateOptions
+            {
+                Collation = Collation.Simple
+            };
             for (var chunkNumber = 0L; chunkNumber < staged.ChunkCount; chunkNumber++)
             {
                 var chunkFilter = new BsonDocument
@@ -119,11 +132,11 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                     { GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", stagingId) },
                     { GridFSWireFormat.ChunkNumberElement, new BsonDocument("$eq", (Int32)chunkNumber) }
                 };
-                var promoted = await ChunksRaw.UpdateOneAsync(session, chunkFilter, promote, cancellationToken: CancellationToken.None).ConfigureAwait(false);
+                var promoted = await ChunksRaw.UpdateOneAsync(session, chunkFilter, promote, promoteOptions, CancellationToken.None).ConfigureAwait(false);
                 if (promoted.MatchedCount != 1)
                 {
                     throw new InvalidOperationException(
-                        $"A staged chunk of the replace of GridFS file {id} in bucket '{BucketName}' was deleted before it was moved to the file.");
+                        $"A staged chunk of the replace of GridFS file {idValue} in bucket '{BucketName}' was deleted before it was moved to the file.");
                 }
             }
 
@@ -134,10 +147,10 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                 Collation = Collation.Simple,
                 ReturnDocument = ReturnDocument.After
             };
-            var updated = await FilesRaw.FindOneAndUpdateAsync(session, CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), update, updateOptions,
+            var updated = await FilesRaw.FindOneAndUpdateAsync(session, CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, idValue), update, updateOptions,
                                                                CancellationToken.None)
                                         .ConfigureAwait(false)
-                          ?? throw new GridFSFileNotFoundException($"The GridFS file {id} in bucket '{BucketName}' was deleted during the replace.");
+                          ?? throw new GridFSFileNotFoundException($"The GridFS file {idValue} in bucket '{BucketName}' was deleted during the replace.");
 
             return BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(updated);
         }
@@ -161,9 +174,12 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                         CancellationToken cancellationToken)
     {
         await EnsureIndexesLazilyAsync(session, cancellationToken).ConfigureAwait(false);
-        var existing = await FindFirstFileDocumentAsync(CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), null, 0, session, cancellationToken)
+        var requestedId = CaptureFileId(id);
+        var lookup = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, requestedId);
+        var existing = await FindFirstFileDocumentAsync(lookup, null, 0, session, cancellationToken)
                            .ConfigureAwait(false)
-                       ?? throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
+                       ?? throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {requestedId}.");
+        var storedId = CopySerializedId(existing[GridFSWireFormat.IdElement]);
 
         // The result is built from the stored document after the destructive phase. A stored document that cannot be
         // read as the bucket's file type fails here, before anything is written, so the transaction stays usable. The
@@ -182,14 +198,13 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
         var stagingId = ObjectId.GenerateNewId();
         var staged = await StageAsync(session, transaction, stagingId, chunkSizeBytes, read, cancellationToken).ConfigureAwait(false);
-        return await PromoteAsync(session, transaction, id, existing, stagingId, staged, chunkSizeBytes, metadataValue).ConfigureAwait(false);
+        return await PromoteAsync(session, transaction, storedId, existing, stagingId, staged, chunkSizeBytes, metadataValue).ConfigureAwait(false);
     }
 
     /// <summary>
     /// Writes the new content as chunks under <paramref name="stagingId"/>, in batches of at most 16 chunks and 16 MiB.
-    /// A source error, a cancellation seen before a driver call or at the end of staging, a transaction that the source
-    /// ended or replaced, or a chunk number beyond <see cref="Int32.MaxValue"/> deletes the staged chunks and throws; a
-    /// failed driver call is rethrown unchanged without clean-up.
+    /// Cleans up on a source error or cancellation while the original transaction is active. A failed driver call is
+    /// rethrown without cleanup. When the transaction changes, it stops without touching the newer transaction.
     /// </summary>
     private async Task<Staged> StageAsync(IClientSessionHandle session,
                                           GridFSTransactionState transaction,
@@ -216,7 +231,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             catch
             {
                 if (insertedAny)
-                    await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
+                    await DeleteStagedChunksAsync(session, transaction, stagingId).ConfigureAwait(false);
 
                 throw;
             }
@@ -245,7 +260,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         if (cancellationToken.IsCancellationRequested)
         {
             if (insertedAny)
-                await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
+                await DeleteStagedChunksAsync(session, transaction, stagingId).ConfigureAwait(false);
 
             cancellationToken.ThrowIfCancellationRequested();
         }
@@ -257,7 +272,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             if (chunkCount > Int32.MaxValue)
             {
                 if (insertedAny)
-                    await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
+                    await DeleteStagedChunksAsync(session, transaction, stagingId).ConfigureAwait(false);
 
                 throw new InvalidOperationException(
                     $"The replacement content cannot be stored with a chunk size of {chunkSizeBytes} bytes: its chunk number would exceed {Int32.MaxValue}.");
@@ -285,7 +300,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             if (cancellationToken.IsCancellationRequested)
             {
                 if (insertedAny)
-                    await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
+                    await DeleteStagedChunksAsync(session, transaction, stagingId).ConfigureAwait(false);
 
                 cancellationToken.ThrowIfCancellationRequested();
             }
@@ -301,9 +316,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     }
 
     /// <summary>
-    /// Throws when the session's transaction is no longer the one the replace started in, after deleting the staged chunks
-    /// if any were inserted. The source runs the application's code, which could end or replace the transaction; writing
-    /// on would then delete the old chunks outside the transaction that holds the staged ones.
+    /// Stops when the session's transaction is no longer the one the replace started in. If the old transaction
+    /// committed staging writes, their staging ID is available in the warning.
     /// </summary>
     private async Task ThrowIfTransactionChangedAsync(IClientSessionHandle session,
                                                       GridFSTransactionState transaction,
@@ -314,7 +328,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             return;
 
         if (insertedAny)
-            await DeleteStagedChunksAsync(session, stagingId).ConfigureAwait(false);
+            await DeleteStagedChunksAsync(session, transaction, stagingId).ConfigureAwait(false);
 
         throw new InvalidOperationException(
             $"The session's transaction ended or changed during a replace in GridFS bucket '{BucketName}', so the replace stopped " +
@@ -381,22 +395,24 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         // starting position. It returns at the end of the source, before the destructive phase, so a failure to restore
         // the position counts as a source error and cannot follow a replace that is already applied.
         var startPosition = source.Position;
+        var rewindAttempted = false;
         try
         {
             return await ReplaceCoreAsync(session, transaction, id, chunkSizeBytes, options?.Metadata, async (buffer, token) =>
             {
                 var count = await source.ReadAsync(buffer, token).ConfigureAwait(false);
                 if (count == 0)
+                {
+                    rewindAttempted = true;
                     source.Position = startPosition;
+                }
 
                 return count;
             }, cancellationToken).ConfigureAwait(false);
         }
-        catch
+        catch (Exception exception) when (!rewindAttempted)
         {
-            // A position that cannot be restored replaces the original exception on purpose: a retried transaction would
-            // otherwise read the source from the wrong position and store the wrong content.
-            source.Position = startPosition;
+            RestoreSourcePositionAfterFailure(source, startPosition, exception);
             throw;
         }
     }

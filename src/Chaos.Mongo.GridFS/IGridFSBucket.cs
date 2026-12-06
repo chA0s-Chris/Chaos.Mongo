@@ -314,13 +314,12 @@ public interface IGridFSBucket<TMetadata, TFileId>
     ///     <see cref="GridFSFileChangedException"/>.
     ///     </para>
     ///     <para>
-    ///     A source error, or a cancellation seen before a server call or before the old chunks are deleted, deletes the
-    ///     staged chunks and keeps the transaction usable. A failed server call while staging is rethrown unchanged, with
-    ///     its error labels. A failure after staging aborts the transaction before it is rethrown, so the previous content
-    ///     stays readable. A transaction callback that catches this exception must rethrow it: the driver returns from
-    ///     an aborted transaction without committing any of its writes. The session is then no longer in a transaction,
-    ///     so a later write with it is committed on its own. That phase ignores cancellation. Each chunk is written
-    ///     twice, which suits small and medium files.
+    ///     A source error or cancellation before the destructive phase cleans up staged chunks in the original active
+    ///     transaction. If that transaction changed, the replace stops and logs the ID of any chunks it staged.
+    ///     A failed staging write skips cleanup and preserves its driver error when any required source rewind succeeds.
+    ///     A failure in the destructive phase aborts the original active transaction. A transaction callback that
+    ///     catches this exception must rethrow it, since later writes on the session run outside the aborted transaction.
+    ///     The destructive phase ignores cancellation. Each chunk is written twice, which suits small and medium files.
     ///     </para>
     /// </remarks>
     Task<GridFSFile<TMetadata, TFileId>> ReplaceFromBytesAsync(IClientSessionHandle session,
@@ -358,6 +357,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// </exception>
     /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document, or the source cannot read or seek.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <exception cref="AggregateException">The replace failed and the source could not be rewound.</exception>
     /// <inheritdoc cref="ReplaceFromBytesAsync" path="/remarks"/>
     Task<GridFSFile<TMetadata, TFileId>> ReplaceFromStreamAsync(IClientSessionHandle session,
                                                                 TFileId id,
