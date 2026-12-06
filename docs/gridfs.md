@@ -248,10 +248,10 @@ driver's serialization exception.
 
 ### Concurrent Changes
 
-A full read reads the files document again in the same session after the last chunk, and before it reports a
-corruption. If `uploadDate`, `length` or `chunkSize` changed, because the file was replaced, deleted or re-uploaded in
-the meantime, it throws `GridFSFileChangedException` instead. The guarantee holds for reads from the primary.
-Snapshot reads see one version and so never observe a change.
+A full read reads the files document again in the same session after the last chunk, at the end of a zero-length file,
+and before it reports a corruption. If `uploadDate`, `length` or `chunkSize` changed, because the file was replaced,
+deleted or re-uploaded in the meantime, it throws `GridFSFileChangedException` instead. The guarantee holds for reads
+from the primary. Snapshot reads see one version and so never observe a change.
 
 All exception types the package defines derive from `GridFSException`.
 
@@ -320,21 +320,22 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
 - **Staging phase.** All new chunks are written under a temporary `files_id`.
   - On an error from the source stream, or on a cancellation seen before a driver call or before the destructive
     phase starts, the replace deletes its temporary chunks and rethrows. The caller's transaction stays usable.
-  - If the source ends or replaces the caller's transaction, the replace deletes its temporary chunks and throws
-    `InvalidOperationException` before the destructive phase starts.
+  - If the source, or the ID serializer or clock that run after it, ends or replaces the caller's transaction, the
+    replace deletes its temporary chunks and throws `InvalidOperationException` before the destructive phase starts.
   - A failed driver call is rethrown unchanged, with its error labels and without clean-up, because the server has
     already aborted the transaction or its state is unknown.
 - **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID with one update
-  per chunk, sent in ordered batches, and the files document is updated: `length`, `chunkSize` and `uploadDate` are set,
-  `metadata` is set when the options provide it (a replace cannot clear metadata), and `md5` is removed. This phase
-  ignores the cancellation token. **On any failure, the replace aborts the caller's transaction before rethrowing.** A
-  transaction callback that catches this exception must rethrow it: the driver returns from an aborted transaction
-  without committing any of its writes. The session is then no longer in a transaction, so a later write with it is
-  committed on its own.
+  command per chunk, and the files document is updated: `length`, `chunkSize` and `uploadDate` are set, `metadata` is
+  set when the options provide it (a replace cannot clear metadata), and `md5` is removed. The replace returns the files
+  document as stored after this update. This phase ignores the cancellation token. **On any failure, the replace aborts
+  the caller's transaction before rethrowing.** A transaction callback that catches this exception must rethrow it: the
+  driver returns from an aborted transaction without committing any of its writes. The session is then no longer in a
+  transaction, so a later write with it is committed on its own.
 - **Values.** The chunk size comes from the options or the bucket default. `uploadDate` becomes the later of now and
   the previous `uploadDate` plus 1 ms, so every replace changes it and concurrent downloads detect the change.
 - **Cost.** Each chunk is written twice, which suits the small and medium files that replace targets.
-- **Sharded clusters.** Per-chunk updates change shard keys correctly, but replace on sharded buckets is untested.
+- **Sharded clusters.** Each chunk's shard key changes in its own update command, as MongoDB requires when the chunk
+  moves to another shard, but replace on sharded buckets is untested.
 
 ## Sessions and Transactions
 
