@@ -77,7 +77,13 @@ internal sealed class GridFSIndexCache
     private sealed class Entry
     {
         public Int64 Generation;
-        public GridFSIndexState? State;
+        private GridFSIndexState? _state;
+
+        public GridFSIndexState? State
+        {
+            get => _state;
+            set => _state = value is { HasPendingUniqueChunksIndex: true } ? null : value;
+        }
     }
 }
 
@@ -85,4 +91,10 @@ internal sealed class GridFSIndexCache
 /// The result of an index check of a GridFS bucket.
 /// </summary>
 /// <param name="HasUniqueChunksIndex">Whether a non-partial unique index on <c>{ files_id: 1, n: 1 }</c> exists.</param>
-internal sealed record GridFSIndexState(Boolean HasUniqueChunksIndex);
+internal sealed record GridFSIndexState(Boolean HasUniqueChunksIndex)
+{
+    /// <summary>
+    /// Whether a matching unique index is still building and its result needs to be checked again.
+    /// </summary>
+    public Boolean HasPendingUniqueChunksIndex { get; init; }
+}

@@ -45,6 +45,8 @@ public static class MongoDbTestContainer
             Container = new MongoDbBuilder()
                         .WithImage(MongoDbTestImages.Selected)
                         .WithReplicaSet()
+                        // Pause an index build while checking how a bucket observes its readiness.
+                        .WithCommand("--setParameter", "enableTestCommands=1")
                         // MongoDB 8.x images crash on Linux kernels newer than 6.19 unless rseq is
                         // pinned. See https://jira.mongodb.org/browse/SERVER-121912
                         .WithEnvironment("GLIBC_TUNABLES", "glibc.pthread.rseq=1")

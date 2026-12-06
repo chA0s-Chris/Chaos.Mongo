@@ -17,8 +17,11 @@ using MongoDB.Driver;
 /// </remarks>
 internal sealed class GridFSIndexes
 {
+    private const Int32 BadValueErrorCode = 2;
     private static readonly String[] ChunksIndexKeys = [GridFSWireFormat.ChunkFilesIdElement, GridFSWireFormat.ChunkNumberElement];
     private static readonly String[] FilesIndexKeys = [GridFSWireFormat.FileFilenameElement, GridFSWireFormat.FileUploadDateElement];
+    private const Int32 NamespaceNotFoundErrorCode = 26;
+    private const String UnconfirmedIndexElement = "gridFSUnconfirmed";
     private readonly String _bucketName;
     private readonly GridFSIndexCache _cache;
     private readonly IMongoCollection<BsonDocument> _chunks;
@@ -99,7 +102,7 @@ internal sealed class GridFSIndexes
     private async Task<GridFSIndexState> CheckAsync(Boolean createMissing, CancellationToken cancellationToken)
     {
         var filesIndexes = await ListIndexesAsync(_files, cancellationToken).ConfigureAwait(false);
-        var chunksIndexes = await ListIndexesAsync(_chunks, cancellationToken).ConfigureAwait(false);
+        var chunksIndexes = await ListChunksIndexesAsync(cancellationToken).ConfigureAwait(false);
 
         if (createMissing && !filesIndexes.Exists(index => MatchesKeys(index, FilesIndexKeys)))
         {
@@ -137,7 +140,7 @@ internal sealed class GridFSIndexes
         }
         else
         {
-            hasUniqueChunksIndex = matchingChunksIndexes.Exists(IsUniqueAndNotPartial);
+            hasUniqueChunksIndex = matchingChunksIndexes.Exists(index => !index.Contains(UnconfirmedIndexElement) && IsUniqueAndNotPartial(index));
         }
 
         if (!hasUniqueChunksIndex)
@@ -147,6 +150,101 @@ internal sealed class GridFSIndexes
                                _bucketName, _databaseName);
         }
 
-        return new GridFSIndexState(hasUniqueChunksIndex);
+        return new GridFSIndexState(hasUniqueChunksIndex)
+        {
+            HasPendingUniqueChunksIndex = !hasUniqueChunksIndex
+                                          && matchingChunksIndexes.Exists(index => index.Contains(UnconfirmedIndexElement) && IsUniqueAndNotPartial(index))
+        };
+    }
+
+    /// <summary>
+    /// Lists chunks indexes from the primary, including build UUIDs that distinguish pending indexes from completed ones.
+    /// The driver's list options do not expose this command field.
+    /// </summary>
+    private async Task<List<BsonDocument>> ListChunksIndexesAsync(CancellationToken cancellationToken)
+    {
+        var database = _chunks.Database;
+        if (database.Client.Settings.ServerApi is { Strict: true })
+            return await ListChunksIndexesWithHintsAsync(cancellationToken).ConfigureAwait(false);
+
+        var collectionName = _chunks.CollectionNamespace.CollectionName;
+        using var session = await database.Client.StartSessionAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        var list = new BsonDocument
+        {
+            { "listIndexes", collectionName },
+            { "includeBuildUUIDs", true }
+        };
+        BsonDocument response;
+        try
+        {
+            response = await database.RunCommandAsync<BsonDocument>(session, list, ReadPreference.Primary, cancellationToken).ConfigureAwait(false);
+        }
+        catch (MongoCommandException exception) when (exception.Code == NamespaceNotFoundErrorCode)
+        {
+            return [];
+        }
+
+        var cursor = response["cursor"].AsBsonDocument;
+        var indexes = new List<BsonDocument>();
+        var batch = cursor["firstBatch"].AsBsonArray;
+        while (true)
+        {
+            foreach (var item in batch)
+            {
+                var index = item.AsBsonDocument;
+                if (index.Contains("buildUUID"))
+                    index = index["spec"].AsBsonDocument.Add(UnconfirmedIndexElement, true);
+
+                indexes.Add(index);
+            }
+
+            var cursorId = cursor["id"].AsInt64;
+            if (cursorId == 0)
+                return indexes;
+
+            var getMore = new BsonDocument
+            {
+                { "getMore", cursorId },
+                { "collection", collectionName }
+            };
+            response = await database.RunCommandAsync<BsonDocument>(session, getMore, ReadPreference.Primary, cancellationToken).ConfigureAwait(false);
+            cursor = response["cursor"].AsBsonDocument;
+            batch = cursor["nextBatch"].AsBsonArray;
+        }
+    }
+
+    /// <summary>
+    /// Verifies index readiness with a hint when the client requires the Stable API, which excludes build UUIDs.
+    /// Hidden indexes cannot be hinted and therefore cannot confirm uniqueness on this path.
+    /// </summary>
+    private async Task<List<BsonDocument>> ListChunksIndexesWithHintsAsync(CancellationToken cancellationToken)
+    {
+        var indexes = await ListIndexesAsync(_chunks, cancellationToken).ConfigureAwait(false);
+        foreach (var index in indexes.Where(index => MatchesKeys(index, ChunksIndexKeys) && IsUniqueAndNotPartial(index)))
+        {
+            if (index.GetValue("hidden", false).ToBoolean())
+            {
+                index.Add(UnconfirmedIndexElement, true);
+                continue;
+            }
+
+            var options = new FindOptions<BsonDocument>
+            {
+                Hint = index["name"],
+                Limit = 1,
+                Projection = new BsonDocument(GridFSWireFormat.IdElement, 1)
+            };
+            try
+            {
+                using var cursor = await _chunks.FindAsync(FilterDefinition<BsonDocument>.Empty, options, cancellationToken).ConfigureAwait(false);
+            }
+            catch (MongoCommandException exception) when (exception.Code == BadValueErrorCode)
+            {
+                // A build that has not committed cannot be used as a query hint.
+                index.Add(UnconfirmedIndexElement, true);
+            }
+        }
+
+        return indexes;
     }
 }
