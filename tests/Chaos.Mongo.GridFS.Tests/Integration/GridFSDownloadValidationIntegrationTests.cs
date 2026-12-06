@@ -330,6 +330,57 @@ public class GridFSDownloadValidationIntegrationTests
     }
 
     [Test]
+    public async Task OpenDownloadStreamAsync_FileChangedWhileConsumingTheFinalChunk_ChecksVersionAtTheEnd([Values] Boolean snapshot)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadBufferedChange");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = new Byte[]
+        {
+            1,
+            2,
+            3
+        };
+        var file = await bucket.UploadFromBytesAsync("buffered.bin", content);
+        using var session = snapshot
+            ? await helper.Client.StartSessionAsync(new ClientSessionOptions
+            {
+                Snapshot = true
+            })
+            : null;
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id, session);
+        var firstByte = new Byte[1];
+        (await stream.ReadAsync(firstByte)).Should().Be(1);
+        firstByte.Should().Equal(1);
+
+        await helper.ExecuteInTransactionAsync(async (_, writerSession, token) =>
+        {
+            var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+            await chunks.UpdateOneAsync(writerSession,
+                                        new BsonDocument("files_id", file.Id),
+                                        new BsonDocument("$set", new BsonDocument("data", new BsonBinaryData([4, 5, 6]))),
+                                        cancellationToken: token);
+            await bucket.Files.UpdateOneAsync(writerSession,
+                                              f => f.Id == file.Id,
+                                              Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(f => f.UploadDateUtc, file.UploadDateUtc.AddSeconds(1)),
+                                              cancellationToken: token);
+        });
+
+        var remaining = new Byte[2];
+        if (snapshot)
+        {
+            (await stream.ReadAsync(remaining)).Should().Be(2);
+            remaining.Should().Equal(content[1..]);
+        }
+        else
+        {
+            await stream.Invoking(s => s.ReadAsync(remaining.AsMemory()).AsTask()).Should().ThrowAsync<GridFSFileChangedException>();
+            stream.Position.Should().Be(1);
+        }
+    }
+
+    [Test]
     public async Task OpenDownloadStreamAsync_ReadAgainAfterTheFileChanged_ThrowsAgain()
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadRetryChanged");

@@ -26,8 +26,8 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     private Boolean _cursorHasFetched;
     private Int64 _cursorNextChunkNumber;
     private Boolean _disposed;
-    private Boolean _emptyFileChecked;
     private ExceptionDispatchInfo? _failure;
+    private Boolean _fullReadChecked;
     private Boolean _isFullRead = true;
     private String? _pendingCorruption;
     private Int64 _position;
@@ -108,12 +108,15 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
 
         if (_position >= _stored.Length)
         {
-            await EnsureEmptyFileUnchangedAsync(cancellationToken).ConfigureAwait(false);
+            await CheckCompletedFullReadAsync(cancellationToken).ConfigureAwait(false);
             return 0;
         }
 
         var chunk = await ReadChunkAtPositionAsync(cancellationToken).ConfigureAwait(false);
         var count = Math.Min(buffer.Length, chunk.Length);
+        if (count == _stored.Length - _position)
+            await CheckCompletedFullReadAsync(cancellationToken).ConfigureAwait(false);
+
         chunk.Span[..count].CopyTo(buffer.Span);
         _position += count;
         return count;
@@ -156,7 +159,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_position >= _stored.Length)
         {
-            await EnsureEmptyFileUnchangedAsync(cancellationToken).ConfigureAwait(false);
+            await CheckCompletedFullReadAsync(cancellationToken).ConfigureAwait(false);
             return null;
         }
 
@@ -181,6 +184,29 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         => GridFSStoredFile.TryReadIntegral(chunk.GetValue(GridFSWireFormat.ChunkNumberElement, BsonNull.Value), out var number) ? number : null;
 
     /// <summary>
+    /// Checks once when the caller reaches the end of a full read. A copy checks after its last destination write.
+    /// A detected change is thrown again by every later read until a seek changes the position.
+    /// </summary>
+    private async Task CheckCompletedFullReadAsync(CancellationToken cancellationToken)
+    {
+        if (!_isFullRead || _fullReadChecked)
+            return;
+
+        _failure?.Throw();
+        try
+        {
+            await EnsureUnchangedAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (GridFSFileChangedException exception)
+        {
+            _failure = ExceptionDispatchInfo.Capture(exception);
+            throw;
+        }
+
+        _fullReadChecked = true;
+    }
+
+    /// <summary>
     /// Returns the exception for a corrupt file, unless the file changed since the read started: then it throws
     /// <see cref="GridFSFileChangedException"/>, because the corruption may come from the concurrent change.
     /// </summary>
@@ -200,30 +226,6 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         _batch = null;
         _cursor?.Dispose();
         _cursor = null;
-    }
-
-    /// <summary>
-    /// Checks once, at the end of a full read of a zero-length file, that the file is unchanged, as a full read of a
-    /// longer file does after its last chunk. It reads no chunks. A detected change is thrown again by every later read,
-    /// as for longer files.
-    /// </summary>
-    private async Task EnsureEmptyFileUnchangedAsync(CancellationToken cancellationToken)
-    {
-        if (_stored.Length != 0 || !_isFullRead || _emptyFileChecked)
-            return;
-
-        _failure?.Throw();
-        try
-        {
-            await EnsureUnchangedAsync(cancellationToken).ConfigureAwait(false);
-        }
-        catch (GridFSFileChangedException exception)
-        {
-            _failure = ExceptionDispatchInfo.Capture(exception);
-            throw;
-        }
-
-        _emptyFileChecked = true;
     }
 
     private async Task EnsureUnchangedAsync(CancellationToken cancellationToken)
@@ -283,8 +285,8 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
 
         _cursorNextChunkNumber = chunkNumber + 1;
 
-        // The last chunk of a full read is cached only after the final checks pass, so reading it again after a failed
-        // check runs the checks again instead of returning its bytes.
+        // Check for extra chunks before exposing any of the final chunk. The file version is checked when the caller
+        // finishes consuming the bytes, since it can take several reads to consume one buffered chunk.
         if (chunkNumber == _stored.LastChunkNumber && _isFullRead)
         {
             if (await NextChunkDocumentAsync(cancellationToken).ConfigureAwait(false) is { } extra)
@@ -294,7 +296,6 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
             }
 
             DisposeCursor();
-            await EnsureUnchangedAsync(cancellationToken).ConfigureAwait(false);
         }
 
         _chunkNumber = chunkNumber;

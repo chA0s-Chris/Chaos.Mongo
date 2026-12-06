@@ -100,6 +100,27 @@ public class GridFSDownloadIntegrationTests
     }
 
     [Test]
+    public async Task DownloadToStreamAsync_FileChangedDuringLastDestinationWrite_ThrowsGridFSFileChangedException()
+    {
+        var databaseName = TestDatabases.NewName("GridFSCopyEndChanged");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = new Byte[]
+        {
+            1,
+            2
+        };
+        var file = await bucket.UploadFromBytesAsync("copy.bin", content);
+        await using var destination = new GridFSChangingDestination(() => bucket.Files.UpdateOneAsync(
+                                                                        f => f.Id == file.Id,
+                                                                        Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(
+                                                                            f => f.UploadDateUtc, file.UploadDateUtc.AddSeconds(1))));
+
+        await destination.Invoking(s => bucket.DownloadToStreamAsync(file.Id, s)).Should().ThrowAsync<GridFSFileChangedException>();
+        destination.ToArray().Should().Equal(content);
+    }
+
+    [Test]
     public async Task DownloadToStreamAsync_LargeFile_WritesToTheDestinationBeforeFetchingTheLastBatch()
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadInterleaving");
@@ -454,4 +475,17 @@ public class GridFSDownloadIntegrationTests
     private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null, Action<IServiceCollection>? configureServices = null)
         => GridFSTestServices.Create(_connectionString, databaseName,
                                      gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder, configureServices);
+}
+
+internal sealed class GridFSChangingDestination : MemoryStream
+{
+    private readonly Func<Task> _afterWrite;
+
+    public GridFSChangingDestination(Func<Task> afterWrite) => _afterWrite = afterWrite;
+
+    public override async ValueTask WriteAsync(ReadOnlyMemory<Byte> buffer, CancellationToken cancellationToken = default)
+    {
+        await base.WriteAsync(buffer, cancellationToken);
+        await _afterWrite();
+    }
 }
