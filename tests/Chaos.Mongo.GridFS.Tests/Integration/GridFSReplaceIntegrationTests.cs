@@ -21,7 +21,7 @@ public enum ReplaceMethod
 public class GridFSReplaceIntegrationTests
 {
     private const Int32 ChunkSize = 1024;
-    private String _connectionString = null!;
+    private String _connectionString;
 
     [OneTimeSetUp]
     public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
@@ -526,6 +526,61 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task Replace_ClockThatStartsAnotherTransaction_ThrowsAndLeavesThatTransactionToTheCaller([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceClockRestarts");
+        var clock = new CallbackTimeProvider();
+        await using var serviceProvider = CreateServices(databaseName, configureServices: services => services.AddSingleton<TimeProvider>(clock));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        await helper.Database.CreateCollectionAsync("others");
+        var others = helper.Database.GetCollection<BsonDocument>("others");
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+
+        // After staging, the clock ends the transaction, starts another one and writes in it. The replace reads the clock
+        // before the session is disposed.
+        clock.Callback = () =>
+        {
+            clock.Callback = null;
+            // ReSharper disable AccessToDisposedClosure
+            session.AbortTransaction();
+            session.StartTransaction();
+            others.InsertOne(session, new BsonDocument("_id", 1));
+            // ReSharper restore AccessToDisposedClosure
+        };
+
+        var act = session.Invoking(s => Replace(bucket, method, s, file.Id, new MemoryStream(GridFSUploads.Content(5 * ChunkSize)), null));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction ended or changed*");
+        session.IsInTransaction.Should().BeTrue();
+        await session.CommitTransactionAsync();
+        (await others.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
+    public async Task Replace_InATransactionOnASecondaryPreferredBucket_ReplacesTheContent()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceSecPref");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)
+                                                                                                                  .WithReadPreference(ReadPreference.SecondaryPreferred)));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(3 * ChunkSize));
+        var content = GridFSUploads.Content(5 * ChunkSize);
+
+        // A transaction reads with its own read preference, which is the primary, and not with the bucket's.
+        await helper.ExecuteInTransactionAsync((_, session, token) => bucket.ReplaceFromBytesAsync(session, file.Id, content, cancellationToken: token));
+
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
+    }
+
+    [Test]
     public async Task Replace_ClockThatAbortsTheTransaction_ThrowsAndKeepsThePreviousContent([Values] ReplaceMethod method)
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceClockAborts");
@@ -736,20 +791,6 @@ public class GridFSReplaceIntegrationTests
     private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null, Action<IServiceCollection>? configureServices = null)
         => GridFSTestServices.Create(_connectionString, databaseName,
                                      gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder, configureServices);
-
-    /// <summary>
-    /// A clock that runs <see cref="Callback"/> before it returns the time.
-    /// </summary>
-    private sealed class CallbackTimeProvider : TimeProvider
-    {
-        public Action? Callback { get; set; }
-
-        public override DateTimeOffset GetUtcNow()
-        {
-            Callback?.Invoke();
-            return base.GetUtcNow();
-        }
-    }
 
     /// <summary>
     /// A clock that throws once <see cref="Fails"/> is set, to fail a replace right after staging.

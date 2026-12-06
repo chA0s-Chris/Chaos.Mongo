@@ -59,7 +59,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     /// promotes the staged chunks to <paramref name="id"/> with one update command per chunk, filtered on the full
     /// <c>{ files_id, n }</c>, and updates the files document, which it returns as stored. A staged chunk or a files
     /// document that the source deleted through the session fails the replace. It ignores cancellation, and on any failure
-    /// it aborts the caller's transaction before rethrowing, so the previous content stays readable.
+    /// it aborts the replace's transaction before rethrowing, so the previous content stays readable. A transaction that
+    /// the application's code started in its place is left to the application.
     /// </summary>
     private async Task<GridFSFile<TMetadata, TFileId>> PromoteAsync(IClientSessionHandle session,
                                                                     GridFSTransactionState transaction,
@@ -142,7 +143,11 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         }
         catch
         {
-            await AbortCallerTransactionAsync(session).ConfigureAwait(false);
+            // A transaction that the application's code ended or replaced is not the replace's to abort; the session may
+            // already be in the application's next transaction.
+            if (!transaction.HasChanged(session))
+                await AbortCallerTransactionAsync(session).ConfigureAwait(false);
+
             throw;
         }
     }
