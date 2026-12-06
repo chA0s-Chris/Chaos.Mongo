@@ -21,7 +21,7 @@ public enum ManagementOperation
 public class GridFSManagementIntegrationTests
 {
     private const Int32 ChunkSize = 1024;
-    private String _connectionString = null!;
+    private String _connectionString;
 
     [OneTimeSetUp]
     public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
