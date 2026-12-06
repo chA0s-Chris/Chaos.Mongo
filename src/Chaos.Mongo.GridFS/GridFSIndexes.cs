@@ -5,6 +5,7 @@ namespace Chaos.Mongo.GridFS;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Servers;
 
 /// <summary>
 /// Checks and creates the indexes of one GridFS bucket: <c>{ filename: 1, uploadDate: 1 }</c> on the files collection
@@ -164,7 +165,10 @@ internal sealed class GridFSIndexes
     private async Task<List<BsonDocument>> ListChunksIndexesAsync(CancellationToken cancellationToken)
     {
         var database = _chunks.Database;
-        if (database.Client.Settings.ServerApi is { Strict: true })
+        // Single-phase builds on standalone servers and in the local database have no build UUID.
+        if (database.Client.Settings.ServerApi is { Strict: true }
+            || database.Client.Cluster.Description.Servers.Any(server => server.Type == ServerType.Standalone)
+            || String.Equals(_databaseName, "local", StringComparison.Ordinal))
             return await ListChunksIndexesWithHintsAsync(cancellationToken).ConfigureAwait(false);
 
         var collectionName = _chunks.CollectionNamespace.CollectionName;
@@ -214,7 +218,8 @@ internal sealed class GridFSIndexes
     }
 
     /// <summary>
-    /// Verifies index readiness with a hint when the client requires the Stable API, which excludes build UUIDs.
+    /// Verifies index readiness with a hint when build UUIDs are unavailable, including for single-phase builds
+    /// and Stable API strict clients.
     /// Hidden indexes cannot be hinted and therefore cannot confirm uniqueness on this path.
     /// </summary>
     private async Task<List<BsonDocument>> ListChunksIndexesWithHintsAsync(CancellationToken cancellationToken)
