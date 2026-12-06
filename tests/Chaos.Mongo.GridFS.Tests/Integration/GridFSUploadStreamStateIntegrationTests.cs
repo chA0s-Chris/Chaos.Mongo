@@ -89,6 +89,28 @@ public class GridFSUploadStreamStateIntegrationTests
     }
 
     [Test]
+    public async Task CompleteAsync_MutatingTheReturnedBinaryId_LeavesTheStreamAndStoredIdsUnchanged()
+    {
+        var databaseName = TestDatabases.NewName("GridFSCompletedUploadId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonBinaryData>("bucket");
+        await bucket.EnsureIndexesAsync();
+        var id = new BsonBinaryData(new Byte[] { 1 });
+        await using var stream = await bucket.OpenUploadStreamAsync(id, "binary-id.bin");
+        await stream.WriteAsync(new Byte[1]);
+        var file = await stream.CompleteAsync();
+
+        file.Id.Bytes[0] = 2;
+
+        stream.Id.Should().Be(id);
+        var storedFile = await database.GetCollection<BsonDocument>("bucket.files").Find(FilterDefinition<BsonDocument>.Empty).SingleAsync();
+        storedFile["_id"].Should().Be(id);
+        var storedChunk = await database.GetCollection<BsonDocument>("bucket.chunks").Find(FilterDefinition<BsonDocument>.Empty).SingleAsync();
+        storedChunk["files_id"].Should().Be(id);
+    }
+
+    [Test]
     public async Task WriteAsync_CancelledWhileInFlight_FaultsTheStreamAndDisposeDeletesNothing()
     {
         var databaseName = TestDatabases.NewName("GridFSStreamInFlight");
@@ -211,6 +233,32 @@ public class GridFSUploadStreamStateIntegrationTests
         recorder.Commands.Should().NotContain(c => c.Name == "insert");
         await stream.Invoking(s => s.WriteAsync(new Byte[1]).AsTask()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*aborted*");
         (await database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
+    }
+
+    [Test]
+    public async Task CompleteAsync_CancellationDuringTheClockCallback_AbortsAndDeletesTheChunks()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadClockCancellation");
+        var recorder = new CommandRecorder();
+        var clock = new CallbackTimeProvider();
+        using var cancellation = new CancellationTokenSource();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)),
+                                                                    recorder, services => services.AddSingleton<TimeProvider>(clock));
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await using var stream = await bucket.OpenUploadStreamAsync("clock.bin");
+        await stream.WriteAsync(GridFSUploads.Content(16 * ChunkSize));
+        recorder.For("insert", "bucket.chunks").Should().ContainSingle();
+        recorder.Clear();
+        clock.Callback = cancellation.Cancel;
+        var cancellationToken = cancellation.Token;
+
+        await stream.Invoking(s => s.CompleteAsync(cancellationToken)).Should().ThrowAsync<OperationCanceledException>();
+
+        recorder.For("insert", "bucket.files").Should().BeEmpty();
+        AssertCleanUpCommand(recorder, new BsonObjectId(stream.Id));
+        await GridFSUploadTransactionIntegrationTests.AssertEmptyAsync(database);
     }
 
     [Test]

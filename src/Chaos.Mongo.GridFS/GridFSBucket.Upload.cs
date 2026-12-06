@@ -2,6 +2,7 @@
 // This file is licensed under the MIT license. See LICENSE in the project root for more information.
 namespace Chaos.Mongo.GridFS;
 
+using MongoDB.Bson;
 using MongoDB.Driver;
 
 internal partial class GridFSBucket<TMetadata, TFileId>
@@ -105,7 +106,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             throw new ArgumentNullException(nameof(id));
 
         ArgumentNullException.ThrowIfNull(filename);
-        var chunkSizeBytes = ValidateUploadOptions(options);
+        var (chunkSizeBytes, metadata) = ValidateUploadOptions(options);
         EnsureAcknowledgedWriteConcern(session);
         cancellationToken.ThrowIfCancellationRequested();
 
@@ -113,23 +114,23 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                                 id,
                                                                                 idGenerated,
                                                                                 filename,
-                                                                                options?.Metadata,
+                                                                                metadata,
                                                                                 chunkSizeBytes,
                                                                                 session,
                                                                                 transaction ?? GridFSTransactionState.Capture(session)));
     }
 
     /// <summary>
-    /// Validates the options of an upload or a replace and returns the chunk size to use.
+    /// Validates the options and captures the metadata to store before reading the source or sending commands.
     /// </summary>
-    private Int32 ValidateUploadOptions(GridFSUploadOptions<TMetadata>? options)
+    private (Int32 ChunkSizeBytes, BsonDocument? Metadata) ValidateUploadOptions(GridFSUploadOptions<TMetadata>? options)
     {
-        ValidateMetadata(options?.Metadata, nameof(options));
+        var metadata = CaptureMetadata(options?.Metadata, nameof(options));
         if (options?.ChunkSizeBytes is not { } chunkSizeBytes)
-            return Context.Options.ChunkSizeBytes;
+            return (Context.Options.ChunkSizeBytes, metadata);
 
         GridFSWireFormat.ValidateChunkSize(chunkSizeBytes, nameof(options));
-        return chunkSizeBytes;
+        return (chunkSizeBytes, metadata);
     }
 
     public async Task<GridFSUploadStream<TMetadata, TFileId>> OpenUploadStreamAsync(TFileId id,

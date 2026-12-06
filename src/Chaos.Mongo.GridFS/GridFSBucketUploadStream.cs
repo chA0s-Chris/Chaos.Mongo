@@ -25,7 +25,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     private readonly String _filename;
     private readonly Boolean _idGenerated;
     private readonly ILogger _logger;
-    private readonly TMetadata? _metadata;
+    private readonly BsonDocument? _metadata;
     private readonly IClientSessionHandle? _session;
     private readonly GridFSTransactionState _transactionState;
     private Int64 _batchBytes;
@@ -40,7 +40,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
                                     TFileId id,
                                     Boolean idGenerated,
                                     String filename,
-                                    TMetadata? metadata,
+                                    BsonDocument? metadata,
                                     Int32 chunkSizeBytes,
                                     IClientSessionHandle? session,
                                     GridFSTransactionState transactionState)
@@ -124,13 +124,14 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
             { GridFSWireFormat.FileChunkSizeElement, _chunkSizeBytes },
             { GridFSWireFormat.FileUploadDateElement, new BsonDateTime(now) }
         };
-        if (_bucket.SerializeMetadata(_metadata, "options") is { } metadata)
-            document.Add(GridFSWireFormat.FileMetadataElement, metadata);
+        if (_metadata is not null)
+            document.Add(GridFSWireFormat.FileMetadataElement, _metadata);
 
-        var file = BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(document.DeepClone().AsBsonDocument);
+        var file = BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(document.ToBson());
         // The clock and serializers run application code, which could end the transaction that holds the chunks; the files
         // document would then be stored without them.
         EnsureTransactionStateUnchanged();
+        await AbortIfCancellationRequestedAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (_session is null)

@@ -132,6 +132,29 @@ public class GridFSUploadIntegrationTests
     }
 
     [Test]
+    public async Task OpenUploadStreamAsync_MetadataChangesAfterOpening_StoresTheValidatedDocument()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadMetadataSnapshot");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<SingleSerializationMetadata>("bucket");
+        var metadata = new SingleSerializationMetadata("original");
+        await using var stream = await bucket.OpenUploadStreamAsync("metadata.bin", new GridFSUploadOptions<SingleSerializationMetadata>
+        {
+            Metadata = metadata
+        });
+
+        metadata.Value = "changed";
+        await stream.WriteAsync(new Byte[1]);
+        var file = await stream.CompleteAsync();
+
+        metadata.SerializationCount.Should().Be(1);
+        file.Metadata!.Value.Should().Be("original");
+        var stored = await database.GetCollection<BsonDocument>("bucket.files").Find(new BsonDocument("_id", file.Id)).SingleAsync();
+        stored["metadata"].Should().Be(new BsonDocument("value", "original"));
+    }
+
+    [Test]
     public async Task UploadFromBytesAsync_StoredFile_MongofilesGetReturnsItByteIdentically()
     {
         var databaseName = TestDatabases.NewName("GridFSUploadMongofiles");
@@ -513,4 +536,30 @@ public sealed class ScalarMetadataSerializer : SerializerBase<ScalarMetadata>
 
     public override void Serialize(BsonSerializationContext context, BsonSerializationArgs args, ScalarMetadata value)
         => context.Writer.WriteString("scalar");
+}
+
+[BsonSerializer(typeof(SingleSerializationMetadataSerializer))]
+public sealed class SingleSerializationMetadata(String value)
+{
+    public Int32 SerializationCount { get; set; }
+    public String Value { get; set; } = value;
+}
+
+public sealed class SingleSerializationMetadataSerializer : SerializerBase<SingleSerializationMetadata>
+{
+    public override SingleSerializationMetadata Deserialize(BsonDeserializationContext context, BsonDeserializationArgs args)
+    {
+        var value = context.Reader.GetCurrentBsonType() == BsonType.String
+            ? context.Reader.ReadString()
+            : BsonDocumentSerializer.Instance.Deserialize(context)["value"].AsString;
+        return new SingleSerializationMetadata(value);
+    }
+
+    public override void Serialize(BsonSerializationContext context, BsonSerializationArgs args, SingleSerializationMetadata value)
+    {
+        if (value.SerializationCount++ == 0)
+            BsonDocumentSerializer.Instance.Serialize(context, new BsonDocument("value", value.Value));
+        else
+            context.Writer.WriteString(value.Value);
+    }
 }

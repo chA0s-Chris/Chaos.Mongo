@@ -95,23 +95,6 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         return (TFileId)IdSerializer.Deserialize(BsonDeserializationContext.CreateRoot(reader));
     }
 
-    internal BsonDocument? SerializeMetadata(TMetadata? metadata, String parameterName)
-    {
-        if (metadata is null)
-            return null;
-
-        if (SerializeValue(MetadataSerializer, metadata) is not BsonDocument document)
-            throw new ArgumentException($"The metadata of a GridFS file must serialize to a BSON document, but '{metadata.GetType().FullName}' does not.", parameterName);
-
-        return document;
-    }
-
-    /// <summary>
-    /// Throws when <paramref name="metadata"/> does not serialize to a BSON document.
-    /// </summary>
-    internal void ValidateMetadata(TMetadata? metadata, String parameterName)
-        => SerializeMetadata(metadata, parameterName);
-
     // A BSON deep clone still shares the byte arrays inside binary values.
     private static BsonValue CopySerializedId(BsonValue id)
         => id is BsonDocument or BsonArray or BsonBinaryData or BsonJavaScriptWithScope
@@ -130,6 +113,18 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         }
 
         return wrapper["value"];
+    }
+
+    private BsonDocument? CaptureMetadata(TMetadata? metadata, String parameterName)
+    {
+        if (metadata is null)
+            return null;
+
+        if (SerializeValue(MetadataSerializer, metadata) is not BsonDocument document)
+            throw new ArgumentException($"The metadata of a GridFS file must serialize to a BSON document, but '{metadata.GetType().FullName}' does not.", parameterName);
+
+        // The BSON writer may retain arrays supplied by a serializer. Keep a private copy through the write.
+        return BsonSerializer.Deserialize<BsonDocument>(document.ToBson());
     }
 
     public Task EnsureIndexesAsync(CancellationToken cancellationToken = default) => _indexes.EnsureAsync(cancellationToken);
