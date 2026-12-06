@@ -18,7 +18,8 @@ public enum LegacyFormat
     NoFilename,
     Int32LengthAndChunkSize,
     DoubleLengthAndChunkSize,
-    Decimal128LengthAndChunkSize
+    Decimal128LengthAndChunkSize,
+    NonInt32ChunkNumbers
 }
 
 [Category("Integration")]
@@ -162,6 +163,45 @@ public class GridFSDownloadIntegrationTests
     }
 
     [Test]
+    public async Task OpenDownloadStreamAsync_ZeroLengthFileChangedBeforeTheRead_ThrowsGridFSFileChangedException([Values] ChangedField field)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadZeroChanged");
+        await using var serviceProvider = CreateServices(databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", Array.Empty<Byte>());
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id);
+        var update = field switch
+        {
+            ChangedField.UploadDate => Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(f => f.UploadDateUtc, file.UploadDateUtc.AddSeconds(1)),
+            ChangedField.Length => Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(f => f.Length, 1L),
+            _ => Builders<GridFSFile<TestMetadata, ObjectId>>.Update.Set(f => f.ChunkSizeBytes, ChunkSize + 1)
+        };
+        await bucket.Files.UpdateOneAsync(f => f.Id == file.Id, update);
+
+        var act = stream.Invoking(GridFSDownloads.ReadToEndAsync);
+
+        await act.Should().ThrowAsync<GridFSFileChangedException>().WithMessage($"*{file.Id}*was changed or deleted while it was read*");
+    }
+
+    [Test]
+    public async Task OpenDownloadStreamAsync_ZeroLengthFileReadAgain_ChecksTheFileOnce()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadZeroOnce");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var file = await bucket.UploadFromBytesAsync("a.bin", Array.Empty<Byte>());
+        await using var stream = await bucket.OpenDownloadStreamAsync(file.Id);
+        recorder.Clear();
+
+        (await stream.ReadAsync(new Byte[10])).Should().Be(0);
+        (await stream.ReadAsync(new Byte[10])).Should().Be(0);
+
+        recorder.For("find", "bucket.files").Should().ContainSingle();
+        recorder.Commands.Should().NotContain(c => c.Command.Contains(c.Name) && c.Command[c.Name] == "bucket.chunks");
+    }
+
+    [Test]
     public async Task Download_LegacyFilesDocument_ReturnsTheExactContent([Values] DownloadMethod method, [Values] LegacyFormat format)
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadLegacy");
@@ -183,16 +223,20 @@ public class GridFSDownloadIntegrationTests
                 files["length"] = new BsonDouble(10);
                 files["chunkSize"] = new BsonDouble(4);
                 break;
-            default:
+            case LegacyFormat.Decimal128LengthAndChunkSize:
                 // Other notations of the same integers, one with a positive and one with a negative exponent.
                 files["length"] = new BsonDecimal128(Decimal128.Parse("1E+1"));
                 files["chunkSize"] = new BsonDecimal128(Decimal128.Parse("4.00"));
                 break;
         }
 
+        // Chunk numbers of other integral types, as other GridFS implementations may write them.
+        BsonValue[] chunkNumbers = format == LegacyFormat.NonInt32ChunkNumbers
+            ? [new BsonInt64(0), new BsonDouble(1), new BsonDecimal128(Decimal128.Parse("2.0"))]
+            : [0, 1, 2];
         await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(files);
         await database.GetCollection<BsonDocument>("bucket.chunks").InsertManyAsync([
-            Chunk(id, 0, content[..4]), Chunk(id, 1, content[4..8]), Chunk(id, 2, content[8..])
+            Chunk(id, chunkNumbers[0], content[..4]), Chunk(id, chunkNumbers[1], content[4..8]), Chunk(id, chunkNumbers[2], content[8..])
         ]);
 
         (await GridFSDownloads.DownloadAsync(bucket, method, id)).Should().Equal(content);

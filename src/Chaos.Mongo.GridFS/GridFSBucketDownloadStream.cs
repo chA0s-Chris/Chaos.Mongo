@@ -26,6 +26,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     private Boolean _cursorHasFetched;
     private Int64 _cursorNextChunkNumber;
     private Boolean _disposed;
+    private Boolean _emptyFileChecked;
     private ExceptionDispatchInfo? _failure;
     private Boolean _isFullRead = true;
     private String? _pendingCorruption;
@@ -102,8 +103,14 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         cancellationToken.ThrowIfCancellationRequested();
-        if (buffer.IsEmpty || _position >= _stored.Length)
+        if (buffer.IsEmpty)
             return 0;
+
+        if (_position >= _stored.Length)
+        {
+            await EnsureEmptyFileUnchangedAsync(cancellationToken).ConfigureAwait(false);
+            return 0;
+        }
 
         var chunk = await ReadChunkAtPositionAsync(cancellationToken).ConfigureAwait(false);
         var count = Math.Min(buffer.Length, chunk.Length);
@@ -148,7 +155,10 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (_position >= _stored.Length)
+        {
+            await EnsureEmptyFileUnchangedAsync(cancellationToken).ConfigureAwait(false);
             return null;
+        }
 
         var chunk = await ReadChunkAtPositionAsync(cancellationToken).ConfigureAwait(false);
         _position += chunk.Length;
@@ -168,13 +178,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     }
 
     private static Int64? ReadChunkNumber(BsonDocument chunk)
-        => chunk.GetValue(GridFSWireFormat.ChunkNumberElement, BsonNull.Value) switch
-        {
-            BsonInt32 int32 => int32.Value,
-            BsonInt64 int64 => int64.Value,
-            BsonDouble { Value: var number } when Double.IsInteger(number) && number >= Int64.MinValue && number < 9223372036854775808.0 => (Int64)number,
-            _ => null
-        };
+        => GridFSStoredFile.TryReadIntegral(chunk.GetValue(GridFSWireFormat.ChunkNumberElement, BsonNull.Value), out var number) ? number : null;
 
     /// <summary>
     /// Returns the exception for a corrupt file, unless the file changed since the read started: then it throws
@@ -196,6 +200,19 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         _batch = null;
         _cursor?.Dispose();
         _cursor = null;
+    }
+
+    /// <summary>
+    /// Checks once, at the end of a full read of a zero-length file, that the file is unchanged, as a full read of a
+    /// longer file does after its last chunk. It reads no chunks.
+    /// </summary>
+    private async Task EnsureEmptyFileUnchangedAsync(CancellationToken cancellationToken)
+    {
+        if (_stored.Length != 0 || !_isFullRead || _emptyFileChecked)
+            return;
+
+        await EnsureUnchangedAsync(cancellationToken).ConfigureAwait(false);
+        _emptyFileChecked = true;
     }
 
     private async Task EnsureUnchangedAsync(CancellationToken cancellationToken)

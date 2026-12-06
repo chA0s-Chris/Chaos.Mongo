@@ -104,20 +104,40 @@ internal sealed class GridFSStoredFile
         return BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(normalized);
     }
 
+    /// <summary>
+    /// Reads <paramref name="value"/> as an integer in the <see cref="Int64"/> range when it is an <c>Int32</c>, an
+    /// <c>Int64</c>, or an integral <c>Double</c> or <c>Decimal128</c>, as other GridFS implementations may write them.
+    /// </summary>
+    internal static Boolean TryReadIntegral(BsonValue value, out Int64 result)
+    {
+        switch (value)
+        {
+            case BsonInt32 int32:
+                result = int32.Value;
+                return true;
+            case BsonInt64 int64:
+                result = int64.Value;
+                return true;
+            // 2^63 is the first double above Int64.MaxValue.
+            case BsonDouble { Value: var number } when Double.IsInteger(number) && number >= Int64.MinValue && number < 9223372036854775808.0:
+                result = (Int64)number;
+                return true;
+            case BsonDecimal128 { Value: var number }:
+                return TryConvertToInt64(number, out result);
+            default:
+                result = 0;
+                return false;
+        }
+    }
+
     private static Int64 ReadIntegral(BsonDocument document, String elementName, BsonValue id, String bucketName)
     {
         if (!document.TryGetValue(elementName, out var value))
             throw Corrupt(id, bucketName, $"it has no {elementName}");
 
-        return value switch
-        {
-            BsonInt32 int32 => int32.Value,
-            BsonInt64 int64 => int64.Value,
-            // 2^63 is the first double above Int64.MaxValue.
-            BsonDouble { Value: var number } when Double.IsInteger(number) && number >= Int64.MinValue && number < 9223372036854775808.0 => (Int64)number,
-            BsonDecimal128 { Value: var number } when TryConvertToInt64(number, out var integral) => integral,
-            _ => throw Corrupt(id, bucketName, $"its {elementName} {value} is not an integral number")
-        };
+        return TryReadIntegral(value, out var integral)
+            ? integral
+            : throw Corrupt(id, bucketName, $"its {elementName} {value} is not an integral number");
     }
 
     /// <summary>
