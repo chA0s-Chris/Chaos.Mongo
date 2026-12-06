@@ -143,8 +143,7 @@ internal sealed class GridFSIndexes
         if (!hasUniqueChunksIndex)
         {
             _logger.LogWarning("The chunks collection of GridFS bucket {BucketName} in database {DatabaseName} has no non-partial unique index on " +
-                               "{{ files_id: 1, n: 1 }}. Aborted uploads with a caller-supplied ID cannot clean up their chunks, and uploads " +
-                               "with a caller-supplied ID are rejected.",
+                               "{{ files_id: 1, n: 1 }}.",
                                _bucketName, _databaseName);
         }
 

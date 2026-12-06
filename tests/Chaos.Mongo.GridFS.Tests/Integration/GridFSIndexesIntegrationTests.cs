@@ -14,7 +14,7 @@ using NUnit.Framework;
 [Category("Integration")]
 public class GridFSIndexesIntegrationTests
 {
-    private String _connectionString = null!;
+    private String _connectionString;
 
     [OneTimeSetUp]
     public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();

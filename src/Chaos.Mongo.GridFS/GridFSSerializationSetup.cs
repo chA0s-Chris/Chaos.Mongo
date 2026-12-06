@@ -140,7 +140,7 @@ internal static class GridFSSerializationSetup
                         s => s is Int32Serializer { Representation: BsonType.Int32 });
             CheckMember(existing, nameof(GridFSChunk<TFileId>.Data), GridFSWireFormat.ChunkDataElement, true,
                         s => s is ByteArraySerializer { Representation: BsonType.Binary });
-            if (existing.IdMemberMap is null)
+            if (existing.IdMemberMap?.MemberName != nameof(GridFSChunk<TFileId>.Id))
                 throw Mismatch(existing.ClassType, $"member '{nameof(GridFSChunk<TFileId>.Id)}' must be its ID member");
 
             return;
@@ -184,7 +184,7 @@ internal static class GridFSSerializationSetup
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.UploadDateUtc), GridFSWireFormat.FileUploadDateElement, true,
                         s => s is DateTimeSerializer { Kind: DateTimeKind.Utc, Representation: BsonType.DateTime, DateOnly: false });
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Metadata), GridFSWireFormat.FileMetadataElement, false, null, true);
-            if (existing.IdMemberMap is null)
+            if (existing.IdMemberMap?.MemberName != nameof(GridFSFile<TMetadata, TFileId>.Id))
                 throw Mismatch(existing.ClassType, $"member '{nameof(GridFSFile<TMetadata, TFileId>.Id)}' must be its ID member");
 
             return existing;
