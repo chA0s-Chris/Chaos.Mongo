@@ -21,7 +21,10 @@ public interface IGridFSBucket<TMetadata> : IGridFSBucket<TMetadata, ObjectId>
     /// <param name="session">The session for every write, or <c>null</c> to write without one.</param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The upload stream.</returns>
-    /// <inheritdoc cref="IGridFSBucket{TMetadata,TFileId}.OpenUploadStreamAsync" path="/exception"/>
+    /// <exception cref="ArgumentNullException"><paramref name="filename"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
     Task<GridFSUploadStream<TMetadata, ObjectId>> OpenUploadStreamAsync(String filename,
                                                                         GridFSUploadOptions<TMetadata>? options = null,
                                                                         IClientSessionHandle? session = null,
@@ -36,7 +39,10 @@ public interface IGridFSBucket<TMetadata> : IGridFSBucket<TMetadata, ObjectId>
     /// <param name="session">The session for every write, or <c>null</c> to write without one.</param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The stored file, including its generated ID.</returns>
-    /// <inheritdoc cref="IGridFSBucket{TMetadata,TFileId}.UploadFromBytesAsync" path="/exception"/>
+    /// <exception cref="ArgumentNullException"><paramref name="filename"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
     Task<GridFSFile<TMetadata, ObjectId>> UploadFromBytesAsync(String filename,
                                                                ReadOnlyMemory<Byte> content,
                                                                GridFSUploadOptions<TMetadata>? options = null,
@@ -52,7 +58,15 @@ public interface IGridFSBucket<TMetadata> : IGridFSBucket<TMetadata, ObjectId>
     /// <param name="session">The session for every write, or <c>null</c> to write without one.</param>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The stored file, including its generated ID.</returns>
-    /// <inheritdoc cref="IGridFSBucket{TMetadata,TFileId}.UploadFromStreamAsync" path="/exception"/>
+    /// <exception cref="ArgumentNullException"><paramref name="filename"/> or <paramref name="source"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// The source cannot read, the metadata does not serialize to a BSON document, or the source cannot seek in a transaction.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The bucket uses unacknowledged writes outside a transaction, or reading the source changed the session's transaction.
+    /// </exception>
+    /// <exception cref="AggregateException">The upload failed and the transactional source could not be rewound.</exception>
     /// <inheritdoc cref="IGridFSBucket{TMetadata,TFileId}.UploadFromStreamAsync" path="/remarks"/>
     Task<GridFSFile<TMetadata, ObjectId>> UploadFromStreamAsync(String filename,
                                                                 Stream source,

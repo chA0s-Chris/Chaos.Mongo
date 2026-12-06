@@ -146,6 +146,36 @@ public class GridFSUploadTransactionIntegrationTests
     }
 
     [Test]
+    public async Task UploadFromStreamAsync_FailedWriteAndFailedRewind_PreservesBothErrors()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadWriteAndRewind");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        IGridFSBucket<TestMetadata, ObjectId> bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var id = ObjectId.GenerateNewId();
+        await InsertOrphanedChunkAsync(bucket, helper.Database, id);
+        var rewindError = new IOException("cannot rewind");
+        var attempts = 0;
+        recorder.Clear();
+
+        var act = () => helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            attempts++;
+            await using var source = new RecordingSourceStream(GridFSUploads.Content(16 * ChunkSize));
+            source.PositionSetterException = rewindError;
+            return await bucket.UploadFromStreamAsync(id, "a.bin", source, session: session, cancellationToken: token);
+        });
+
+        var errors = (await act.Should().ThrowAsync<AggregateException>()).Which.InnerExceptions;
+        errors.Should().HaveCount(2);
+        errors[0].Should().BeAssignableTo<MongoBulkWriteException>();
+        errors[1].Should().BeSameAs(rewindError);
+        attempts.Should().Be(1);
+        recorder.For("delete", "bucket.chunks").Should().BeEmpty();
+    }
+
+    [Test]
     public async Task UploadFromStreamAsync_SourceThatAbortsTheTransaction_ThrowsAndWritesNoChunksOutsideIt()
     {
         var databaseName = TestDatabases.NewName("GridFSUploadSourceAborts");

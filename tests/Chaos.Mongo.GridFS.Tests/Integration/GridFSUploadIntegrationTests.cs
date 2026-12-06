@@ -84,7 +84,7 @@ public class GridFSUploadIntegrationTests
         file.ChunkSizeBytes.Should().Be(ChunkSize);
         file.Filename.Should().Be("report.pdf");
         file.UploadDateUtc.Should().Be(expectedDate);
-        file.Metadata.Should().BeSameAs(options.Metadata);
+        file.Metadata.Should().BeEquivalentTo(options.Metadata);
 
         var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
         var driverBucket = new DriverGridFSBucket(database, new DriverGridFSBucketOptions
@@ -104,6 +104,31 @@ public class GridFSUploadIntegrationTests
         });
         var chunkCount = await database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(new BsonDocument("files_id", file.Id));
         chunkCount.Should().Be((length + ChunkSize - 1) / ChunkSize);
+    }
+
+    [Test]
+    public async Task UploadFromBytesAsync_MetadataChangesDuringSerialization_ReturnsStoredValues()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadStoredMetadata");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<UploadMetadata>("bucket");
+        var observedAt = new DateTime(2026, 12, 6, 0, 0, 0, DateTimeKind.Utc);
+        var options = new GridFSUploadOptions<UploadMetadata>
+        {
+            Metadata = new UploadMetadata
+            {
+                ObservedAt = observedAt.AddTicks(7)
+            }
+        };
+
+        var result = await bucket.UploadFromBytesAsync("metadata.bin", new Byte[1], options);
+        var stored = await bucket.Files.Find(file => file.Id == result.Id).SingleAsync();
+
+        result.Metadata.Should().BeEquivalentTo(stored.Metadata);
+        stored.Metadata.Should().BeEquivalentTo(new UploadMetadata
+        {
+            ObservedAt = observedAt
+        });
     }
 
     [Test]
@@ -462,6 +487,11 @@ public class GridFSUploadIntegrationTests
     }
 
     private sealed record Report(String Name, Int32[] Values);
+}
+
+public sealed class UploadMetadata
+{
+    public DateTime ObservedAt { get; set; }
 }
 
 /// <summary>

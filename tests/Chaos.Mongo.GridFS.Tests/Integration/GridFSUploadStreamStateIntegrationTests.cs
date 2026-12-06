@@ -52,6 +52,43 @@ public class GridFSUploadStreamStateIntegrationTests
     }
 
     [Test]
+    public async Task UploadStream_MutatingTheCallerOrExposedId_PreservesTheCapturedFileId([Values] Boolean throughProperty,
+                                                                                           [Values] Boolean complete)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadMutableId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonDocument>("bucket");
+        var chunks = database.GetCollection<BsonDocument>("bucket.chunks");
+        await bucket.EnsureIndexesAsync();
+        var existingId = new BsonDocument("name", "existing");
+        await bucket.UploadFromBytesAsync(existingId, "existing.bin", new Byte[] { 42 });
+        var id = new BsonDocument("name", "new");
+        var capturedId = id.DeepClone().AsBsonDocument;
+        await using var upload = await bucket.OpenUploadStreamAsync(id, "new.bin",
+                                                                    new GridFSUploadOptions<TestMetadata>
+                                                                    {
+                                                                        ChunkSizeBytes = ChunkSize
+                                                                    });
+        await upload.WriteAsync(GridFSUploads.Content(16 * ChunkSize));
+
+        (throughProperty ? upload.Id : id)["name"] = "existing";
+        if (complete)
+        {
+            await upload.WriteAsync(new Byte[1]);
+            (await upload.CompleteAsync()).Id.Equals(capturedId).Should().BeTrue();
+        }
+        else
+        {
+            await upload.AbortAsync();
+        }
+
+        var existingChunk = await chunks.Find(new BsonDocument("files_id", existingId)).SingleAsync();
+        existingChunk["data"].AsBsonBinaryData.Bytes.Should().Equal(42);
+        (await chunks.CountDocumentsAsync(new BsonDocument("files_id", capturedId))).Should().Be(complete ? 17 : 0);
+    }
+
+    [Test]
     public async Task WriteAsync_CancelledWhileInFlight_FaultsTheStreamAndDisposeDeletesNothing()
     {
         var databaseName = TestDatabases.NewName("GridFSStreamInFlight");

@@ -4,6 +4,7 @@ namespace Chaos.Mongo.GridFS;
 
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
 /// <summary>
@@ -16,9 +17,11 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
 {
     private const Int64 MaximumBatchBytes = 16 * 1024 * 1024;
     private const Int32 MaximumBatchChunks = 16;
-    private readonly List<GridFSChunk<TFileId>> _batch = [];
+    private readonly List<BsonDocument> _batch = [];
     private readonly GridFSBucket<TMetadata, TFileId> _bucket;
     private readonly Int32 _chunkSizeBytes;
+    private readonly IMongoCollection<BsonDocument> _chunks;
+    private readonly BsonValue _fileId;
     private readonly String _filename;
     private readonly Boolean _idGenerated;
     private readonly ILogger _logger;
@@ -43,7 +46,8 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
                                     GridFSTransactionState transactionState)
     {
         _bucket = bucket;
-        Id = id;
+        _fileId = bucket.CaptureFileId(id);
+        _chunks = bucket.Chunks.Database.GetCollection<BsonDocument>(bucket.Chunks.CollectionNamespace.CollectionName, bucket.Chunks.Settings);
         _idGenerated = idGenerated;
         _filename = filename;
         _metadata = metadata;
@@ -59,7 +63,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
 
     public override Boolean CanWrite => !_disposed && _state == UploadState.Open;
 
-    public override TFileId Id { get; }
+    public override TFileId Id => _bucket.ReadCapturedFileId(_fileId);
 
     /// <summary>
     /// Gets the number of bytes written so far.
@@ -112,25 +116,27 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         await AbortIfCancellationRequestedAsync(cancellationToken).ConfigureAwait(false);
 
         var now = _bucket.Context.TimeProvider.GetUtcNow().UtcDateTime;
-        var file = new GridFSFile<TMetadata, TFileId>
+        var document = new BsonDocument
         {
-            Id = Id,
-            Filename = _filename,
-            Length = _length,
-            ChunkSizeBytes = _chunkSizeBytes,
-            UploadDateUtc = new DateTime(now.Ticks - (now.Ticks % TimeSpan.TicksPerMillisecond), DateTimeKind.Utc),
-            Metadata = _metadata
+            { GridFSWireFormat.IdElement, _fileId },
+            { GridFSWireFormat.FileFilenameElement, _filename },
+            { GridFSWireFormat.FileLengthElement, new BsonInt64(_length) },
+            { GridFSWireFormat.FileChunkSizeElement, _chunkSizeBytes },
+            { GridFSWireFormat.FileUploadDateElement, new BsonDateTime(now) }
         };
+        if (_bucket.SerializeMetadata(_metadata, "options") is { } metadata)
+            document.Add(GridFSWireFormat.FileMetadataElement, metadata);
 
-        // The clock runs the application's code, which could end the transaction that holds the chunks; the files
+        var file = BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(document.DeepClone().AsBsonDocument);
+        // The clock and serializers run application code, which could end the transaction that holds the chunks; the files
         // document would then be stored without them.
         EnsureTransactionStateUnchanged();
         try
         {
             if (_session is null)
-                await _bucket.FilesForInsert.InsertOneAsync(file, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await _bucket.FilesForInsert.InsertOneAsync(document, cancellationToken: cancellationToken).ConfigureAwait(false);
             else
-                await _bucket.FilesForInsert.InsertOneAsync(_session, file, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await _bucket.FilesForInsert.InsertOneAsync(_session, document, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -166,7 +172,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
                 catch (Exception exception)
                 {
                     _logger.LogWarning(exception, "Cleaning up the aborted upload of GridFS file {FileId} in bucket {BucketName} failed; its chunks remain as orphans.",
-                                       Id, _bucket.BucketName);
+                                       _fileId, _bucket.BucketName);
                 }
             }
         }
@@ -253,7 +259,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
             {
                 _logger.LogWarning("The upload stream of GridFS file {FileId} in bucket {BucketName} was disposed synchronously before it was completed. " +
                                    "The upload was discarded without clean-up; use DisposeAsync to delete its chunks.",
-                                   Id, _bucket.BucketName);
+                                   _fileId, _bucket.BucketName);
             }
 
             ReleaseBuffers();
@@ -285,7 +291,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         catch (Exception exception)
         {
             _logger.LogWarning(exception, "Cleaning up the aborted upload of GridFS file {FileId} in bucket {BucketName} failed; its chunks remain as orphans.",
-                               Id, _bucket.BucketName);
+                               _fileId, _bucket.BucketName);
         }
     }
 
@@ -304,7 +310,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         {
             await AbortAfterErrorAsync().ConfigureAwait(false);
             throw new InvalidOperationException(
-                $"The GridFS file {Id} cannot be stored with a chunk size of {_chunkSizeBytes} bytes: its chunk number would exceed {Int32.MaxValue}. " +
+                $"The GridFS file {_fileId} cannot be stored with a chunk size of {_chunkSizeBytes} bytes: its chunk number would exceed {Int32.MaxValue}. " +
                 "Use a larger chunk size.");
         }
 
@@ -320,12 +326,12 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
             data = _chunkBuffer.AsSpan(0, _bufferedBytes).ToArray();
         }
 
-        _batch.Add(new GridFSChunk<TFileId>
+        _batch.Add(new BsonDocument
         {
-            Id = ObjectId.GenerateNewId(),
-            FilesId = Id,
-            N = (Int32)NextChunkNumber,
-            Data = data
+            { GridFSWireFormat.IdElement, ObjectId.GenerateNewId() },
+            { GridFSWireFormat.ChunkFilesIdElement, _fileId },
+            { GridFSWireFormat.ChunkNumberElement, (Int32)NextChunkNumber },
+            { GridFSWireFormat.ChunkDataElement, new BsonBinaryData(data) }
         });
         NextChunkNumber++;
         _batchBytes += data.Length;
@@ -346,19 +352,19 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
             _logger.LogWarning("The aborted upload of GridFS file {FileId} in bucket {BucketName} leaves orphaned chunks: without a confirmed non-partial " +
                                "unique index on {{ files_id: 1, n: 1 }}, they could belong to another upload with the same ID. Remove them " +
                                "once no upload with this ID is running.",
-                               Id, _bucket.BucketName);
+                               _fileId, _bucket.BucketName);
             return;
         }
 
-        var filter = _bucket.CreateIdFilter<GridFSChunk<TFileId>>(GridFSWireFormat.ChunkFilesIdElement, Id);
+        var filter = GridFSBucket<TMetadata, TFileId>.CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.ChunkFilesIdElement, _fileId);
         var options = new DeleteOptions
         {
             Collation = Collation.Simple
         };
         if (_session is null)
-            await _bucket.Chunks.DeleteManyAsync(filter, options, cancellationToken).ConfigureAwait(false);
+            await _chunks.DeleteManyAsync(filter, options, cancellationToken).ConfigureAwait(false);
         else
-            await _bucket.Chunks.DeleteManyAsync(_session, filter, options, cancellationToken).ConfigureAwait(false);
+            await _chunks.DeleteManyAsync(_session, filter, options, cancellationToken).ConfigureAwait(false);
     }
 
     private void EnsureTransactionStateUnchanged()
@@ -366,7 +372,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         if (TransactionStateChanged)
         {
             throw new InvalidOperationException(
-                $"The transaction state of the session changed since the upload stream of GridFS file {Id} was opened. Open a new upload stream " +
+                $"The transaction state of the session changed since the upload stream of GridFS file {_fileId} was opened. Open a new upload stream " +
                 "in the current transaction.");
         }
     }
@@ -399,9 +405,9 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         try
         {
             if (_session is null)
-                await _bucket.Chunks.InsertManyAsync(_batch, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await _chunks.InsertManyAsync(_batch, cancellationToken: cancellationToken).ConfigureAwait(false);
             else
-                await _bucket.Chunks.InsertManyAsync(_session, _batch, cancellationToken: cancellationToken).ConfigureAwait(false);
+                await _chunks.InsertManyAsync(_session, _batch, cancellationToken: cancellationToken).ConfigureAwait(false);
         }
         catch
         {
@@ -423,7 +429,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         _logger.LogWarning("The transaction state of the session changed while the upload of GridFS file {FileId} in bucket {BucketName} was open, so its " +
                            "chunks were not deleted. Chunks it wrote outside a transaction or in a committed transaction remain as orphans; remove " +
                            "them once no upload with this ID is running.",
-                           Id, _bucket.BucketName);
+                           _fileId, _bucket.BucketName);
     }
 
     private void ReleaseBuffers()

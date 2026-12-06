@@ -105,6 +105,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// Outside a transaction, the bucket's write concern is unacknowledged, or reading the source ended or replaced the
     /// session's transaction. The upload then writes no further chunks.
     /// </exception>
+    /// <exception cref="AggregateException">The upload failed and the transactional source could not be rewound.</exception>
     /// <remarks>
     /// Inside a transaction the source must be seekable: the upload returns it to its starting position afterwards, so
     /// a callback of <c>ExecuteInTransactionAsync</c> that is retried after a transient error reads the same content.

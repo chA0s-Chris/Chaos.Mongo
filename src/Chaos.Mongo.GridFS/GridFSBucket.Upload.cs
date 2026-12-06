@@ -65,22 +65,31 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         try
         {
             await stream.CopyFromAsync(source, cancellationToken).ConfigureAwait(false);
-
-            // The source returns to its starting position before the files document is inserted, so a failure to restore
-            // it fails the upload instead of following a stored file.
-            if (inTransaction)
-                source.Position = startPosition;
-
-            return await stream.CompleteAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch
+        catch (Exception exception)
         {
-            // A position that cannot be restored replaces the original exception on purpose: a retried transaction would
-            // otherwise read the source from the wrong position and store the wrong content.
             if (inTransaction)
-                source.Position = startPosition;
+                RestoreSourcePositionAfterFailure(source, startPosition, exception);
 
             throw;
+        }
+
+        // Restore the source before publishing the files document. A later write failure can reuse the restored source.
+        if (inTransaction)
+            source.Position = startPosition;
+
+        return await stream.CompleteAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    private static void RestoreSourcePositionAfterFailure(Stream source, Int64 startPosition, Exception operationError)
+    {
+        try
+        {
+            source.Position = startPosition;
+        }
+        catch (Exception rewindError)
+        {
+            throw new AggregateException("The GridFS operation failed and the source stream could not be rewound.", operationError, rewindError);
         }
     }
 

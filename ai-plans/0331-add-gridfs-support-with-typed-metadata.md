@@ -70,7 +70,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 - [x] Inside a transaction, the stream retry rule holds:
   - a non-seekable source throws `ArgumentException` before anything is written;
   - when an `ExecuteInTransactionAsync` callback is retried after a transient error, the upload stores exactly the bytes after the source's non-zero starting position, and the stream is back at that position after each pass.
-- [x] A failed write reaches the caller unchanged and deletes no chunks. An upload of a duplicate ID inside `ExecuteInTransactionAsync` surfaces the duplicate-key error and is not retried.
+- [x] A failed write deletes no chunks and reaches the caller unchanged if no rewind is needed or the rewind succeeds. If the operation and rewind both fail, a non-retryable `AggregateException` contains both errors. An upload of a duplicate ID inside `ExecuteInTransactionAsync` surfaces the duplicate-key error and is not retried.
 - [x] The upload stream follows the state rules under Upload › Upload stream states:
   - After a failed write, or a write cancelled while in flight, the stream is faulted, and `DisposeAsync` deletes nothing.
   - An abort, including one caused by a cancellation seen before a driver call, cleans up as described under Upload › Clean-up. That includes a bucket with a non-unique chunks index when the ID was generated. A file that already exists under the same ID stays byte-identical.

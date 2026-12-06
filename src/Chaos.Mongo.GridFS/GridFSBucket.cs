@@ -30,8 +30,7 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         Chunks = context.Database.GetCollection<GridFSChunk<TFileId>>($"{options.BucketName}{GridFSWireFormat.ChunksCollectionSuffix}", settings);
         var insertSettings = settings.Clone();
         insertSettings.AssignIdOnInsert = false;
-        FilesForInsert = context.Database.GetCollection<GridFSFile<TMetadata, TFileId>>(options.BucketName + GridFSWireFormat.FilesCollectionSuffix,
-                                                                                        insertSettings);
+        FilesForInsert = context.Database.GetCollection<BsonDocument>(options.BucketName + GridFSWireFormat.FilesCollectionSuffix, insertSettings);
         DatabaseName = context.Database.DatabaseNamespace.DatabaseName;
 
         var fileClassMap = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
@@ -53,7 +52,7 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
     /// <summary>
     /// Gets the files collection for inserts, which writes the ID as given, even when it holds a default value.
     /// </summary>
-    internal IMongoCollection<GridFSFile<TMetadata, TFileId>> FilesForInsert { get; }
+    internal IMongoCollection<BsonDocument> FilesForInsert { get; }
 
     /// <summary>
     /// Gets the serializer of the file ID, which <c>_id</c> and <c>files_id</c> share.
@@ -62,12 +61,17 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
 
     private IBsonSerializer MetadataSerializer { get; }
 
+    internal static FilterDefinition<TDocument> CreateSerializedIdFilter<TDocument>(String elementName, BsonValue id)
+        => new BsonDocumentFilterDefinition<TDocument>(new BsonDocument(elementName, new BsonDocument("$eq", id)));
+
+    internal BsonValue CaptureFileId(TFileId id) => CopySerializedId(SerializeValue(IdSerializer, id));
+
     /// <summary>
     /// Creates a filter on <paramref name="elementName"/> that matches <paramref name="id"/> with <c>$eq</c>, so an ID
     /// such as a regular expression is compared as a value and never as a query operator.
     /// </summary>
     internal FilterDefinition<TDocument> CreateIdFilter<TDocument>(String elementName, TFileId id)
-        => new BsonDocumentFilterDefinition<TDocument>(new BsonDocument(elementName, new BsonDocument("$eq", SerializeValue(IdSerializer, id))));
+        => CreateSerializedIdFilter<TDocument>(elementName, SerializeValue(IdSerializer, id));
 
     /// <summary>
     /// Throws when a write outside a transaction would use an unacknowledged write concern, because duplicate-key and
@@ -83,17 +87,36 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
             $"The GridFS bucket '{BucketName}' uses an unacknowledged write concern. GridFS writes outside a transaction need an acknowledged write concern.");
     }
 
+    internal TFileId ReadCapturedFileId(BsonValue id)
+    {
+        using var reader = new BsonDocumentReader(new BsonDocument("value", CopySerializedId(id)));
+        reader.ReadStartDocument();
+        reader.ReadName();
+        return (TFileId)IdSerializer.Deserialize(BsonDeserializationContext.CreateRoot(reader));
+    }
+
+    internal BsonDocument? SerializeMetadata(TMetadata? metadata, String parameterName)
+    {
+        if (metadata is null)
+            return null;
+
+        if (SerializeValue(MetadataSerializer, metadata) is not BsonDocument document)
+            throw new ArgumentException($"The metadata of a GridFS file must serialize to a BSON document, but '{metadata.GetType().FullName}' does not.", parameterName);
+
+        return document;
+    }
+
     /// <summary>
     /// Throws when <paramref name="metadata"/> does not serialize to a BSON document.
     /// </summary>
     internal void ValidateMetadata(TMetadata? metadata, String parameterName)
-    {
-        if (metadata is null)
-            return;
+        => SerializeMetadata(metadata, parameterName);
 
-        if (SerializeValue(MetadataSerializer, metadata) is not BsonDocument)
-            throw new ArgumentException($"The metadata of a GridFS file must serialize to a BSON document, but '{metadata.GetType().FullName}' does not.", parameterName);
-    }
+    // A BSON deep clone still shares the byte arrays inside binary values.
+    private static BsonValue CopySerializedId(BsonValue id)
+        => id is BsonDocument or BsonArray or BsonBinaryData or BsonJavaScriptWithScope
+            ? BsonSerializer.Deserialize<BsonDocument>(new BsonDocument("value", id).ToBson())["value"]
+            : id;
 
     private static BsonValue SerializeValue(IBsonSerializer serializer, Object value)
     {
