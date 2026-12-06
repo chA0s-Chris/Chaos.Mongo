@@ -27,6 +27,39 @@ public class GridFSManagementIntegrationTests
     public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
 
     [Test]
+    public async Task Delete_IdChangesAfterTheFilesCommand_DeletesOnlyTheCapturedIdsChunks([Values] Boolean orphaned)
+    {
+        var databaseName = TestDatabases.NewName("GridFSMutableManagementId");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonDocument>("bucket");
+        var id = new BsonDocument("name", "target");
+        var capturedId = new BsonDocument("name", "target");
+        var otherId = new BsonDocument("name", "other");
+        await bucket.UploadFromBytesAsync(id, "target.bin", new Byte[] { 1 });
+        await bucket.UploadFromBytesAsync(otherId, "other.bin", new Byte[] { 2 });
+        if (orphaned)
+            await database.GetCollection<BsonDocument>("bucket.files").DeleteOneAsync(new BsonDocument("_id", capturedId));
+
+        var firstCommand = orphaned ? "find" : "delete";
+        recorder.CommandStarted += command =>
+        {
+            if (command.Name == firstCommand && command.Command[firstCommand] == "bucket.files")
+                id["name"] = "other";
+        };
+
+        if (orphaned)
+            (await bucket.DeleteOrphanedChunksAsync(id)).Should().Be(1);
+        else
+            await bucket.DeleteAsync(id);
+
+        var chunks = database.GetCollection<BsonDocument>("bucket.chunks");
+        (await chunks.CountDocumentsAsync(new BsonDocument("files_id", capturedId))).Should().Be(0);
+        (await bucket.DownloadAsBytesAsync(otherId)).Should().Equal(2);
+    }
+
+    [Test]
     public async Task DeleteAsync_ExistingFile_RemovesTheFilesDocumentAndAllItsChunks([Values] Boolean withSession)
     {
         var databaseName = TestDatabases.NewName("GridFSDelete");

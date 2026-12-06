@@ -7,9 +7,9 @@ using MongoDB.Driver;
 
 internal partial class GridFSBucket<TMetadata, TFileId>
 {
-    private async Task<Int64> DeleteChunksAsync(TFileId id, IClientSessionHandle? session, CancellationToken cancellationToken)
+    private async Task<Int64> DeleteChunksAsync(BsonValue id, IClientSessionHandle? session, CancellationToken cancellationToken)
     {
-        var filter = CreateIdFilter<BsonDocument>(GridFSWireFormat.ChunkFilesIdElement, id);
+        var filter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.ChunkFilesIdElement, id);
         var options = new DeleteOptions
         {
             Collation = Collation.Simple
@@ -30,24 +30,26 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         {
             Collation = Collation.Simple
         };
-        var filesFilter = CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id);
+        var capturedId = CaptureFileId(id);
+        var filesFilter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, capturedId);
         var result = session is null
             ? await FilesRaw.DeleteOneAsync(filesFilter, options, cancellationToken).ConfigureAwait(false)
             : await FilesRaw.DeleteOneAsync(session, filesFilter, options, cancellationToken).ConfigureAwait(false);
         if (result.DeletedCount == 0)
-            throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
+            throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {capturedId}.");
 
-        await DeleteChunksAsync(id, session, cancellationToken).ConfigureAwait(false);
+        await DeleteChunksAsync(capturedId, session, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<Int64> DeleteOrphanedChunksAsync(TFileId id, IClientSessionHandle? session = null, CancellationToken cancellationToken = default)
     {
         ThrowIfNull(id);
         EnsureAcknowledgedWriteConcern(session);
-        if (await FileExistsAsync(id, session, cancellationToken).ConfigureAwait(false))
+        var capturedId = CaptureFileId(id);
+        if (await FileExistsBySerializedIdAsync(capturedId, session, cancellationToken).ConfigureAwait(false))
             return 0;
 
-        return await DeleteChunksAsync(id, session, cancellationToken).ConfigureAwait(false);
+        return await DeleteChunksAsync(capturedId, session, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task DropAsync(IClientSessionHandle? session = null, CancellationToken cancellationToken = default)

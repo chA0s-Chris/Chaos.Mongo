@@ -157,9 +157,6 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
     /// Returns whether a files document with <paramref name="id"/> exists, reading from the primary with the local read
     /// concern, or in the caller's transaction.
     /// </summary>
-    internal Task<Boolean> FileExistsAsync(TFileId id, IClientSessionHandle? session, CancellationToken cancellationToken)
-        => FileExistsBySerializedIdAsync(CaptureFileId(id), session, cancellationToken);
-
     internal async Task<Boolean> FileExistsBySerializedIdAsync(BsonValue id, IClientSessionHandle? session, CancellationToken cancellationToken)
     {
         var filter = CreateSerializedIdFilter<GridFSFile<TMetadata, TFileId>>(GridFSWireFormat.IdElement, id);
