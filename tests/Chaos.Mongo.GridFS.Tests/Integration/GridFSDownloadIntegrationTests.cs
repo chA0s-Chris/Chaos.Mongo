@@ -26,7 +26,7 @@ public enum LegacyFormat
 public class GridFSDownloadIntegrationTests
 {
     private const Int32 ChunkSize = 1024;
-    private String _connectionString = null!;
+    private String _connectionString;
 
     [OneTimeSetUp]
     public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
@@ -163,7 +163,28 @@ public class GridFSDownloadIntegrationTests
     }
 
     [Test]
-    public async Task OpenDownloadStreamAsync_ZeroLengthFileChangedBeforeTheRead_ThrowsGridFSFileChangedException([Values] ChangedField field)
+    public async Task DownloadAsBytesAsync_InATransactionOnASecondaryPreferredBucket_ReturnsTheUploadedContent()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadSecPref");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)
+                                                                                                                  .WithReadPreference(ReadPreference.SecondaryPreferred)));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content((3 * ChunkSize) + 10);
+
+        // A transaction reads with its own read preference, which is the primary, and not with the bucket's.
+        var downloaded = await helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            var file = await bucket.UploadFromBytesAsync("a.bin", content, session: session, cancellationToken: token);
+            return await bucket.DownloadAsBytesAsync(file.Id, session: session, cancellationToken: token);
+        });
+
+        downloaded.Should().Equal(content);
+    }
+
+    [Test]
+    public async Task OpenDownloadStreamAsync_ZeroLengthFileChangedBeforeTheRead_ThrowsGridFSFileChangedExceptionOnEveryRead([Values] ChangedField field)
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadZeroChanged");
         await using var serviceProvider = CreateServices(databaseName);
@@ -180,6 +201,10 @@ public class GridFSDownloadIntegrationTests
 
         var act = stream.Invoking(GridFSDownloads.ReadToEndAsync);
 
+        await act.Should().ThrowAsync<GridFSFileChangedException>().WithMessage($"*{file.Id}*was changed or deleted while it was read*");
+
+        // Restoring the file does not end the failure: every later read throws it again until a seek.
+        await bucket.Files.ReplaceOneAsync(f => f.Id == file.Id, file);
         await act.Should().ThrowAsync<GridFSFileChangedException>().WithMessage($"*{file.Id}*was changed or deleted while it was read*");
     }
 

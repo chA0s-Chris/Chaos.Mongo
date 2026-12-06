@@ -204,14 +204,25 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
 
     /// <summary>
     /// Checks once, at the end of a full read of a zero-length file, that the file is unchanged, as a full read of a
-    /// longer file does after its last chunk. It reads no chunks.
+    /// longer file does after its last chunk. It reads no chunks. A detected change is thrown again by every later read,
+    /// as for longer files.
     /// </summary>
     private async Task EnsureEmptyFileUnchangedAsync(CancellationToken cancellationToken)
     {
         if (_stored.Length != 0 || !_isFullRead || _emptyFileChecked)
             return;
 
-        await EnsureUnchangedAsync(cancellationToken).ConfigureAwait(false);
+        _failure?.Throw();
+        try
+        {
+            await EnsureUnchangedAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (GridFSFileChangedException exception)
+        {
+            _failure = ExceptionDispatchInfo.Capture(exception);
+            throw;
+        }
+
         _emptyFileChecked = true;
     }
 
