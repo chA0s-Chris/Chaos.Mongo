@@ -50,8 +50,8 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 - [x] A typed filter and update on members of `Metadata` through `Files` reads and writes `metadata.<element>`, with and without a session.
 - [x] `EnsureIndexesAsync` creates the indexes under Indexes, and so does the configurator of a registered bucket while automatic index creation is on. Both:
   - evaluate all matching chunks indexes, so the result does not depend on which index was created first;
-  - record in the index cache whether a non-partial unique chunks index exists;
-  - log a warning when none does.
+  - record in the index cache whether a committed, non-partial unique chunks index has been confirmed under Indexes;
+  - log a warning when none can be confirmed.
 - [x] Tests cover registration, resolution, the bucket settings, the files document mapping and index creation.
 - [x] On this branch, `bash ./build.sh PackCheck` passes, and `bash ./build.sh Test` passes on Primary, including the coverage gate.
 
@@ -366,7 +366,7 @@ services.AddMongo(...)
 ### Indexes
 
 - **Required indexes.** `{ filename: 1, uploadDate: 1 }` on the files collection and a unique `{ files_id: 1, n: 1 }` on the chunks collection. Missing ones are created under the names `filename_1_uploadDate_1` and `files_id_1_n_1` with the simple collation, so they match how IDs are compared even on collections with another default collation. They use the bucket's write concern when that is acknowledged, and `WriteConcern.Acknowledged` otherwise.
-- **Matching existing indexes.** Existing indexes are matched by their keys after `listIndexes`, comparing key values numerically. All matching chunks indexes are evaluated. A committed, non-partial unique index confirms uniqueness. A matching unique index build is checked again on the next use until it commits or fails. Matching indexes that are non-unique or partial are kept. `MongoIndexManagerExtensions.CreateOneOrUpdateAsync` is not used, because it drops and recreates conflicting indexes.
+- **Matching existing indexes.** Existing indexes are matched by their keys after `listIndexes`, comparing key values numerically. All matching chunks indexes are evaluated. A committed, non-partial unique index confirms uniqueness. On standalone servers, with Stable API strict mode, and in the `local` database, GridFS verifies readiness with a query hint. Caller-supplied IDs on those paths require a visible matching unique index because a hidden index cannot be hinted. A matching unique index build is checked again on the next use until it commits or fails. Matching indexes that are non-unique or partial are kept. `MongoIndexManagerExtensions.CreateOneOrUpdateAsync` is not used, because it drops and recreates conflicting indexes.
 - **Cache.** A DI singleton per service provider, keyed by database and bucket name, records the checked buckets and whether a non-partial unique chunks index exists.
   - Each entry carries a generation. A result is recorded only if the generation is unchanged since the check started.
   - `DropAsync` raises the generation before and after dropping.

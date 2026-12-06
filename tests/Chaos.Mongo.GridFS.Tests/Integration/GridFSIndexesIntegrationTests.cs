@@ -189,6 +189,51 @@ public class GridFSIndexesIntegrationTests
     }
 
     [Test]
+    public async Task EnsureIndexesAsync_HiddenUniqueChunksIndex_ConfirmsUniquenessOnlyWhenReadinessCanBeVerified()
+    {
+        var databaseName = TestDatabases.NewName("GridFSHiddenChunksIndex");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>("bucket");
+        var cache = serviceProvider.GetRequiredService<GridFSIndexCache>();
+        await database.GetCollection<BsonDocument>("bucket.chunks").Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(new BsonDocument
+            {
+                { "files_id", 1 },
+                { "n", 1 }
+            }, new CreateIndexOptions
+            {
+                Name = "hidden_unique",
+                Unique = true,
+                Hidden = true
+            }));
+
+        var strictSettings = MongoClientSettings.FromConnectionString(_connectionString);
+        strictSettings.ServerApi = new ServerApi(ServerApiVersion.V1, strict: true);
+        using var strictClient = new MongoClient(strictSettings);
+        var strictIndexes = new GridFSIndexes(strictClient.GetDatabase(databaseName), "bucket", new MongoCollectionSettings(), new GridFSIndexCache(),
+                                              new RecordingLogger<GridFSBucketProvider>());
+
+        await bucket.EnsureIndexesAsync();
+        cache.TryGet(databaseName, "bucket").Should().Be(new GridFSIndexState(true));
+        (await strictIndexes.EnsureAsync(CancellationToken.None)).HasUniqueChunksIndex.Should().BeFalse();
+
+        await database.RunCommandAsync<BsonDocument>(new BsonDocument
+        {
+            { "collMod", "bucket.chunks" },
+            {
+                "index", new BsonDocument
+                {
+                    { "name", "hidden_unique" },
+                    { "hidden", false }
+                }
+            }
+        });
+
+        (await strictIndexes.EnsureAsync(CancellationToken.None)).HasUniqueChunksIndex.Should().BeTrue();
+    }
+
+    [Test]
     public async Task EnsureIndexesAsync_CollectionsWithCaseInsensitiveDefaultCollation_CreatesIndexesWithTheSimpleCollation()
     {
         var databaseName = TestDatabases.NewName("GridFSIndexesCollation");

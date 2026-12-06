@@ -24,13 +24,13 @@ using Chaos.Mongo;
 using Chaos.Mongo.GridFS;
 using MongoDB.Bson;
 
+services.AddMongo("mongodb://localhost:27017", "shop")
+        .WithGridFS(gridFS => gridFS.WithBucket<InvoiceAttachment>("invoiceAttachments"));
+
 public sealed class InvoiceAttachment
 {
     public string InvoiceNumber { get; set; } = string.Empty;
 }
-
-services.AddMongo("mongodb://localhost:27017", "shop")
-        .WithGridFS(gridFS => gridFS.WithBucket<InvoiceAttachment>("invoiceAttachments"));
 ```
 
 Upload and download a file:
