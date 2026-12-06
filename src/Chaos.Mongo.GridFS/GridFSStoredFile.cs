@@ -101,6 +101,9 @@ internal sealed class GridFSStoredFile
             [GridFSWireFormat.FileLengthElement] = new BsonInt64(Length),
             [GridFSWireFormat.FileChunkSizeElement] = new BsonInt32(ChunkSizeBytes)
         };
+        if (normalized.TryGetValue(GridFSWireFormat.IdElement, out var id))
+            normalized[GridFSWireFormat.IdElement] = GridFSBucket<TMetadata, TFileId>.CopySerializedId(id);
+
         return BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(normalized);
     }
 

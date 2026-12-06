@@ -51,6 +51,30 @@ public class GridFSDownloadIntegrationTests
     }
 
     [Test]
+    public async Task OpenDownloadStreamAsync_MutatingTheExposedBinaryId_ReadsTheOriginalFile()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadBinaryId");
+        var clock = new FakeTimeProvider(new DateTimeOffset(2026, 5, 6, 7, 8, 9, TimeSpan.Zero));
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    configureServices: services => services.AddSingleton<TimeProvider>(clock));
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonBinaryData>("bucket");
+        var firstId = new BsonBinaryData(new Byte[] { 1 });
+        var secondId = new BsonBinaryData(new Byte[] { 2 });
+        var first = await bucket.UploadFromBytesAsync(firstId, "first.bin", new Byte[] { 5 });
+        var second = await bucket.UploadFromBytesAsync(secondId, "second.bin", new Byte[] { 6 });
+        second.UploadDateUtc.Should().Be(first.UploadDateUtc);
+        second.Length.Should().Be(first.Length);
+        second.ChunkSizeBytes.Should().Be(first.ChunkSizeBytes);
+
+        await using var stream = await bucket.OpenDownloadStreamAsync(firstId);
+        stream.File.Id.Bytes[0] = 2;
+
+        await using var content = new MemoryStream();
+        await stream.CopyToAsync(content);
+        content.ToArray().Should().Equal(5);
+    }
+
+    [Test]
     public async Task Download_FileWrittenByTheDriver_ReturnsTheExactContent([Values] DownloadMethod method,
                                                                              [Values(3 * ChunkSize, (3 * ChunkSize) + 100)]
                                                                              Int32 length)

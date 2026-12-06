@@ -95,6 +95,12 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
 
     private IBsonSerializer MetadataSerializer { get; }
 
+    // A BSON deep clone still shares the byte arrays inside binary values.
+    internal static BsonValue CopySerializedId(BsonValue id)
+        => id is BsonDocument or BsonArray or BsonBinaryData or BsonJavaScriptWithScope
+            ? BsonSerializer.Deserialize<BsonDocument>(new BsonDocument("value", id).ToBson())["value"]
+            : id;
+
     // Retain indexed equality while requiring the whole stored reference. Query equality also matches array elements
     // and treats a missing field as null when the operand is BSON null.
     internal static BsonDocument CreateChunkFileIdFilter(BsonValue id)
@@ -180,12 +186,6 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         reader.ReadName();
         return (TFileId)IdSerializer.Deserialize(BsonDeserializationContext.CreateRoot(reader));
     }
-
-    // A BSON deep clone still shares the byte arrays inside binary values.
-    private static BsonValue CopySerializedId(BsonValue id)
-        => id is BsonDocument or BsonArray or BsonBinaryData or BsonJavaScriptWithScope
-            ? BsonSerializer.Deserialize<BsonDocument>(new BsonDocument("value", id).ToBson())["value"]
-            : id;
 
     private static BsonValue SerializeValue(IBsonSerializer serializer, Object value)
     {
