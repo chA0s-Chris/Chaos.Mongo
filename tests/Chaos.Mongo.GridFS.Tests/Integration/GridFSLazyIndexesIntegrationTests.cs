@@ -45,6 +45,47 @@ public class GridFSLazyIndexesIntegrationTests
     }
 
     [Test]
+    public async Task Upload_ConcurrentColdCallers_ChecksIndexesOnceAndCancelsOnlyTheWaitingCaller()
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyConcurrent");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder: recorder);
+        var bucket = GetBucket(serviceProvider, true);
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        using var release = new ManualResetEventSlim();
+        using var cancellation = new CancellationTokenSource();
+        recorder.CommandStarted += command =>
+        {
+            if (command.Name == "listIndexes" && command.Command["listIndexes"] == "bucket.files" && observed.TrySetResult())
+            {
+                // The first command runs while this test's release event is alive.
+                // ReSharper disable once AccessToDisposedClosure
+                release.Wait(TimeSpan.FromSeconds(15));
+            }
+        };
+        var first = Task.Run(() => bucket.UploadFromBytesAsync("first.bin", new Byte[1]));
+        Task<GridFSFile<TestMetadata, ObjectId>> second;
+        try
+        {
+            await observed.Task.WaitAsync(TimeSpan.FromSeconds(10));
+            second = bucket.UploadFromBytesAsync("second.bin", new Byte[1]);
+            var cancelled = bucket.UploadFromBytesAsync("cancelled.bin", new Byte[1], cancellationToken: cancellation.Token);
+            await cancellation.CancelAsync();
+            Func<Task> cancelledUpload = () => cancelled;
+            await cancelledUpload.Should().ThrowAsync<OperationCanceledException>();
+        }
+        finally
+        {
+            release.Set();
+        }
+
+        await Task.WhenAll(first, second);
+        recorder.Commands.Count(command => command.Name == "listIndexes").Should().Be(2);
+        recorder.Commands.Count(command => command.Name == "createIndexes").Should().Be(2);
+        (await bucket.Files.CountDocumentsAsync(FilterDefinition<GridFSFile<TestMetadata, ObjectId>>.Empty)).Should().Be(2);
+    }
+
+    [Test]
     public async Task Upload_NewServiceProvider_ChecksTheIndexesAgain()
     {
         var databaseName = TestDatabases.NewName("GridFSLazyPerProvider");

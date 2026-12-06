@@ -42,7 +42,9 @@ public interface IGridFSBucket<TMetadata> : IGridFSBucket<TMetadata, ObjectId>
     /// <exception cref="ArgumentNullException"><paramref name="filename"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
-    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The bucket uses unacknowledged writes outside a transaction, or the bucket's indexes could not be prepared during a transaction.
+    /// </exception>
     Task<GridFSFile<TMetadata, ObjectId>> UploadFromBytesAsync(String filename,
                                                                ReadOnlyMemory<Byte> content,
                                                                GridFSUploadOptions<TMetadata>? options = null,
@@ -64,7 +66,8 @@ public interface IGridFSBucket<TMetadata> : IGridFSBucket<TMetadata, ObjectId>
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <exception cref="InvalidOperationException">
-    /// The bucket uses unacknowledged writes outside a transaction, or reading the source changed the session's transaction.
+    /// The bucket uses unacknowledged writes outside a transaction, its indexes could not be prepared during a transaction,
+    /// or reading the source changed the session's transaction.
     /// </exception>
     /// <exception cref="IOException">Rewinding after a successful read failed with a retryable transaction error.</exception>
     /// <exception cref="AggregateException">The upload failed and the transactional source could not be rewound.</exception>

@@ -369,7 +369,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         {
             indexState = await _bucket.EnsureIndexesLazilyAsync(_session, cancellationToken).ConfigureAwait(false);
             if (!_idGenerated && indexState.HasUniqueChunksIndex)
-                fileExists = await _bucket.FileExistsAsync(Id, _session, cancellationToken).ConfigureAwait(false);
+                fileExists = await _bucket.FileExistsBySerializedIdAsync(_fileId, _session, cancellationToken).ConfigureAwait(false);
         }
         catch (InvalidOperationException)
         {
@@ -397,7 +397,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         {
             _state = UploadState.Aborted;
             ReleaseBuffers();
-            throw new InvalidOperationException($"GridFS bucket '{_bucket.BucketName}' already has a file with the ID {Id}.");
+            throw new InvalidOperationException($"GridFS bucket '{_bucket.BucketName}' already has a file with the ID {_fileId}.");
         }
 
         _prepared = true;

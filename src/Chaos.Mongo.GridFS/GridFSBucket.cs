@@ -118,14 +118,6 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
             $"The GridFS bucket '{BucketName}' uses an unacknowledged write concern. GridFS writes outside a transaction need an acknowledged write concern.");
     }
 
-    internal TFileId ReadCapturedFileId(BsonValue id)
-    {
-        using var reader = new BsonDocumentReader(new BsonDocument("value", CopySerializedId(id)));
-        reader.ReadStartDocument();
-        reader.ReadName();
-        return (TFileId)IdSerializer.Deserialize(BsonDeserializationContext.CreateRoot(reader));
-    }
-
     /// <summary>
     /// Runs the lazy index check of the bucket, outside <paramref name="session"/>, unless the cache already has a valid
     /// entry.
@@ -140,9 +132,12 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
     /// Returns whether a files document with <paramref name="id"/> exists, reading from the primary with the local read
     /// concern, or in the caller's transaction.
     /// </summary>
-    internal async Task<Boolean> FileExistsAsync(TFileId id, IClientSessionHandle? session, CancellationToken cancellationToken)
+    internal Task<Boolean> FileExistsAsync(TFileId id, IClientSessionHandle? session, CancellationToken cancellationToken)
+        => FileExistsBySerializedIdAsync(CaptureFileId(id), session, cancellationToken);
+
+    internal async Task<Boolean> FileExistsBySerializedIdAsync(BsonValue id, IClientSessionHandle? session, CancellationToken cancellationToken)
     {
-        var filter = CreateIdFilter<GridFSFile<TMetadata, TFileId>>(GridFSWireFormat.IdElement, id);
+        var filter = CreateSerializedIdFilter<GridFSFile<TMetadata, TFileId>>(GridFSWireFormat.IdElement, id);
         var options = new FindOptions
         {
             Collation = Collation.Simple
@@ -150,6 +145,14 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         var projection = Builders<GridFSFile<TMetadata, TFileId>>.Projection.Include(GridFSWireFormat.IdElement);
         var find = session is null ? FilesOnPrimary.Find(filter, options) : FilesOnPrimary.Find(session, filter, options);
         return await find.Project(projection).Limit(1).AnyAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    internal TFileId ReadCapturedFileId(BsonValue id)
+    {
+        using var reader = new BsonDocumentReader(new BsonDocument("value", CopySerializedId(id)));
+        reader.ReadStartDocument();
+        reader.ReadName();
+        return (TFileId)IdSerializer.Deserialize(BsonDeserializationContext.CreateRoot(reader));
     }
 
     // A BSON deep clone still shares the byte arrays inside binary values.

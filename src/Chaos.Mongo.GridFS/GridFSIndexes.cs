@@ -7,6 +7,7 @@ using MongoDB.Bson;
 using MongoDB.Driver;
 using MongoDB.Driver.Core.Clusters;
 using MongoDB.Driver.Core.Servers;
+using System.Diagnostics;
 
 /// <summary>
 /// Checks and creates the indexes of one GridFS bucket: <c>{ filename: 1, uploadDate: 1 }</c> on the files collection
@@ -93,21 +94,37 @@ internal sealed class GridFSIndexes
                                                           Boolean inTransaction,
                                                           CancellationToken cancellationToken)
     {
-        if (_cache.TryGet(_databaseName, _bucketName) is { } cached)
-            return cached;
-
-        var generation = _cache.GetGeneration(_databaseName, _bucketName);
-        var createMissing = automaticCreation && (isRegistered || await IsFilesCollectionEmptyAsync(cancellationToken).ConfigureAwait(false));
-        var result = await CheckAsync(createMissing, inTransaction ? TransactionIndexCreationTimeout : null, cancellationToken).ConfigureAwait(false);
-        if (automaticCreation && !createMissing && result.IsIncomplete)
+        var started = Stopwatch.GetTimestamp();
+        while (true)
         {
-            _logger.LogWarning("GridFS bucket {BucketName} in database {DatabaseName} is not registered and its files collection has documents, so its " +
-                               "missing indexes were not created automatically. Create them with EnsureIndexesAsync, or register the bucket.",
-                               _bucketName, _databaseName);
-        }
+            if (_cache.TryGet(_databaseName, _bucketName) is { } cached)
+                return cached;
 
-        _cache.TryRecord(_databaseName, _bucketName, generation, result.State);
-        return result.State;
+            var (generation, gate) = _cache.GetLazyCheckGate(_databaseName, _bucketName);
+            var waitTime = inTransaction ? TransactionIndexCreationTimeout - Stopwatch.GetElapsedTime(started) : Timeout.InfiniteTimeSpan;
+            if ((inTransaction && waitTime <= TimeSpan.Zero) || !await gate.WaitAsync(waitTime, cancellationToken).ConfigureAwait(false))
+            {
+                throw new InvalidOperationException(
+                    $"The indexes for GridFS bucket '{_bucketName}' must exist before a transaction uses it. An index check is still running.");
+            }
+
+            try
+            {
+                if (_cache.GetGeneration(_databaseName, _bucketName) != generation)
+                    continue;
+
+                if (_cache.TryGet(_databaseName, _bucketName) is { } finished)
+                    return finished;
+
+                var result = await CheckCacheMissAsync(automaticCreation, isRegistered, inTransaction, cancellationToken).ConfigureAwait(false);
+                _cache.TryRecord(_databaseName, _bucketName, generation, result.State);
+                return result.State;
+            }
+            finally
+            {
+                gate.Release();
+            }
+        }
     }
 
     // The managed list cursor routes getMore to its original router or connection. The raw build UUID path uses the
@@ -308,6 +325,56 @@ internal sealed class GridFSIndexes
         return new CheckResult(state, !hasFilesIndex || (matchingChunksIndexes.Count == 0 && !hasUniqueChunksIndex));
     }
 
+    private async Task<CheckResult> CheckCacheMissAsync(Boolean automaticCreation,
+                                                        Boolean isRegistered,
+                                                        Boolean inTransaction,
+                                                        CancellationToken cancellationToken)
+    {
+        var createMissing = automaticCreation && (isRegistered || await IsFilesCollectionEmptyAsync(cancellationToken).ConfigureAwait(false));
+        var result = await CheckAsync(createMissing, inTransaction ? TransactionIndexCreationTimeout : null, cancellationToken).ConfigureAwait(false);
+        if (automaticCreation && !createMissing && result.IsIncomplete)
+        {
+            _logger.LogWarning("GridFS bucket {BucketName} in database {DatabaseName} is not registered and its files collection has documents, so its " +
+                               "missing indexes were not created automatically. Create them with EnsureIndexesAsync, or register the bucket.",
+                               _bucketName, _databaseName);
+        }
+
+        return result;
+    }
+
+    private async Task CreateIndexAsync(IMongoCollection<BsonDocument> collection,
+                                        CreateIndexModel<BsonDocument> model,
+                                        TimeSpan? maxTime,
+                                        CancellationToken cancellationToken)
+    {
+        var options = new CreateOneIndexOptions
+        {
+            MaxTime = maxTime
+        };
+        try
+        {
+            await collection.Indexes.CreateOneAsync(model, options, cancellationToken).ConfigureAwait(false);
+        }
+        catch (MongoException exception) when (maxTime is not null && IsMaxTimeExpired(exception))
+        {
+            throw new InvalidOperationException(
+                $"The indexes of GridFS bucket '{_bucketName}' must exist before a transaction uses it: creating them did not finish within " +
+                $"{TransactionIndexCreationTimeout.TotalSeconds:0} seconds, for example because the caller's transaction has already used the bucket " +
+                "or the bucket holds many chunks. Create them with EnsureIndexesAsync before the transaction starts.",
+                exception);
+        }
+    }
+
+    /// <summary>
+    /// Returns whether the files collection has no documents, reading from the primary with the local read concern.
+    /// </summary>
+    private async Task<Boolean> IsFilesCollectionEmptyAsync(CancellationToken cancellationToken)
+        => !await _files.Find(FilterDefinition<BsonDocument>.Empty)
+                        .Project(Builders<BsonDocument>.Projection.Include(GridFSWireFormat.IdElement))
+                        .Limit(1)
+                        .AnyAsync(cancellationToken)
+                        .ConfigureAwait(false);
+
     /// <summary>
     /// Lists chunks indexes from the primary, including build UUIDs that distinguish pending indexes from completed ones.
     /// The driver's list options do not expose this command field.
@@ -384,39 +451,6 @@ internal sealed class GridFSIndexes
 
         return indexes;
     }
-
-    private async Task CreateIndexAsync(IMongoCollection<BsonDocument> collection,
-                                        CreateIndexModel<BsonDocument> model,
-                                        TimeSpan? maxTime,
-                                        CancellationToken cancellationToken)
-    {
-        var options = new CreateOneIndexOptions
-        {
-            MaxTime = maxTime
-        };
-        try
-        {
-            await collection.Indexes.CreateOneAsync(model, options, cancellationToken).ConfigureAwait(false);
-        }
-        catch (MongoException exception) when (maxTime is not null && IsMaxTimeExpired(exception))
-        {
-            throw new InvalidOperationException(
-                $"The indexes of GridFS bucket '{_bucketName}' must exist before a transaction uses it: creating them did not finish within " +
-                $"{TransactionIndexCreationTimeout.TotalSeconds:0} seconds, for example because the caller's transaction has already used the bucket " +
-                "or the bucket holds many chunks. Create them with EnsureIndexesAsync before the transaction starts.",
-                exception);
-        }
-    }
-
-    /// <summary>
-    /// Returns whether the files collection has no documents, reading from the primary with the local read concern.
-    /// </summary>
-    private async Task<Boolean> IsFilesCollectionEmptyAsync(CancellationToken cancellationToken)
-        => !await _files.Find(FilterDefinition<BsonDocument>.Empty)
-                        .Project(Builders<BsonDocument>.Projection.Include(GridFSWireFormat.IdElement))
-                        .Limit(1)
-                        .AnyAsync(cancellationToken)
-                        .ConfigureAwait(false);
 
     /// <summary>
     /// Logs a warning when an existing index has the given keys but none of those indexes uses the simple collation. The

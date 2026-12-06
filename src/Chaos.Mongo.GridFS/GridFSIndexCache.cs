@@ -29,6 +29,19 @@ internal sealed class GridFSIndexCache
     }
 
     /// <summary>
+    /// Returns the gate for lazy checks in the current generation. A new generation gets a new gate so an obsolete
+    /// check cannot delay the first check after an explicit refresh or drop.
+    /// </summary>
+    public (Int64 Generation, SemaphoreSlim Gate) GetLazyCheckGate(String databaseName, String bucketName)
+    {
+        var entry = GetEntry(databaseName, bucketName);
+        lock (entry)
+        {
+            return (entry.Generation, entry.LazyCheckGate);
+        }
+    }
+
+    /// <summary>
     /// Raises the generation of the bucket's entry and forgets its recorded state, so the next check runs again.
     /// </summary>
     public void Invalidate(String databaseName, String bucketName)
@@ -36,7 +49,7 @@ internal sealed class GridFSIndexCache
         var entry = GetEntry(databaseName, bucketName);
         lock (entry)
         {
-            entry.Generation++;
+            entry.AdvanceGeneration();
             entry.State = null;
         }
     }
@@ -84,7 +97,7 @@ internal sealed class GridFSIndexCache
             if (entry.Generation != generation)
                 return false;
 
-            entry.Generation++;
+            entry.AdvanceGeneration();
             entry.State = state;
             return true;
         }
@@ -96,12 +109,19 @@ internal sealed class GridFSIndexCache
     private sealed class Entry
     {
         public Int64 Generation;
+        public SemaphoreSlim LazyCheckGate = new(1, 1);
         private GridFSIndexState? _state;
 
         public GridFSIndexState? State
         {
             get => _state;
             set => _state = value is { HasPendingUniqueChunksIndex: true } ? null : value;
+        }
+
+        public void AdvanceGeneration()
+        {
+            Generation++;
+            LazyCheckGate = new SemaphoreSlim(1, 1);
         }
     }
 }
