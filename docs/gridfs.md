@@ -248,10 +248,10 @@ driver's serialization exception.
 
 ### Concurrent Changes
 
-A full read reads the files document again in the same session after the last chunk, at the end of a zero-length file,
-and before it reports a corruption. If `uploadDate`, `length` or `chunkSize` changed, because the file was replaced,
-deleted or re-uploaded in the meantime, it throws `GridFSFileChangedException` instead. The guarantee holds for reads
-from the primary. Snapshot reads see one version and so never observe a change.
+A full read checks the files document again in the same session as the caller consumes the final bytes, or after the
+last destination write when copying to a stream. It also checks at the end of a zero-length file and before reporting
+corruption. If `uploadDate`, `length` or `chunkSize` changed, it throws `GridFSFileChangedException`. The guarantee
+holds for reads from the primary. Snapshot reads see one version and so never observe a change.
 
 All exception types the package defines derive from `GridFSException`.
 
@@ -318,12 +318,13 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
 ```
 
 - **Staging phase.** All new chunks are written under a temporary `files_id`.
-  - On an error from the source stream, or on a cancellation seen before a driver call or before the destructive
-    phase starts, the replace deletes its temporary chunks and rethrows. The caller's transaction stays usable.
-  - If the source, or the ID serializer or clock that run after it, ends or replaces the caller's transaction, the
-    replace deletes its temporary chunks and throws `InvalidOperationException` before the destructive phase starts.
-  - A failed driver call is rethrown unchanged, with its error labels and without clean-up, because the server has
-    already aborted the transaction or its state is unknown.
+  - On a source error or a cancellation seen before the destructive phase, the replace deletes temporary chunks in
+    the original active transaction and rethrows. That transaction stays usable.
+  - If application code ends or replaces that transaction, the replace stops before the destructive phase. When it
+    has written chunks, it logs the staging ID. Chunks committed by that transaction remain as orphans. A newer
+    transaction stays under the caller's control.
+  - A failed driver call skips clean-up because the server has already aborted the transaction or its state is unknown.
+    Its error reaches the caller unchanged when the source needs no rewind or the rewind succeeds.
 - **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID with one update
   command per chunk, and the files document is updated: `length`, `chunkSize` and `uploadDate` are set, `metadata` is
   set when the options provide it (a replace cannot clear metadata), and `md5` is removed. The replace returns the files
@@ -362,6 +363,8 @@ content:
 
 - Inside a transaction, `UploadFromStreamAsync` requires a seekable source (`CanSeek`) and throws `ArgumentException`
   otherwise. `ReplaceFromStreamAsync` always requires one. Both restore the starting position afterwards.
+- If an upload or replace fails and rewinding also fails, it throws an `AggregateException` with both errors. The
+  transaction callback is ineligible for automatic retry because the source position is uncertain.
 - `DownloadToStreamAsync` writes its content to the destination again on a retry, so a destination that cannot be
   rewound belongs outside the transaction.
 
@@ -423,20 +426,20 @@ It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` 
 
 ### Permissions
 
-Listing indexes needs read access. Creating them needs the `createIndex` action. With an application role that lacks
-it, create the indexes before deployment and turn automatic index creation off; uploads then only list the indexes.
+Checking indexes needs read access. Creating them needs the `createIndex` action. With an application role that lacks
+it, create the indexes before deployment and turn automatic index creation off.
 
 ### Operational Boundaries
 
 - The index cache covers one service provider. Dropping a bucket that other processes still write to requires them
   to pause until `EnsureIndexesAsync` has recreated the indexes and they have refreshed their cache, for example by
   calling `EnsureIndexesAsync` themselves.
-- The cache also keeps a result without a unique chunks index. An index created outside the application, for
+- The cache also keeps a result when no matching unique chunks index exists. An index created outside the application, for
   example by a migration or an administrator, takes effect in a running process only after that process calls
   `EnsureIndexesAsync` or `DropAsync`, or restarts; until then it rejects uploads with a caller-supplied ID.
-- `listIndexes` also lists indexes that are still being built, so a unique chunks index counts as present as soon as
-  its build starts, before it enforces uniqueness. Build the chunks index before uploads with caller-supplied IDs run
-  against the bucket.
+- A caller-supplied ID requires a committed, non-partial unique chunks index. A check that encounters a matching build
+  in progress rechecks on the next use. On standalone servers and with Stable API strict mode, GridFS uses a query
+  hint to verify readiness. In those cases, caller-supplied IDs require a visible matching unique index.
 - The package's queries use the simple collation. An existing index with matching keys but another collation, for
   example one that took a case-insensitive default collation of its collection, still counts as present, and the
   index check logs a warning. Such an index cannot serve queries on string file names or IDs, so downloads by name and
