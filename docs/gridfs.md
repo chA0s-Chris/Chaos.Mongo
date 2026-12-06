@@ -438,8 +438,9 @@ it, create the indexes before deployment and turn automatic index creation off.
   example by a migration or an administrator, takes effect in a running process only after that process calls
   `EnsureIndexesAsync` or `DropAsync`, or restarts; until then it rejects uploads with a caller-supplied ID.
 - A caller-supplied ID requires a committed, non-partial unique chunks index. A check that encounters a matching build
-  in progress rechecks on the next use. On standalone servers and with Stable API strict mode, GridFS uses a query
-  hint to verify readiness. In those cases, caller-supplied IDs require a visible matching unique index.
+  in progress rechecks on the next use. On standalone servers, with Stable API strict mode, and in the `local` database,
+  GridFS verifies readiness with a query hint. Caller-supplied IDs on those paths require a visible matching unique index
+  because a hidden index cannot be hinted.
 - The package's queries use the simple collation. An existing index with matching keys but another collation, for
   example one that took a case-insensitive default collation of its collection, still counts as present, and the
   index check logs a warning. Such an index cannot serve queries on string file names or IDs, so downloads by name and
