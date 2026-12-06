@@ -86,6 +86,34 @@ public class GridFSLazyIndexesIntegrationTests
     }
 
     [Test]
+    public async Task Upload_IndexPreparationAbortsTheTransaction_SendsNoChunkInsert()
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyAbortedTransaction");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, false, recorder: recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = GetBucket(serviceProvider, true);
+        await GridFSUploadTransactionIntegrationTests.CreateCollectionsAsync(helper.Database);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        recorder.CommandStarted += command =>
+        {
+            // Index preparation runs while the upload session is still alive.
+            // ReSharper disable once AccessToDisposedClosure
+            if (command.Name == "listIndexes" && command.Command["listIndexes"] == "bucket.chunks")
+                session.AbortTransaction();
+        };
+        recorder.Clear();
+
+        var act = session.Invoking(s => bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(16 * ChunkSize), session: s));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state*changed*");
+        session.IsInTransaction.Should().BeFalse();
+        recorder.For("insert", "bucket.chunks").Should().BeEmpty();
+        await GridFSUploadTransactionIntegrationTests.AssertEmptyAsync(helper.Database);
+    }
+
+    [Test]
     public async Task Upload_NewServiceProvider_ChecksTheIndexesAgain()
     {
         var databaseName = TestDatabases.NewName("GridFSLazyPerProvider");
@@ -202,7 +230,7 @@ public class GridFSLazyIndexesIntegrationTests
 
         var act = () => GridFSUploads.UploadAsync(bucket, method, ObjectId.GenerateNewId(), "a.bin", GridFSUploads.Content(20 * ChunkSize));
 
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no non-partial unique index*");
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no confirmed non-partial unique index*Establish a committed index*EnsureIndexesAsync*");
         recorder.Commands.Should().NotContain(c => c.Name == "insert");
         await GridFSUploads.UploadAsync(bucket, method, "b.bin", GridFSUploads.Content(20 * ChunkSize));
         (await database.GetCollection<BsonDocument>("bucket.files").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
