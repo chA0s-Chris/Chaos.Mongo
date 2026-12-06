@@ -80,7 +80,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                     ObjectId stagingId,
                                                                     Staged staged,
                                                                     Int32 chunkSizeBytes,
-                                                                    BsonValue? metadataValue)
+                                                                    BsonDocument? metadata)
     {
         try
         {
@@ -96,8 +96,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                 { GridFSWireFormat.FileChunkSizeElement, new BsonInt32(chunkSizeBytes) },
                 { GridFSWireFormat.FileUploadDateElement, uploadDate }
             };
-            if (metadataValue is not null)
-                set.Add(GridFSWireFormat.FileMetadataElement, metadataValue);
+            if (metadata is not null)
+                set.Add(GridFSWireFormat.FileMetadataElement, metadata);
 
             var update = new BsonDocument
             {
@@ -169,7 +169,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                         GridFSTransactionState transaction,
                                                                         TFileId id,
                                                                         Int32 chunkSizeBytes,
-                                                                        TMetadata? metadata,
+                                                                        BsonDocument? metadata,
                                                                         Func<Memory<Byte>, CancellationToken, ValueTask<Int32>> read,
                                                                         CancellationToken cancellationToken)
     {
@@ -184,21 +184,20 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         // The result is built from the stored document after the destructive phase. A stored document that cannot be
         // read as the bucket's file type fails here, before anything is written, so the transaction stays usable. The
         // probe sets the fields that the replace overwrites, so a file with unreadable values for them can be repaired.
-        var metadataValue = metadata is null ? null : SerializeValue(MetadataSerializer, metadata);
         var probe = new BsonDocument
         {
             { GridFSWireFormat.FileLengthElement, new BsonInt64(0) },
             { GridFSWireFormat.FileChunkSizeElement, new BsonInt32(chunkSizeBytes) },
             { GridFSWireFormat.FileUploadDateElement, new BsonDateTime(0) }
         };
-        if (metadataValue is not null)
-            probe.Add(GridFSWireFormat.FileMetadataElement, metadataValue);
+        if (metadata is not null)
+            probe.Add(GridFSWireFormat.FileMetadataElement, BsonSerializer.Deserialize<BsonDocument>(metadata.ToBson()));
 
         _ = BuildReplacedFile(existing, probe);
 
         var stagingId = ObjectId.GenerateNewId();
         var staged = await StageAsync(session, transaction, stagingId, chunkSizeBytes, read, cancellationToken).ConfigureAwait(false);
-        return await PromoteAsync(session, transaction, storedId, existing, stagingId, staged, chunkSizeBytes, metadataValue).ConfigureAwait(false);
+        return await PromoteAsync(session, transaction, storedId, existing, stagingId, staged, chunkSizeBytes, metadata).ConfigureAwait(false);
     }
 
     /// <summary>
@@ -339,18 +338,19 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     /// Validates a replace before it reads the source or sends any command, and returns the chunk size to use and the
     /// session's transaction, captured before the source is used, so a source that ends it is detected.
     /// </summary>
-    private (Int32 ChunkSizeBytes, GridFSTransactionState Transaction) ValidateReplace(IClientSessionHandle session, TFileId id, GridFSUploadOptions<TMetadata>? options)
+    private (Int32 ChunkSizeBytes, BsonDocument? Metadata, GridFSTransactionState Transaction) ValidateReplace(
+        IClientSessionHandle session, TFileId id, GridFSUploadOptions<TMetadata>? options)
     {
         ArgumentNullException.ThrowIfNull(session);
         ThrowIfNull(id);
-        var chunkSizeBytes = ValidateUploadOptions(options);
+        var (chunkSizeBytes, metadata) = ValidateUploadOptions(options);
         if (!session.IsInTransaction)
         {
             throw new InvalidOperationException(
                 $"A replace in GridFS bucket '{BucketName}' needs a session in a transaction, so the old content is only removed together with the new.");
         }
 
-        return (chunkSizeBytes, GridFSTransactionState.Capture(session));
+        return (chunkSizeBytes, metadata, GridFSTransactionState.Capture(session));
     }
 
     public async Task<GridFSFile<TMetadata, TFileId>> ReplaceFromBytesAsync(IClientSessionHandle session,
@@ -359,11 +359,11 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                             GridFSUploadOptions<TMetadata>? options = null,
                                                                             CancellationToken cancellationToken = default)
     {
-        var (chunkSizeBytes, transaction) = ValidateReplace(session, id, options);
+        var (chunkSizeBytes, metadata, transaction) = ValidateReplace(session, id, options);
         cancellationToken.ThrowIfCancellationRequested();
 
         var offset = 0;
-        return await ReplaceCoreAsync(session, transaction, id, chunkSizeBytes, options?.Metadata, (buffer, _) =>
+        return await ReplaceCoreAsync(session, transaction, id, chunkSizeBytes, metadata, (buffer, _) =>
         {
             var count = Math.Min(buffer.Length, content.Length - offset);
             content.Slice(offset, count).CopyTo(buffer);
@@ -379,7 +379,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                              CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(source);
-        var (chunkSizeBytes, transaction) = ValidateReplace(session, id, options);
+        var (chunkSizeBytes, metadata, transaction) = ValidateReplace(session, id, options);
         if (!source.CanRead)
             throw new ArgumentException("The source of a GridFS replace must be readable.", nameof(source));
 
@@ -398,7 +398,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         var rewindAttempted = false;
         try
         {
-            return await ReplaceCoreAsync(session, transaction, id, chunkSizeBytes, options?.Metadata, async (buffer, token) =>
+            return await ReplaceCoreAsync(session, transaction, id, chunkSizeBytes, metadata, async (buffer, token) =>
             {
                 var count = await source.ReadAsync(buffer, token).ConfigureAwait(false);
                 if (count == 0)

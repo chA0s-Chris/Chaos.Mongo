@@ -844,6 +844,32 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task Replace_MetadataThatWouldSerializeDifferentlyAgain_StoresTheValidatedDocument([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceMetadataSnapshot");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<SingleSerializationMetadata>("bucket");
+        await bucket.EnsureIndexesAsync();
+        var original = await bucket.UploadFromBytesAsync("metadata.bin", new Byte[1]);
+        var metadata = new SingleSerializationMetadata("replacement");
+        var options = new GridFSUploadOptions<SingleSerializationMetadata>
+        {
+            Metadata = metadata
+        };
+        var file = await helper.ExecuteInTransactionAsync(async (_, session, _) =>
+        {
+            await using var source = new MemoryStream(new Byte[1]);
+            return await Replace(bucket, method, session, original.Id, source, options);
+        });
+
+        metadata.SerializationCount.Should().Be(1);
+        file.Metadata!.Value.Should().Be("replacement");
+        var stored = await helper.Database.GetCollection<BsonDocument>("bucket.files").Find(new BsonDocument("_id", original.Id)).SingleAsync();
+        stored["metadata"].Should().Be(new BsonDocument("value", "replacement"));
+    }
+
+    [Test]
     public async Task OpenDownloadStreamAsync_ReplaceCommitsWhileReadingTheFinalChunk_DetectsTheChangeBeforeFinishing()
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceBufferedChunk");
