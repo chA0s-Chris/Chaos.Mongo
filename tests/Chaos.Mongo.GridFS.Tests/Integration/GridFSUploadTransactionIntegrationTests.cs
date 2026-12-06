@@ -15,7 +15,7 @@ using DriverGridFSBucketOptions = MongoDB.Driver.GridFS.GridFSBucketOptions;
 public class GridFSUploadTransactionIntegrationTests
 {
     private const Int32 ChunkSize = 1024;
-    private String _connectionString = null!;
+    private String _connectionString;
 
     [OneTimeSetUp]
     public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
@@ -45,6 +45,31 @@ public class GridFSUploadTransactionIntegrationTests
         writes.Should().OnlyContain(c => c.Command["lsid"].Equals(sessionId));
         if (inTransaction)
             writes.Should().OnlyContain(c => c.Command.Contains("txnNumber"));
+    }
+
+    [Test]
+    public async Task CompleteAsync_ClockThatAbortsTheTransaction_ThrowsAndStoresNothing()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadClockAborts");
+        var clock = new CallbackTimeProvider();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)),
+                                                                    configureServices: services => services.AddSingleton<TimeProvider>(clock));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await CreateCollectionsAsync(helper.Database);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        await using var upload = await bucket.OpenUploadStreamAsync("a.bin", session: session);
+        await upload.WriteAsync(GridFSUploads.Content(3 * ChunkSize));
+
+        // The clock ends the transaction after the chunks are written and returns normally. The upload reads it before the
+        // session is disposed.
+        // ReSharper disable once AccessToDisposedClosure
+        clock.Callback = () => session.AbortTransaction();
+
+        await upload.Invoking(u => u.CompleteAsync()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state*changed*");
+        await AssertEmptyAsync(helper.Database);
     }
 
     [Test]

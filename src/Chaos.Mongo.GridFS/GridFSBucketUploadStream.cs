@@ -122,6 +122,9 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
             Metadata = _metadata
         };
 
+        // The clock runs the application's code, which could end the transaction that holds the chunks; the files
+        // document would then be stored without them.
+        EnsureTransactionStateUnchanged();
         try
         {
             if (_session is null)

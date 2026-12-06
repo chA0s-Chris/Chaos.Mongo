@@ -13,6 +13,7 @@ using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
 using NUnit.Framework;
 using System.IO.Compression;
+using System.Text.Json;
 using DriverGridFSBucket = MongoDB.Driver.GridFS.GridFSBucket;
 using DriverGridFSBucketOptions = MongoDB.Driver.GridFS.GridFSBucketOptions;
 using DriverGridFSFileInfo = MongoDB.Driver.GridFS.GridFSFileInfo;
@@ -21,10 +22,39 @@ using DriverGridFSFileInfo = MongoDB.Driver.GridFS.GridFSFileInfo;
 public class GridFSUploadIntegrationTests
 {
     private const Int32 ChunkSize = 1024;
-    private String _connectionString = null!;
+    private String _connectionString;
 
     [OneTimeSetUp]
     public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
+
+    [Test]
+    public async Task OpenUploadStreamAsync_GZipStreamWithJsonSerializer_StoresTheCompressedDocument()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadWrapper");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)));
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var report = new Report("weekly", Enumerable.Range(0, 5000).ToArray());
+
+        // The pattern from the GridFS guide: the wrapper is disposed before the upload is completed.
+        await using var upload = await bucket.OpenUploadStreamAsync("report.json.gz");
+        await using (var gzip = new GZipStream(upload, CompressionLevel.Optimal, leaveOpen: true))
+        {
+            await JsonSerializer.SerializeAsync(gzip, report);
+        }
+
+        var file = await upload.CompleteAsync();
+
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var stored = await new DriverGridFSBucket(database, new DriverGridFSBucketOptions
+        {
+            BucketName = "bucket"
+        }).DownloadAsBytesAsync(file.Id);
+        await using var decompressed = new GZipStream(new MemoryStream(stored), CompressionMode.Decompress);
+        var read = await JsonSerializer.DeserializeAsync<Report>(decompressed);
+        file.Length.Should().BeGreaterThan(ChunkSize);
+        read.Should().BeEquivalentTo(report);
+    }
 
     [Test]
     public async Task Upload_AnyLength_DriverDownloadsTheFileByteIdentically([Values] UploadMethod method,
@@ -430,6 +460,8 @@ public class GridFSUploadIntegrationTests
                 break;
         }
     }
+
+    private sealed record Report(String Name, Int32[] Values);
 }
 
 /// <summary>
