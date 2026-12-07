@@ -352,6 +352,7 @@ services.AddMongo(...)
 - **Upload stream states:**
   - **Faulted.** Any failed driver call faults the stream, including a call that received the cancellation token and was cancelled while in flight. A faulted stream raises the original error without clean-up, accepts no further writes, and does nothing on dispose.
   - **Aborted.** A stream that is not faulted is aborted by `AbortAsync`, by an asynchronous dispose before completion, by a cancellation the package's own check sees before a driver call, or by an error from the source stream.
+  - **Completing.** Completion closes the stream to further writes. An error from the clock or result deserialization aborts the upload and attempts normal clean-up. Clean-up failures are logged and the original error is rethrown.
   - **Closed.** After `CompleteAsync`, `AbortAsync` or `DisposeAsync`, both `WriteAsync` and a second `CompleteAsync` throw: `InvalidOperationException`, or `ObjectDisposedException` after dispose.
 - **Clean-up.** An abort deletes by `files_id` with `$eq`, in the caller's session, when this upload inserted its first chunk and either the chunks index is confirmed unique and not partial, or this upload generated the ID. Older orphaned chunks with `n ≥ 1` under the same ID may be removed too, which is harmless. Otherwise the abort deletes nothing and logs a warning that orphans remain.
   - Outside a transaction, the clean-up uses its own non-cancelled token.

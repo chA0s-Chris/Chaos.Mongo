@@ -108,6 +108,9 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         ArgumentNullException.ThrowIfNull(filename);
         var capturedTransaction = transaction ?? GridFSTransactionState.Capture(session);
         var (chunkSizeBytes, metadata) = ValidateUploadOptions(options);
+        if (capturedTransaction.HasChanged(session))
+            throw new InvalidOperationException($"The session's transaction state changed while validating upload options for GridFS bucket '{BucketName}'.");
+
         EnsureAcknowledgedWriteConcern(session);
         cancellationToken.ThrowIfCancellationRequested();
 

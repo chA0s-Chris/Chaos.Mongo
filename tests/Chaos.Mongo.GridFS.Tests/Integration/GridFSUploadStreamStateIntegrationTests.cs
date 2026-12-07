@@ -111,6 +111,42 @@ public class GridFSUploadStreamStateIntegrationTests
     }
 
     [Test]
+    public async Task AbortAsync_FaultedUpload_ChecksTheBoundTransactionWithoutDeletingChunks([Values] Boolean endTransaction)
+    {
+        var databaseName = TestDatabases.NewName("GridFSFaultedAbort");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        IGridFSBucket<TestMetadata, ObjectId> bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var id = ObjectId.GenerateNewId();
+        await GridFSUploadTransactionIntegrationTests.InsertOrphanedChunkAsync(bucket, helper.Database, id);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        await using (var stream = await bucket.OpenUploadStreamAsync(id, "faulted.bin", session: session))
+        {
+            await stream.Invoking(s => s.WriteAsync(GridFSUploads.Content(16 * ChunkSize)).AsTask())
+                        .Should().ThrowAsync<MongoBulkWriteException>();
+            if (endTransaction)
+                await session.AbortTransactionAsync();
+            recorder.Clear();
+
+            if (endTransaction)
+            {
+                await stream.Invoking(s => s.AbortAsync()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state*changed*");
+            }
+            else
+            {
+                await stream.AbortAsync();
+            }
+        }
+
+        recorder.Commands.Should().BeEmpty();
+        if (!endTransaction)
+            await session.AbortTransactionAsync();
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(new BsonDocument("files_id", id))).Should().Be(1);
+    }
+
+    [Test]
     public async Task WriteAsync_CancelledWhileInFlight_FaultsTheStreamAndDisposeDeletesNothing()
     {
         var databaseName = TestDatabases.NewName("GridFSStreamInFlight");
@@ -233,6 +269,37 @@ public class GridFSUploadStreamStateIntegrationTests
         recorder.Commands.Should().NotContain(c => c.Name == "insert");
         await stream.Invoking(s => s.WriteAsync(new Byte[1]).AsTask()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*aborted*");
         (await database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
+    }
+
+    [Test]
+    public async Task CompleteAsync_ClockThrowsAfterAPartialChunk_AbortsAndRejectsFurtherWrites()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadClockFailure");
+        var recorder = new CommandRecorder();
+        var clock = new CallbackTimeProvider();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName,
+                                                                    gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(4)),
+                                                                    recorder, services => services.AddSingleton<TimeProvider>(clock));
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await using var stream = await bucket.OpenUploadStreamAsync("clock.bin");
+        await stream.WriteAsync(new Byte[2]);
+        var failure = new IOException("The upload clock failed.");
+        clock.Callback = () =>
+        {
+            clock.Callback = null;
+            throw failure;
+        };
+
+        (await stream.Invoking(s => s.CompleteAsync()).Should().ThrowAsync<IOException>()).Which.Should().BeSameAs(failure);
+
+        stream.CanWrite.Should().BeFalse();
+        await stream.Invoking(s => s.WriteAsync(new Byte[2]).AsTask()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*aborted*");
+        await stream.Invoking(s => s.CompleteAsync()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*aborted*");
+        recorder.For("insert", "bucket.chunks").Should().ContainSingle();
+        recorder.For("insert", "bucket.files").Should().BeEmpty();
+        AssertCleanUpCommand(recorder, new BsonObjectId(stream.Id));
+        await GridFSUploadTransactionIntegrationTests.AssertEmptyAsync(database);
     }
 
     [Test]

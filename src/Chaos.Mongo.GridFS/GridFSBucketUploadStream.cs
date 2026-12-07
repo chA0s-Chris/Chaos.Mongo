@@ -94,7 +94,10 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         switch (_state)
         {
             case UploadState.Faulted:
+                EnsureTransactionStateUnchanged();
                 return;
+            case UploadState.Completing:
+                throw new InvalidOperationException("The GridFS upload is already completing.");
             case UploadState.Aborted:
                 throw new InvalidOperationException("The GridFS upload is already aborted.");
             case UploadState.Completed:
@@ -111,29 +114,8 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     public override async Task<GridFSFile<TMetadata, TFileId>> CompleteAsync(CancellationToken cancellationToken = default)
     {
         EnsureWritable();
-        if (_bufferedBytes > 0)
-            await AddChunkAsync(cancellationToken).ConfigureAwait(false);
-
-        await FlushBatchAsync(cancellationToken).ConfigureAwait(false);
-        await AbortIfCancellationRequestedAsync(cancellationToken).ConfigureAwait(false);
-
-        var now = _bucket.Context.TimeProvider.GetUtcNow().UtcDateTime;
-        var document = new BsonDocument
-        {
-            { GridFSWireFormat.IdElement, _fileId },
-            { GridFSWireFormat.FileFilenameElement, _filename },
-            { GridFSWireFormat.FileLengthElement, new BsonInt64(_length) },
-            { GridFSWireFormat.FileChunkSizeElement, _chunkSizeBytes },
-            { GridFSWireFormat.FileUploadDateElement, new BsonDateTime(now) }
-        };
-        if (_metadata is not null)
-            document.Add(GridFSWireFormat.FileMetadataElement, _metadata);
-
-        var file = BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(document.ToBson());
-        // The clock and serializers run application code, which could end the transaction that holds the chunks; the files
-        // document would then be stored without them.
-        EnsureTransactionStateUnchanged();
-        await AbortIfCancellationRequestedAsync(cancellationToken).ConfigureAwait(false);
+        _state = UploadState.Completing;
+        var (document, file) = await PrepareCompletionAsync(cancellationToken).ConfigureAwait(false);
         try
         {
             if (_session is null)
@@ -272,7 +254,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     }
 
     /// <summary>
-    /// Aborts the upload after an error of the source or of the package's own checks. A failure of the clean-up is only
+    /// Aborts the upload after a source, pre-insert completion, or validation error. A failure of the clean-up is only
     /// logged and never replaces the original error.
     /// </summary>
     private async Task AbortAfterErrorAsync()
@@ -385,6 +367,8 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         ObjectDisposedException.ThrowIf(_disposed, this);
         switch (_state)
         {
+            case UploadState.Completing:
+                throw new InvalidOperationException("The GridFS upload is already completing.");
             case UploadState.Faulted:
                 throw new InvalidOperationException("The GridFS upload stream is faulted after a failed write and accepts no further writes.");
             case UploadState.Aborted:
@@ -435,6 +419,42 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
                            _fileId, _bucket.BucketName);
     }
 
+    private async Task<(BsonDocument Document, GridFSFile<TMetadata, TFileId> File)> PrepareCompletionAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            if (_bufferedBytes > 0)
+                await AddChunkAsync(cancellationToken).ConfigureAwait(false);
+
+            await FlushBatchAsync(cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+
+            var now = _bucket.Context.TimeProvider.GetUtcNow().UtcDateTime;
+            var document = new BsonDocument
+            {
+                { GridFSWireFormat.IdElement, _fileId },
+                { GridFSWireFormat.FileFilenameElement, _filename },
+                { GridFSWireFormat.FileLengthElement, new BsonInt64(_length) },
+                { GridFSWireFormat.FileChunkSizeElement, _chunkSizeBytes },
+                { GridFSWireFormat.FileUploadDateElement, new BsonDateTime(now) }
+            };
+            if (_metadata is not null)
+                document.Add(GridFSWireFormat.FileMetadataElement, _metadata);
+
+            var file = BsonSerializer.Deserialize<GridFSFile<TMetadata, TFileId>>(document.ToBson());
+            // The clock and serializers run application code, which could end the transaction that holds the chunks; the files
+            // document would then be stored without them.
+            EnsureTransactionStateUnchanged();
+            cancellationToken.ThrowIfCancellationRequested();
+            return (document, file);
+        }
+        catch when (_state == UploadState.Completing)
+        {
+            await AbortAfterErrorAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
     private void ReleaseBuffers()
     {
         _chunkBuffer = null;
@@ -446,6 +466,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     private enum UploadState
     {
         Open,
+        Completing,
         Faulted,
         Aborted,
         Completed

@@ -56,6 +56,10 @@ public abstract class GridFSUploadStream<TMetadata, TFileId> : Stream
     /// <summary>
     /// Writes the last chunk and the files document, and returns the stored file.
     /// </summary>
+    /// <remarks>
+    /// Completion closes the stream to further writes. An error from the clock or result deserialization aborts the upload
+    /// and attempts safe clean-up of its chunks. Clean-up failures are logged and the original error is rethrown.
+    /// </remarks>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The stored file.</returns>
     /// <exception cref="InvalidOperationException">

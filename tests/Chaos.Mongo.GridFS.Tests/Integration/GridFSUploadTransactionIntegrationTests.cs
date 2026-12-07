@@ -47,13 +47,26 @@ public class GridFSUploadTransactionIntegrationTests
             writes.Should().OnlyContain(c => c.Command.Contains("txnNumber"));
     }
 
-    [TestCase(UploadMethod.Bytes)]
-    [TestCase(UploadMethod.OpenStream)]
-    public async Task Upload_MetadataSerializationAbortsTheTransaction_SendsNoWrites(UploadMethod method)
+    [TestCase(UploadMethod.Bytes, false)]
+    [TestCase(UploadMethod.Bytes, true)]
+    [TestCase(UploadMethod.OpenStream, false)]
+    [TestCase(UploadMethod.OpenStream, true)]
+    public async Task Upload_MetadataSerializationAbortsTheTransaction_ReportsTheTransactionChangeAndSendsNoWrites(UploadMethod method,
+                                                                                                                   Boolean unacknowledged)
     {
         var databaseName = TestDatabases.NewName("GridFSUploadMetadataAborts");
         var recorder = new CommandRecorder();
-        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder);
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString,
+                                                                    databaseName,
+                                                                    gridFS =>
+                                                                    {
+                                                                        if (unacknowledged)
+                                                                        {
+                                                                            gridFS.WithBucket<SingleSerializationMetadata>("bucket",
+                                                                                bucket => bucket.WithWriteConcern(WriteConcern.Unacknowledged));
+                                                                        }
+                                                                    },
+                                                                    recorder);
         var helper = serviceProvider.GetRequiredService<IMongoHelper>();
         var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<SingleSerializationMetadata>("bucket");
         await CreateCollectionsAsync(helper.Database);
