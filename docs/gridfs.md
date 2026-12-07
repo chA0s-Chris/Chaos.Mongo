@@ -322,7 +322,10 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
     the original active transaction and rethrows. That transaction stays usable.
   - If application code ends or replaces that transaction, the replace stops before the destructive phase. When it
     has written chunks, it logs the staging ID. Chunks committed by that transaction remain as orphans. A newer
-    transaction stays under the caller's control.
+    transaction stays under the caller's control. On buckets with `Guid` or string file IDs, the logged staging ID is
+    still a BSON `ObjectId`. To recover those chunks, first verify that the old transaction has ended, no files
+    document has that ID, and no writer is using it. Then delete only the raw chunks whose `files_id` exactly equals
+    the logged BSON `ObjectId`.
   - A failed driver call skips clean-up because the server has already aborted the transaction or its state is unknown.
     Its error reaches the caller unchanged when the source needs no rewind or the rewind succeeds.
 - **Destructive phase.** The old chunks are deleted, the temporary chunks are moved to the file's ID with one update
@@ -409,7 +412,8 @@ entry for the bucket. It never runs before reads, renames or deletes.
 - With automatic creation on, it creates missing indexes on an empty files collection, as read from the primary with
   the local read concern. On a populated collection it creates them only for registered buckets, because registering a
   bucket is a deliberate choice; unregistered buckets get a logged warning instead.
-- With automatic creation off, it only lists the indexes.
+- With automatic creation off, the check is read-only. When it verifies index readiness with a hint, it can also
+  issue a `find` against the chunks collection.
 
 It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` is `false`, its default.
 
@@ -426,8 +430,9 @@ It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` 
 
 ### Permissions
 
-Checking indexes needs read access. Creating them needs the `createIndex` action. With an application role that lacks
-it, create the indexes before deployment and turn automatic index creation off.
+Checking indexes needs `listIndexes` access. Standalone servers, Stable API strict mode, and the `local` database can
+also require `find` access on the chunks collection for the readiness hint. Creating indexes needs the `createIndex`
+action. With an application role that lacks it, create the indexes before deployment and turn automatic index creation off.
 
 ### Operational Boundaries
 
