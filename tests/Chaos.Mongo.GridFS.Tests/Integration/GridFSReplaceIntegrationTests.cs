@@ -5,6 +5,7 @@ namespace Chaos.Mongo.GridFS.Tests.Integration;
 using Chaos.Mongo.TestSupport;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Time.Testing;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
@@ -844,6 +845,115 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task Replace_MetadataSerializationStartsAnotherTransaction_SendsNoCommandsAndLeavesItUsable([Values] ReplaceMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceMetadataTxn");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<SingleSerializationMetadata>("bucket");
+        await bucket.EnsureIndexesAsync();
+        var oldContent = new Byte[] { 1 };
+        var original = await bucket.UploadFromBytesAsync("metadata.bin", oldContent);
+        await helper.Database.CreateCollectionAsync("other");
+        var other = helper.Database.GetCollection<BsonDocument>("other");
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var metadata = new SingleSerializationMetadata("replacement")
+        {
+            // The serializer runs within the replace call, before this session is disposed.
+            // ReSharper disable AccessToDisposedClosure
+            OnSerialize = () =>
+            {
+                session.AbortTransaction();
+                session.StartTransaction();
+            }
+            // ReSharper restore AccessToDisposedClosure
+        };
+        var options = new GridFSUploadOptions<SingleSerializationMetadata>
+        {
+            Metadata = metadata
+        };
+        recorder.Clear();
+
+        var act = session.Invoking(async s =>
+        {
+            await using var source = new MemoryStream(new Byte[] { 2 });
+            await Replace(bucket, method, s, original.Id, source, options);
+        });
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction ended or changed*");
+        recorder.Commands.Should().BeEmpty();
+        session.IsInTransaction.Should().BeTrue();
+        await other.InsertOneAsync(session, new BsonDocument("_id", 1));
+        await session.CommitTransactionAsync();
+        (await other.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+        (await bucket.DownloadAsBytesAsync(original.Id)).Should().Equal(oldContent);
+    }
+
+    [Test]
+    public async Task Replace_ResultDeserializationEndsTheTransaction_SendsNoDestructiveWrites([Values] ReplaceMethod method, [Values] Boolean commitStaging)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceResultTxn");
+        var recorder = new CommandRecorder();
+        var logger = new RecordingLogger<GridFSBucketProvider>();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder,
+                                                                    configureServices: services => services.AddSingleton<ILogger<GridFSBucketProvider>>(logger));
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<ReplaceMetadataReadCallback>("bucket");
+        await bucket.EnsureIndexesAsync();
+        var oldContent = new Byte[] { 1 };
+        var original = await bucket.UploadFromBytesAsync("metadata.bin", oldContent);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var options = new GridFSUploadOptions<ReplaceMetadataReadCallback>
+        {
+            Metadata = new ReplaceMetadataReadCallback()
+        };
+        var deserializations = 0;
+        ReplaceMetadataReadCallbackSerializer.Callback.Value = () =>
+        {
+            // The first deserialization validates the type before staging. The second builds the final result.
+            if (++deserializations != 2)
+                return;
+
+            // ReSharper disable AccessToDisposedClosure
+            if (commitStaging)
+                session.CommitTransaction();
+            else
+                session.AbortTransaction();
+            // ReSharper restore AccessToDisposedClosure
+        };
+        recorder.Clear();
+
+        try
+        {
+            var act = session.Invoking(async s =>
+            {
+                await using var source = new MemoryStream(new Byte[] { 2 });
+                await Replace(bucket, method, s, original.Id, source, options);
+            });
+
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction ended or changed*");
+        }
+        finally
+        {
+            ReplaceMetadataReadCallbackSerializer.Callback.Value = null;
+        }
+
+        deserializations.Should().Be(2);
+        session.IsInTransaction.Should().BeFalse();
+        var stagedInsert = recorder.For("insert", "bucket.chunks").Should().ContainSingle().Subject;
+        var stagingId = stagedInsert.Command["documents"][0]["files_id"].AsObjectId;
+        recorder.Commands.Should().NotContain(command => command.Name == "delete" || command.Name == "update" || command.Name == "findAndModify");
+        logger.Entries.Should().ContainSingle(entry => entry.Message.Contains("changed after writing staged chunks") &&
+                                                       entry.Message.Contains(stagingId.ToString()));
+        (await helper.Database.GetCollection<BsonDocument>("bucket.chunks")
+                     .CountDocumentsAsync(new BsonDocument("files_id", stagingId))).Should().Be(commitStaging ? 1 : 0);
+        (await bucket.DownloadAsBytesAsync(original.Id)).Should().Equal(oldContent);
+    }
+
+    [Test]
     public async Task Replace_MetadataThatWouldSerializeDifferentlyAgain_StoresTheValidatedDocument([Values] ReplaceMethod method)
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceMetadataSnapshot");
@@ -990,4 +1100,22 @@ public sealed class GridFSCallbackIdSerializer : SerializerBase<GridFSCallbackId
         value.OnSerialize?.Invoke();
         context.Writer.WriteString(value.Value);
     }
+}
+
+[BsonSerializer(typeof(ReplaceMetadataReadCallbackSerializer))]
+public sealed class ReplaceMetadataReadCallback;
+
+public sealed class ReplaceMetadataReadCallbackSerializer : SerializerBase<ReplaceMetadataReadCallback>
+{
+    public static AsyncLocal<Action?> Callback { get; } = new();
+
+    public override ReplaceMetadataReadCallback Deserialize(BsonDeserializationContext context, BsonDeserializationArgs args)
+    {
+        _ = BsonDocumentSerializer.Instance.Deserialize(context);
+        Callback.Value?.Invoke();
+        return new ReplaceMetadataReadCallback();
+    }
+
+    public override void Serialize(BsonSerializationContext context, BsonSerializationArgs args, ReplaceMetadataReadCallback value)
+        => BsonDocumentSerializer.Instance.Serialize(context, new BsonDocument());
 }
