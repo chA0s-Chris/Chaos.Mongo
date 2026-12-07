@@ -430,9 +430,10 @@ It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` 
 
 ### Permissions
 
-Checking indexes needs `listIndexes` access. Standalone servers, Stable API strict mode, and the `local` database can
-also require `find` access on the chunks collection for the readiness hint. Creating indexes needs the `createIndex`
-action. With an application role that lacks it, create the indexes before deployment and turn automatic index creation off.
+Checking indexes needs `listIndexes` access. Standalone servers, sharded and load-balanced deployments, Stable API
+strict mode, and the `local` database can also require `find` access on the chunks collection for the readiness hint.
+Creating indexes needs the `createIndex` action. With an application role that lacks it, create the indexes before
+deployment and turn automatic index creation off.
 
 ### Operational Boundaries
 
@@ -443,9 +444,10 @@ action. With an application role that lacks it, create the indexes before deploy
   example by a migration or an administrator, takes effect in a running process only after that process calls
   `EnsureIndexesAsync` or `DropAsync`, or restarts; until then it rejects uploads with a caller-supplied ID.
 - A caller-supplied ID requires a committed, non-partial unique chunks index. A check that encounters a matching build
-  in progress rechecks on the next use. On standalone servers, with Stable API strict mode, and in the `local` database,
-  GridFS verifies readiness with a query hint. Caller-supplied IDs on those paths require a visible matching unique index
-  because a hidden index cannot be hinted.
+  in progress rechecks on the next use. On standalone servers, sharded and load-balanced deployments, with Stable API
+  strict mode, and in the `local` database, GridFS lists indexes with the driver's managed cursor and verifies readiness
+  with a query hint. Caller-supplied IDs on those paths require a visible matching unique index because a hidden index
+  cannot be hinted.
 - The package's queries use the simple collation. An existing index with matching keys but another collation, for
   example one that took a case-insensitive default collation of its collection, still counts as present, and the
   index check logs a warning. Such an index cannot serve queries on string file names or IDs, so downloads by name and
@@ -454,13 +456,15 @@ action. With an application role that lacks it, create the indexes before deploy
 
 ## Clean-up and Cancellation
 
-An upload stream is open until it completes or ends in one of two ways:
+An upload stream stops accepting writes when `CompleteAsync` starts. It closes when completion succeeds or ends
+in one of two ways:
 
 - **Faulted.** Any failed driver call faults the stream, including a call that received the cancellation token and
   was cancelled while in flight. A faulted stream raises the original error without clean-up, accepts no further
   writes, and does nothing on dispose. Its chunks may remain as orphans.
 - **Aborted.** A stream that is not faulted is aborted by `AbortAsync`, by `DisposeAsync` before completion, by a
-  cancellation the package sees before a driver call, or by an error from the source stream.
+  cancellation the package sees before a driver call, by an error from the source stream, or by a clock or result
+  deserialization error during completion.
 
 An abort deletes the chunks of this upload, in the caller's session, when it inserted its first chunk and either the
 chunks index is confirmed unique and not partial, or this upload generated the ID. Older orphaned chunks under the
@@ -469,7 +473,7 @@ remain; remove them with [`DeleteOrphanedChunksAsync`](#orphaned-chunks).
 
 - Outside a transaction, the clean-up uses its own token, so a cancelled upload still cleans up.
 - `AbortAsync` raises clean-up failures; `DisposeAsync` only logs them.
-- A clean-up failure never replaces the source stream's error.
+- A clean-up failure is logged and preserves the original error from the source, clock or result deserialization.
 
 `UploadFromBytesAsync` and `UploadFromStreamAsync` follow the same rules internally.
 
