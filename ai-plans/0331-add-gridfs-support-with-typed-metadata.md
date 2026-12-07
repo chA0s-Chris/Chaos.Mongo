@@ -381,10 +381,10 @@ services.AddMongo(...)
   - It runs without the caller's session, because `listIndexes` is not allowed in a multi-document transaction.
   - It decides whether the files collection is empty by reading from the primary.
   - With automatic creation on, it creates missing indexes on empty collections. On populated collections, it creates them only for registered buckets, because registering a bucket is a deliberate choice; unregistered buckets get a warning instead.
-  - With automatic creation off, it only lists the indexes.
+  - With automatic creation off, the check is read-only. On hint-based paths it can also read from the chunks collection to verify readiness.
   - It also applies to registered buckets when `MongoOptions.RunConfiguratorsOnStartup` is `false`, which is its default.
 - **Explicit creation.** `EnsureIndexesAsync` and the configurator create missing indexes regardless of documents.
-- **Permissions.** Listing indexes needs read access. Creating them needs `createIndex`.
+- **Permissions.** Checking indexes requires `listIndexes` and may require `find` on the chunks collection for the readiness hint. Creating indexes needs `createIndex`.
 - **Collections created during a transaction.** If the check creates the collections after the caller's transaction has started, a write or the commit may fail with an error labelled `TransientTransactionError`. On 7.0, 8.0 and 9.0 the commit fails with `WriteConflict` (code 112), and `ExecuteInTransactionAsync` retries it. If the Layer 3 test fails because a server does not label that error as transient, stop and refine the plan instead of working around it.
 - **Waiting on the caller's transaction.** If the caller's transaction has already touched an *existing* files collection, `createIndexes` outside the session waits for that transaction to end. Inside a transaction, index creation therefore sends `maxTimeMS: 5000`. The resulting `MaxTimeMSExpired` (code 50) becomes an `InvalidOperationException` saying that the bucket's indexes must exist before a transaction uses it. A collection that does not exist yet takes the path above instead.
 - **Operational boundaries.**

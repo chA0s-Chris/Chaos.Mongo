@@ -114,6 +114,66 @@ public class GridFSLazyIndexesIntegrationTests
     }
 
     [Test]
+    public async Task Upload_HiddenChunksIndexWithStrictApi_ReusesTheCacheUntilExplicitRefresh()
+    {
+        var databaseName = TestDatabases.NewName("GridFSHiddenLazyCache");
+        await using var serviceProvider = CreateServices(databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        await database.GetCollection<BsonDocument>("bucket.chunks").Indexes.CreateOneAsync(
+            new CreateIndexModel<BsonDocument>(new BsonDocument
+            {
+                { "files_id", 1 },
+                { "n", 1 }
+            }, new CreateIndexOptions
+            {
+                Name = "hidden_unique",
+                Unique = true,
+                Hidden = true
+            }));
+
+        var recorder = new CommandRecorder();
+        var strictSettings = MongoClientSettings.FromConnectionString(_connectionString);
+        strictSettings.ServerApi = new ServerApi(ServerApiVersion.V1, strict: true);
+        recorder.Attach(strictSettings);
+        using var strictClient = new MongoClient(strictSettings);
+        var logger = new RecordingLogger<GridFSBucketProvider>();
+        var options = new GridFSOptions
+        {
+            AutomaticIndexCreation = false
+        };
+        var bucketOptions = new GridFSBucketOptions
+        {
+            BucketName = "bucket"
+        };
+        var bucket = new GridFSBucket<TestMetadata>(new GridFSBucketContext(bucketOptions, options, strictClient.GetDatabase(databaseName),
+                                                                            new GridFSIndexCache(), TimeProvider.System, logger));
+
+        await bucket.UploadFromBytesAsync("a.bin", new Byte[1]);
+        await bucket.UploadFromBytesAsync("b.bin", new Byte[1]);
+
+        recorder.For("listIndexes", "bucket.files").Should().ContainSingle();
+        recorder.For("listIndexes", "bucket.chunks").Should().ContainSingle();
+
+        await database.RunCommandAsync<BsonDocument>(new BsonDocument
+        {
+            { "collMod", "bucket.chunks" },
+            {
+                "index", new BsonDocument
+                {
+                    { "name", "hidden_unique" },
+                    { "hidden", false }
+                }
+            }
+        });
+        var id = ObjectId.GenerateNewId();
+        await bucket.Invoking(b => b.UploadFromBytesAsync(id, "c.bin", new Byte[1]))
+                    .Should().ThrowAsync<InvalidOperationException>().WithMessage("*no confirmed non-partial unique index*");
+
+        await bucket.EnsureIndexesAsync();
+        (await bucket.UploadFromBytesAsync(id, "c.bin", new Byte[1])).Id.Should().Be(id);
+    }
+
+    [Test]
     public async Task Upload_NewServiceProvider_ChecksTheIndexesAgain()
     {
         var databaseName = TestDatabases.NewName("GridFSLazyPerProvider");
