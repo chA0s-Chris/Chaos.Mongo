@@ -391,7 +391,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
             throw new InvalidOperationException(
                 $"GridFS bucket '{_bucket.BucketName}' has no confirmed non-partial unique index on {{ files_id: 1, n: 1 }}. " +
                 "Establish a committed index of that kind and call EnsureIndexesAsync to refresh the index cache, or upload with a generated ID. " +
-                "The index must be visible on standalone servers, with Stable API strict mode, and in the local database.");
+                "The index must be visible on standalone servers and sharded or load-balanced deployments, with Stable API strict mode, or in the local database.");
         }
 
         if (fileExists)
