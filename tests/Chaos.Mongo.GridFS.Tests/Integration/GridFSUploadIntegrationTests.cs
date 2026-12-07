@@ -539,10 +539,15 @@ public sealed class ScalarMetadataSerializer : SerializerBase<ScalarMetadata>
 }
 
 [BsonSerializer(typeof(SingleSerializationMetadataSerializer))]
-public sealed class SingleSerializationMetadata(String value)
+public sealed class SingleSerializationMetadata
 {
+    public SingleSerializationMetadata(String value) => Value = value;
+
+    public Action? OnSerialize { get; set; }
+
     public Int32 SerializationCount { get; set; }
-    public String Value { get; set; } = value;
+
+    public String Value { get; set; }
 }
 
 public sealed class SingleSerializationMetadataSerializer : SerializerBase<SingleSerializationMetadata>
@@ -557,6 +562,7 @@ public sealed class SingleSerializationMetadataSerializer : SerializerBase<Singl
 
     public override void Serialize(BsonSerializationContext context, BsonSerializationArgs args, SingleSerializationMetadata value)
     {
+        value.OnSerialize?.Invoke();
         if (value.SerializationCount++ == 0)
             BsonDocumentSerializer.Instance.Serialize(context, new BsonDocument("value", value.Value));
         else

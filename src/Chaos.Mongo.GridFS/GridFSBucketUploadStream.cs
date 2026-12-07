@@ -47,13 +47,15 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     {
         _bucket = bucket;
         _fileId = bucket.CaptureFileId(id);
+        _session = session;
+        _transactionState = transactionState;
+        EnsureTransactionStateUnchanged();
+
         _chunks = bucket.Chunks.Database.GetCollection<BsonDocument>(bucket.Chunks.CollectionNamespace.CollectionName, bucket.Chunks.Settings);
         _idGenerated = idGenerated;
         _filename = filename;
         _metadata = metadata;
         _chunkSizeBytes = chunkSizeBytes;
-        _session = session;
-        _transactionState = transactionState;
         _logger = bucket.Context.Logger;
     }
 

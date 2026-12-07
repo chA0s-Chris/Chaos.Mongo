@@ -47,6 +47,46 @@ public class GridFSUploadTransactionIntegrationTests
             writes.Should().OnlyContain(c => c.Command.Contains("txnNumber"));
     }
 
+    [TestCase(UploadMethod.Bytes)]
+    [TestCase(UploadMethod.OpenStream)]
+    public async Task Upload_MetadataSerializationAbortsTheTransaction_SendsNoWrites(UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadMetadataAborts");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<SingleSerializationMetadata>("bucket");
+        await CreateCollectionsAsync(helper.Database);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var metadata = new SingleSerializationMetadata("metadata")
+        {
+            // The serializer runs within the upload call, before this session is disposed.
+            // ReSharper disable once AccessToDisposedClosure
+            OnSerialize = () => session.AbortTransaction()
+        };
+        var options = new GridFSUploadOptions<SingleSerializationMetadata>
+        {
+            Metadata = metadata
+        };
+        recorder.Clear();
+
+        var act = session.Invoking(async s =>
+        {
+            if (method == UploadMethod.Bytes)
+                await bucket.UploadFromBytesAsync("a.bin", new Byte[1], options, s);
+            else
+            {
+                await using var stream = await bucket.OpenUploadStreamAsync("a.bin", options, s);
+            }
+        });
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state*changed*");
+        session.IsInTransaction.Should().BeFalse();
+        recorder.Commands.Should().BeEmpty();
+        await AssertEmptyAsync(helper.Database);
+    }
+
     [Test]
     public async Task CompleteAsync_ClockThatAbortsTheTransaction_ThrowsAndStoresNothing()
     {

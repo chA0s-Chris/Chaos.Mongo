@@ -106,6 +106,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             throw new ArgumentNullException(nameof(id));
 
         ArgumentNullException.ThrowIfNull(filename);
+        var capturedTransaction = transaction ?? GridFSTransactionState.Capture(session);
         var (chunkSizeBytes, metadata) = ValidateUploadOptions(options);
         EnsureAcknowledgedWriteConcern(session);
         cancellationToken.ThrowIfCancellationRequested();
@@ -117,7 +118,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                                 metadata,
                                                                                 chunkSizeBytes,
                                                                                 session,
-                                                                                transaction ?? GridFSTransactionState.Capture(session)));
+                                                                                capturedTransaction));
     }
 
     /// <summary>
