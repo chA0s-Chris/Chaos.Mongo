@@ -41,7 +41,10 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="GridFSFileNotFoundException">
     /// No file has the ID. No chunk is deleted, because chunks without a files document may belong to an upload in progress.
     /// </exception>
-    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session's transaction state changed before a command could use it, or the bucket's write concern is
+    /// unacknowledged outside a transaction.
+    /// </exception>
     /// <remarks>
     /// Outside a transaction, a failure after the files document was deleted leaves orphaned chunks, which
     /// <see cref="DeleteOrphanedChunksAsync"/> removes. Deletes and the reuse of the same ID must be serialized by the
@@ -58,7 +61,10 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The number of chunks deleted; <c>0</c> when a files document with the ID exists.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
-    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session's transaction state changed before a command could use it, or the bucket's write concern is
+    /// unacknowledged outside a transaction.
+    /// </exception>
     /// <remarks>
     /// The files document is looked up on the primary, or through the transaction's view inside one. This is unsafe
     /// while an upload with the same ID is running, because that upload's chunks have no files document yet.
@@ -270,7 +276,10 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <returns>A task that completes when the file is renamed.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="newFilename"/> is <c>null</c>.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
-    /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <exception cref="InvalidOperationException">
+    /// The session's transaction state changed before a command could use it, or the bucket's write concern is
+    /// unacknowledged outside a transaction.
+    /// </exception>
     Task RenameAsync(TFileId id, String newFilename, IClientSessionHandle? session = null, CancellationToken cancellationToken = default);
 
     /// <summary>

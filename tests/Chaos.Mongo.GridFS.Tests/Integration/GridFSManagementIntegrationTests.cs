@@ -6,6 +6,7 @@ using Chaos.Mongo.TestSupport;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Bson;
+using MongoDB.Bson.Serialization.Attributes;
 using MongoDB.Driver;
 using NUnit.Framework;
 
@@ -416,6 +417,56 @@ public class GridFSManagementIntegrationTests
         (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
     }
 
+    [TestCase(ManagementOperation.Delete)]
+    [TestCase(ManagementOperation.Rename)]
+    [TestCase(ManagementOperation.DeleteOrphanedChunks)]
+    public async Task ManagementOperation_IdSerializationEndsTheTransaction_SendsNoCommands(ManagementOperation operation)
+    {
+        var databaseName = TestDatabases.NewName("GridFSManageIdAbort");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, ManagementCallbackId>("bucket");
+        var originalId = new ManagementCallbackId
+        {
+            Value = "id"
+        };
+        await bucket.UploadFromBytesAsync(originalId, "original.bin", new Byte[] { 1 });
+        var files = helper.Database.GetCollection<BsonDocument>("bucket.files");
+        var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+        if (operation == ManagementOperation.DeleteOrphanedChunks)
+            await files.DeleteOneAsync(FilterDefinition<BsonDocument>.Empty);
+
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        var id = new ManagementCallbackId
+        {
+            Value = originalId.Value,
+            // The serializer invokes this getter within the operation, before the session is disposed.
+            // ReSharper disable once AccessToDisposedClosure
+            OnSerialize = () => session.AbortTransaction()
+        };
+        recorder.Clear();
+
+        var act = session.Invoking(s => operation switch
+        {
+            ManagementOperation.Delete => bucket.DeleteAsync(id, s),
+            ManagementOperation.Rename => bucket.RenameAsync(id, "changed.bin", s),
+            _ => bucket.DeleteOrphanedChunksAsync(id, s)
+        });
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state*changed*");
+        session.IsInTransaction.Should().BeFalse();
+        recorder.Commands.Should().BeEmpty();
+        (await chunks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+        if (operation != ManagementOperation.DeleteOrphanedChunks)
+        {
+            (await bucket.DownloadAsBytesAsync(originalId)).Should().Equal(1);
+            var file = await files.Find(FilterDefinition<BsonDocument>.Empty).SingleAsync();
+            file["filename"].AsString.Should().Be("original.bin");
+        }
+    }
+
     private static Task<Int64> ChunkCountAsync(IMongoDatabase database, ObjectId id)
         => database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(new BsonDocument("files_id", id));
 
@@ -426,4 +477,23 @@ public class GridFSManagementIntegrationTests
     private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null)
         => GridFSTestServices.Create(_connectionString, databaseName,
                                      gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder);
+}
+
+public sealed class ManagementCallbackId
+{
+    private String _value = String.Empty;
+
+    [BsonIgnore]
+    public Action? OnSerialize { get; init; }
+
+    public String Value
+    {
+        get
+        {
+            OnSerialize?.Invoke();
+            return _value;
+        }
+
+        init => _value = value;
+    }
 }

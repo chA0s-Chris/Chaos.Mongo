@@ -20,9 +20,16 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         return result.DeletedCount;
     }
 
+    private void EnsureManagementTransactionUnchanged(GridFSTransactionState transaction, IClientSessionHandle? session)
+    {
+        if (transaction.HasChanged(session))
+            throw new InvalidOperationException($"The session's transaction state changed during the GridFS management operation for bucket '{BucketName}'.");
+    }
+
     public async Task DeleteAsync(TFileId id, IClientSessionHandle? session = null, CancellationToken cancellationToken = default)
     {
         ThrowIfNull(id);
+        var transaction = GridFSTransactionState.Capture(session);
         EnsureAcknowledgedWriteConcern(session);
 
         // The files document goes first: without it, the chunks could belong to an upload in progress.
@@ -31,6 +38,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             Collation = Collation.Simple
         };
         var capturedId = CaptureFileId(id);
+        EnsureManagementTransactionUnchanged(transaction, session);
         var filesFilter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, capturedId);
         var result = session is null
             ? await FilesRaw.DeleteOneAsync(filesFilter, options, cancellationToken).ConfigureAwait(false)
@@ -38,17 +46,21 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         if (result.DeletedCount == 0)
             throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {capturedId}.");
 
+        EnsureManagementTransactionUnchanged(transaction, session);
         await DeleteChunksAsync(capturedId, session, cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<Int64> DeleteOrphanedChunksAsync(TFileId id, IClientSessionHandle? session = null, CancellationToken cancellationToken = default)
     {
         ThrowIfNull(id);
+        var transaction = GridFSTransactionState.Capture(session);
         EnsureAcknowledgedWriteConcern(session);
         var capturedId = CaptureFileId(id);
+        EnsureManagementTransactionUnchanged(transaction, session);
         if (await FileExistsBySerializedIdAsync(capturedId, session, cancellationToken).ConfigureAwait(false))
             return 0;
 
+        EnsureManagementTransactionUnchanged(transaction, session);
         return await DeleteChunksAsync(capturedId, session, cancellationToken).ConfigureAwait(false);
     }
 
@@ -88,9 +100,12 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     {
         ThrowIfNull(id);
         ArgumentNullException.ThrowIfNull(newFilename);
+        var transaction = GridFSTransactionState.Capture(session);
         EnsureAcknowledgedWriteConcern(session);
 
-        var filter = CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id);
+        var capturedId = CaptureFileId(id);
+        EnsureManagementTransactionUnchanged(transaction, session);
+        var filter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, capturedId);
         var update = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.FileFilenameElement, newFilename));
         var options = new UpdateOptions
         {
@@ -100,6 +115,6 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             ? await FilesRaw.UpdateOneAsync(filter, update, options, cancellationToken).ConfigureAwait(false)
             : await FilesRaw.UpdateOneAsync(session, filter, update, options, cancellationToken).ConfigureAwait(false);
         if (result.MatchedCount == 0)
-            throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
+            throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {capturedId}.");
     }
 }
