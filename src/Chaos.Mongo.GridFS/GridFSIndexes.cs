@@ -5,6 +5,7 @@ namespace Chaos.Mongo.GridFS;
 using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using MongoDB.Driver.Core.Clusters;
 using MongoDB.Driver.Core.Servers;
 
 /// <summary>
@@ -20,6 +21,7 @@ internal sealed class GridFSIndexes
 {
     private const Int32 BadValueErrorCode = 2;
     private static readonly String[] ChunksIndexKeys = [GridFSWireFormat.ChunkFilesIdElement, GridFSWireFormat.ChunkNumberElement];
+    private static readonly TimeSpan CursorCleanupTimeout = TimeSpan.FromSeconds(5);
     private static readonly String[] FilesIndexKeys = [GridFSWireFormat.FileFilenameElement, GridFSWireFormat.FileUploadDateElement];
     private const String HiddenOnHintPathElement = "gridFSHiddenOnHintPath";
     private const Int32 NamespaceNotFoundErrorCode = 26;
@@ -59,6 +61,83 @@ internal sealed class GridFSIndexes
         var state = await CheckAsync(true, cancellationToken).ConfigureAwait(false);
         _cache.TryRecord(_databaseName, _bucketName, generation, state);
         return state;
+    }
+
+    // The managed list cursor routes getMore to its original router or connection. The raw build UUID path uses the
+    // primary and is restricted to deployments where it does not need to pin a router or load-balanced connection.
+    internal static Boolean NeedsReadinessHint(ClusterType clusterType, Boolean isStandalone, Boolean isStrict, String databaseName)
+        => clusterType is ClusterType.Sharded or ClusterType.LoadBalanced
+           || isStandalone
+           || isStrict
+           || String.Equals(databaseName, "local", StringComparison.Ordinal);
+
+    internal static async Task<List<BsonDocument>> ReadChunkIndexCursorAsync(BsonDocument cursor,
+                                                                             String collectionName,
+                                                                             Func<BsonDocument, CancellationToken, Task<BsonDocument>> runCommand,
+                                                                             ILogger logger,
+                                                                             CancellationToken cancellationToken)
+    {
+        var cursorId = cursor["id"].AsInt64;
+        var indexes = new List<BsonDocument>();
+        try
+        {
+            var batchName = "firstBatch";
+            while (true)
+            {
+                foreach (var item in cursor[batchName].AsBsonArray)
+                {
+                    var index = item.AsBsonDocument;
+                    if (index.Contains("buildUUID"))
+                        index = index["spec"].AsBsonDocument.Add(UnconfirmedIndexElement, true);
+
+                    indexes.Add(index);
+                }
+
+                if (cursorId == 0)
+                    return indexes;
+
+                var getMore = new BsonDocument
+                {
+                    { "getMore", cursorId },
+                    { "collection", collectionName }
+                };
+                var response = await runCommand(getMore, cancellationToken).ConfigureAwait(false);
+                cursor = response["cursor"].AsBsonDocument;
+                cursorId = cursor["id"].AsInt64;
+                batchName = "nextBatch";
+            }
+        }
+        finally
+        {
+            if (cursorId != 0)
+                await CloseIndexCursorAsync(cursorId, collectionName, runCommand, logger).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task CloseIndexCursorAsync(Int64 cursorId,
+                                                    String collectionName,
+                                                    Func<BsonDocument, CancellationToken, Task<BsonDocument>> runCommand,
+                                                    ILogger logger)
+    {
+        using var cleanup = new CancellationTokenSource(CursorCleanupTimeout);
+        var command = new BsonDocument
+        {
+            { "killCursors", collectionName },
+            {
+                "cursors", new BsonArray
+                {
+                    cursorId
+                }
+            }
+        };
+        try
+        {
+            await runCommand(command, cleanup.Token).ConfigureAwait(false);
+        }
+        catch (Exception exception)
+        {
+            logger.LogWarning(exception, "Closing the GridFS index cursor {CursorId} for {CollectionName} failed.", cursorId, collectionName);
+        }
     }
 
     /// <summary>
@@ -168,10 +247,11 @@ internal sealed class GridFSIndexes
     private async Task<List<BsonDocument>> ListChunksIndexesAsync(CancellationToken cancellationToken)
     {
         var database = _chunks.Database;
-        // Single-phase builds on standalone servers and in the local database have no build UUID.
-        if (database.Client.Settings.ServerApi is { Strict: true }
-            || database.Client.Cluster.Description.Servers.Any(server => server.Type == ServerType.Standalone)
-            || String.Equals(_databaseName, "local", StringComparison.Ordinal))
+        var cluster = database.Client.Cluster.Description;
+        if (NeedsReadinessHint(cluster.Type,
+                               cluster.Servers.Any(server => server.Type == ServerType.Standalone),
+                               database.Client.Settings.ServerApi is { Strict: true },
+                               _databaseName))
             return await ListChunksIndexesWithHintsAsync(cancellationToken).ConfigureAwait(false);
 
         var collectionName = _chunks.CollectionNamespace.CollectionName;
@@ -184,45 +264,24 @@ internal sealed class GridFSIndexes
         BsonDocument response;
         try
         {
-            response = await database.RunCommandAsync<BsonDocument>(session, list, ReadPreference.Primary, cancellationToken).ConfigureAwait(false);
+            response = await RunCommandAsync(list, cancellationToken).ConfigureAwait(false);
         }
         catch (MongoCommandException exception) when (exception.Code == NamespaceNotFoundErrorCode)
         {
             return [];
         }
 
-        var cursor = response["cursor"].AsBsonDocument;
-        var indexes = new List<BsonDocument>();
-        var batch = cursor["firstBatch"].AsBsonArray;
-        while (true)
-        {
-            foreach (var item in batch)
-            {
-                var index = item.AsBsonDocument;
-                if (index.Contains("buildUUID"))
-                    index = index["spec"].AsBsonDocument.Add(UnconfirmedIndexElement, true);
+        return await ReadChunkIndexCursorAsync(response["cursor"].AsBsonDocument, collectionName, RunCommandAsync, _logger, cancellationToken)
+            .ConfigureAwait(false);
 
-                indexes.Add(index);
-            }
-
-            var cursorId = cursor["id"].AsInt64;
-            if (cursorId == 0)
-                return indexes;
-
-            var getMore = new BsonDocument
-            {
-                { "getMore", cursorId },
-                { "collection", collectionName }
-            };
-            response = await database.RunCommandAsync<BsonDocument>(session, getMore, ReadPreference.Primary, cancellationToken).ConfigureAwait(false);
-            cursor = response["cursor"].AsBsonDocument;
-            batch = cursor["nextBatch"].AsBsonArray;
-        }
+        Task<BsonDocument> RunCommandAsync(BsonDocument command, CancellationToken token)
+            // Both the initial command and the cursor reader finish before this method disposes the session.
+            // ReSharper disable once AccessToDisposedClosure
+            => database.RunCommandAsync<BsonDocument>(session, command, ReadPreference.Primary, token);
     }
 
     /// <summary>
-    /// Verifies index readiness with a hint when build UUIDs are unavailable, including for single-phase builds
-    /// and Stable API strict clients.
+    /// Verifies index readiness with a hint on paths that use the driver's managed list cursor.
     /// Hidden indexes cannot be hinted and therefore cannot confirm uniqueness on this path.
     /// </summary>
     private async Task<List<BsonDocument>> ListChunksIndexesWithHintsAsync(CancellationToken cancellationToken)

@@ -5,12 +5,15 @@ namespace Chaos.Mongo.GridFS;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
+using System.Runtime.CompilerServices;
 
 /// <summary>
 /// Extension methods for <see cref="MongoBuilder"/> to register GridFS services.
 /// </summary>
 public static class MongoBuilderExtensions
 {
+    private static readonly ConditionalWeakTable<IServiceCollection, Object> PendingRegistrations = new();
+
     /// <summary>
     /// Registers GridFS: <see cref="IGridFSBucketProvider"/>, the registered buckets and their index configurators.
     /// </summary>
@@ -28,11 +31,19 @@ public static class MongoBuilderExtensions
     {
         ArgumentNullException.ThrowIfNull(builder);
         var services = builder.Services;
-        if (services.Any(s => s.ServiceType == typeof(GridFSOptions)))
+        if (services.Any(s => s.ServiceType == typeof(GridFSOptions)) || !PendingRegistrations.TryAdd(services, new Object()))
             throw new InvalidOperationException("GridFS is already registered. Call WithGridFS once and register every bucket in it.");
 
         var gridFSBuilder = new GridFSBuilder();
-        configure?.Invoke(gridFSBuilder);
+        try
+        {
+            configure?.Invoke(gridFSBuilder);
+        }
+        finally
+        {
+            PendingRegistrations.Remove(services);
+        }
+
         var options = gridFSBuilder.Build();
 
         GridFSSerializationSetup.EnsureGuidSerializer();

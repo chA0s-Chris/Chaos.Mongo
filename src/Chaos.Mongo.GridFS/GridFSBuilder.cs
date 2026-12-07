@@ -10,7 +10,9 @@ using System.Collections.Immutable;
 /// </summary>
 public sealed class GridFSBuilder
 {
+    private readonly Dictionary<(Type Metadata, Type FileId), String> _bucketNamesByType = [];
     private readonly Dictionary<String, GridFSBucketRegistration> _buckets = new(StringComparer.Ordinal);
+    private readonly HashSet<String> _pendingBucketNames = new(StringComparer.Ordinal);
     private Boolean _automaticIndexCreation = true;
 
     internal GridFSBuilder() { }
@@ -98,21 +100,36 @@ public sealed class GridFSBuilder
     {
         ArgumentNullException.ThrowIfNull(configure);
         GridFSWireFormat.ValidateBucketName(bucketName, nameof(bucketName));
-        if (_buckets.ContainsKey(bucketName))
+        if (_buckets.ContainsKey(bucketName) || _pendingBucketNames.Contains(bucketName))
             throw new InvalidOperationException($"The GridFS bucket '{bucketName}' is already registered.");
 
-        var duplicate = _buckets.Values.FirstOrDefault(r => r.MetadataType == typeof(TMetadata) && r.FileIdType == typeof(TFileId));
-        if (duplicate is not null)
+        var typePair = (typeof(TMetadata), typeof(TFileId));
+        if (_bucketNamesByType.TryGetValue(typePair, out var duplicateName))
         {
             throw new InvalidOperationException(
                 $"The GridFS bucket '{bucketName}' uses the metadata type '{typeof(TMetadata).FullName}' and the file ID type " +
-                $"'{typeof(TFileId).FullName}', which are already registered for the bucket '{duplicate.Options.BucketName}'. " +
+                $"'{typeof(TFileId).FullName}', which are already registered for the bucket '{duplicateName}'. " +
                 "A type pair can be registered for one bucket only; resolve further buckets through IGridFSBucketProvider.");
         }
 
-        var bucketBuilder = new GridFSBucketBuilder();
-        configure(bucketBuilder);
-        _buckets.Add(bucketName, new GridFSBucketRegistration<TMetadata, TFileId>(bucketBuilder.Build(bucketName)));
+        _bucketNamesByType.Add(typePair, bucketName);
+        _pendingBucketNames.Add(bucketName);
+        try
+        {
+            var bucketBuilder = new GridFSBucketBuilder();
+            configure(bucketBuilder);
+            _buckets.Add(bucketName, new GridFSBucketRegistration<TMetadata, TFileId>(bucketBuilder.Build(bucketName)));
+        }
+        catch
+        {
+            _bucketNamesByType.Remove(typePair);
+            throw;
+        }
+        finally
+        {
+            _pendingBucketNames.Remove(bucketName);
+        }
+
         return this;
     }
 

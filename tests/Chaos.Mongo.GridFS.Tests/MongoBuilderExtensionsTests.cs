@@ -80,6 +80,30 @@ public class MongoBuilderExtensionsTests
                             .Should().Throw<ArgumentNullException>().Which.ParamName.Should().Be("writeConcern");
     }
 
+    [TestCase(true, "first", "*'first'*already registered*")]
+    [TestCase(false, "second", "*'second'*already registered for the bucket 'first'*")]
+    public void WithBucket_NestedDuplicate_ThrowsAndReleasesThePendingRegistration(Boolean sameName, String name, String error)
+    {
+        var builder = CreateMongoBuilder();
+        builder.WithGridFS(gridFS =>
+        {
+            var register = () => gridFS.WithBucket<TestMetadata>("first", _ =>
+            {
+                if (sameName)
+                    gridFS.WithBucket<OtherMetadata>(name);
+                else
+                    gridFS.WithBucket<TestMetadata>(name);
+            });
+
+            register.Should().Throw<InvalidOperationException>().WithMessage(error);
+            gridFS.WithBucket<TestMetadata>("first");
+        });
+
+        using var services = builder.Services.BuildServiceProvider();
+        services.GetServices<IGridFSBucket<TestMetadata>>().Should().ContainSingle()
+                .Which.BucketName.Should().Be("first");
+    }
+
     [Test]
     public void WithBucket_SameTypePairTwice_ThrowsInvalidOperationException()
     {
@@ -125,6 +149,19 @@ public class MongoBuilderExtensionsTests
         var act = () => builder.WithGridFS(gridFS => gridFS.WithBucket<TestMetadata>("files"));
 
         act.Should().Throw<InvalidOperationException>().WithMessage("*already registered*");
+    }
+
+    [Test]
+    public void WithGridFS_NestedRegistration_ThrowsAndReleasesThePendingRegistration()
+    {
+        var builder = CreateMongoBuilder();
+        var register = () => builder.WithGridFS(_ => builder.WithGridFS());
+
+        register.Should().Throw<InvalidOperationException>().WithMessage("*already registered*");
+        builder.WithGridFS();
+
+        using var services = builder.Services.BuildServiceProvider();
+        services.GetServices<IGridFSBucketProvider>().Should().ContainSingle();
     }
 
     [Test]
