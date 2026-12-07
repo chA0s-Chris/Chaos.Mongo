@@ -211,12 +211,14 @@ public class GridFSIndexesIntegrationTests
         var strictSettings = MongoClientSettings.FromConnectionString(_connectionString);
         strictSettings.ServerApi = new ServerApi(ServerApiVersion.V1, strict: true);
         using var strictClient = new MongoClient(strictSettings);
-        var strictIndexes = new GridFSIndexes(strictClient.GetDatabase(databaseName), "bucket", new MongoCollectionSettings(), new GridFSIndexCache(),
+        var strictCache = new GridFSIndexCache();
+        var strictIndexes = new GridFSIndexes(strictClient.GetDatabase(databaseName), "bucket", new MongoCollectionSettings(), strictCache,
                                               new RecordingLogger<GridFSBucketProvider>());
 
         await bucket.EnsureIndexesAsync();
         cache.TryGet(databaseName, "bucket").Should().Be(new GridFSIndexState(true));
-        (await strictIndexes.EnsureAsync(CancellationToken.None)).HasUniqueChunksIndex.Should().BeFalse();
+        (await strictIndexes.EnsureAsync(CancellationToken.None)).Should().Be(new GridFSIndexState(false));
+        strictCache.TryGet(databaseName, "bucket").Should().Be(new GridFSIndexState(false));
 
         await database.RunCommandAsync<BsonDocument>(new BsonDocument
         {

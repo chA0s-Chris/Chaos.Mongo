@@ -21,6 +21,7 @@ internal sealed class GridFSIndexes
     private const Int32 BadValueErrorCode = 2;
     private static readonly String[] ChunksIndexKeys = [GridFSWireFormat.ChunkFilesIdElement, GridFSWireFormat.ChunkNumberElement];
     private static readonly String[] FilesIndexKeys = [GridFSWireFormat.FileFilenameElement, GridFSWireFormat.FileUploadDateElement];
+    private const String HiddenOnHintPathElement = "gridFSHiddenOnHintPath";
     private const Int32 NamespaceNotFoundErrorCode = 26;
     private const String UnconfirmedIndexElement = "gridFSUnconfirmed";
     private readonly String _bucketName;
@@ -141,7 +142,9 @@ internal sealed class GridFSIndexes
         }
         else
         {
-            hasUniqueChunksIndex = matchingChunksIndexes.Exists(index => !index.Contains(UnconfirmedIndexElement) && IsUniqueAndNotPartial(index));
+            hasUniqueChunksIndex = matchingChunksIndexes.Exists(index => IsUniqueAndNotPartial(index)
+                                                                         && !index.Contains(UnconfirmedIndexElement)
+                                                                         && !index.Contains(HiddenOnHintPathElement));
         }
 
         if (!hasUniqueChunksIndex)
@@ -229,7 +232,7 @@ internal sealed class GridFSIndexes
         {
             if (index.GetValue("hidden", false).ToBoolean())
             {
-                index.Add(UnconfirmedIndexElement, true);
+                index.Add(HiddenOnHintPathElement, true);
                 continue;
             }
 
