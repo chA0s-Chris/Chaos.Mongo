@@ -80,8 +80,8 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             var database = Context.Database.WithWriteConcern(Chunks.Settings.WriteConcern);
             foreach (var collectionName in new[]
                      {
-                         BucketName + GridFSWireFormat.FilesCollectionSuffix,
-                         BucketName + GridFSWireFormat.ChunksCollectionSuffix
+                         $"{BucketName}{GridFSWireFormat.FilesCollectionSuffix}",
+                         $"{BucketName}{GridFSWireFormat.ChunksCollectionSuffix}"
                      })
             {
                 if (session is null)
