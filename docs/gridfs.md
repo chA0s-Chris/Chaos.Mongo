@@ -349,13 +349,14 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
 
 ## Sessions and Transactions
 
-- **Transaction binding.** An upload stream records whether its session was in a transaction when it was opened, and
-  which one; `UploadFromStreamAsync` records it before it reads the source. Once that changes, or the session is
-  disposed, `WriteAsync`, `CompleteAsync` and `AbortAsync` throw `InvalidOperationException`. `DisposeAsync` and an
-  error of the source then delete no chunks, because a delete outside the original transaction could remove chunks
-  that its abort restored; they log a warning when the upload had written chunks. `UploadFromStreamAsync` checks the
-  transaction before each batch of chunks, so a source that ends the transaction stops the upload with the same
-  exception instead of writing chunks outside it.
+- **Transaction binding.** An upload stream records whether its session is in a transaction and the latest transaction
+  number the driver exposes. `UploadFromStreamAsync` captures that state before it reads the source. Keep the session's
+  transaction state unchanged until the upload stream is closed. Once GridFS detects a change or a disposed session,
+  `WriteAsync`, `CompleteAsync` and `AbortAsync` throw `InvalidOperationException`. Disposal and source-error
+  handling skip chunk clean-up and log a warning if the upload wrote chunks. A clean-up command outside the original
+  transaction could delete chunks that an abort restored. The driver can discard a completed transaction's identity
+  when it sends a later command. If the session was idle when the stream opened, a transaction that starts and ends
+  between checks can therefore go undetected.
 - **Download streams.** A download stream opened inside a transaction must finish its reads and seeks before the
   transaction ends.
 - **Hand-managed transactions.** With a transaction you manage yourself, an upload can return normally and
@@ -438,6 +439,9 @@ It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` 
 
 Checking indexes needs `listIndexes` access. Standalone servers, sharded and load-balanced deployments, Stable API
 strict mode, and the `local` database can also require `find` access on the chunks collection for the readiness hint.
+Automatic index preparation for an unregistered bucket needs `find` on the files collection to check whether it is
+empty. Uploads with caller-supplied IDs also need `find` on the files collection to check for an existing file, even
+when automatic index creation is off.
 Creating indexes needs the `createIndex` action. With an application role that lacks it, create the indexes before
 deployment and turn automatic index creation off.
 
