@@ -301,10 +301,57 @@ public class GridFSDownloadValidationIntegrationTests
     }
 
     [Test]
+    public async Task DownloadAsBytesAsync_BsonNullFileId_IgnoresChunksWithoutAnExactReference([Values] Boolean missingFileId)
+    {
+        var databaseName = TestDatabases.NewName("GridFSReadNullId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("bucket");
+        var id = BsonNull.Value;
+        await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(GridFSDownloadIntegrationTests.FilesDocument(id, 1, 1));
+        var chunks = database.GetCollection<BsonDocument>("bucket.chunks");
+        await chunks.InsertOneAsync(GridFSUploads.ChunkWithoutExactReference(id, 0, missingFileId));
+
+        await bucket.Invoking(b => b.DownloadAsBytesAsync(id)).Should().ThrowAsync<GridFSCorruptFileException>().WithMessage("*chunk 0 is missing*");
+
+        await chunks.InsertOneAsync(GridFSDownloadIntegrationTests.Chunk(id, 0, [42]));
+        (await bucket.DownloadAsBytesAsync(id)).Should().Equal(42);
+    }
+
+    [Test]
+    public async Task OpenDownloadStreamAsync_SeekPastADuplicateOfAPartlyReadChunk_ReadsTheRequestedChunk()
+    {
+        var databaseName = TestDatabases.NewName("GridFSSeekPastDuplicate");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata>("bucket");
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var id = ObjectId.GenerateNewId();
+        await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(GridFSDownloadIntegrationTests.FilesDocument(id, 6, 2));
+        await database.GetCollection<BsonDocument>("bucket.chunks").InsertManyAsync([
+            GridFSDownloadIntegrationTests.Chunk(id, 0, [1, 2]),
+            GridFSDownloadIntegrationTests.Chunk(id, 0, [1, 2]),
+            GridFSDownloadIntegrationTests.Chunk(id, 1, [3, 4]),
+            GridFSDownloadIntegrationTests.Chunk(id, 2, [5, 6])
+        ]);
+        await using var stream = await bucket.OpenDownloadStreamAsync(id);
+        (await stream.ReadAsync(new Byte[1])).Should().Be(1);
+        recorder.Clear();
+
+        stream.Seek(2, SeekOrigin.Begin).Should().Be(2);
+
+        recorder.Commands.Should().BeEmpty();
+        var buffer = new Byte[2];
+        (await stream.ReadAsync(buffer)).Should().Be(2);
+        buffer.Should().Equal(3, 4);
+    }
+
+    [Test]
     public async Task OpenDownloadStreamAsync_ReadAgainAfterTheCorruptionCheckWasCancelled_ThrowsTheCorruption()
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadRetryCancelled");
-        await using var serviceProvider = CreateServices(databaseName);
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
         var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
         var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
         var id = ObjectId.GenerateNewId();
@@ -318,15 +365,24 @@ public class GridFSDownloadValidationIntegrationTests
         ]);
         await using var stream = await bucket.OpenDownloadStreamAsync(id);
         (await stream.ReadAsync(new Byte[4])).Should().Be(4);
+        recorder.Clear();
         using var cancellation = new CancellationTokenSource();
-        await cancellation.CancelAsync();
-        var cancelled = cancellation.Token;
+        var token = cancellation.Token;
+        recorder.CommandStarted += command =>
+        {
+            if (command.Name == "find" && command.Command["find"] == "bucket.files")
+                // The command is awaited before the cancellation source is disposed.
+                // ReSharper disable once AccessToDisposedClosure
+                cancellation.Cancel();
+        };
 
-        // The duplicate chunk comes from the batch already fetched, so only the version lookup sees the cancellation.
-        await stream.Invoking(s => s.ReadAsync(new Byte[4], cancelled).AsTask()).Should().ThrowAsync<OperationCanceledException>();
+        await stream.Invoking(s => s.ReadAsync(new Byte[4], token).AsTask()).Should().ThrowAsync<OperationCanceledException>();
+        recorder.For("find", "bucket.files").Should().ContainSingle();
         var readAgain = stream.Invoking(s => s.ReadAsync(new Byte[4]).AsTask());
 
         await readAgain.Should().ThrowAsync<GridFSCorruptFileException>().WithMessage("*chunk 0 is out of order where chunk 1 was expected*");
+        recorder.For("find", "bucket.files").Should().HaveCount(2);
+        recorder.For("find", "bucket.chunks").Should().BeEmpty();
     }
 
     [Test]
@@ -545,7 +601,7 @@ public class GridFSDownloadValidationIntegrationTests
         }
     }
 
-    private ServiceProvider CreateServices(String databaseName)
+    private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null)
         => GridFSTestServices.Create(_connectionString, databaseName,
-                                     gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)));
+                                     gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder);
 }

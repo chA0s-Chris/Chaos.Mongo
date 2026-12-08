@@ -24,7 +24,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     private Int64 _chunkNumber = -1;
     private IAsyncCursor<BsonDocument>? _cursor;
     private Boolean _cursorHasFetched;
-    private Int64 _cursorNextChunkNumber;
+    private Int64? _cursorNextChunkNumber;
     private Boolean _disposed;
     private ExceptionDispatchInfo? _failure;
     private Boolean _fullReadChecked;
@@ -138,6 +138,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
         if (position != _position)
         {
             _isFullRead = false;
+            _cursorNextChunkNumber = null;
             _failure = null;
             _pendingCorruption = null;
         }
@@ -332,7 +333,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
     private async Task OpenCursorAsync(Int64 chunkNumber, CancellationToken cancellationToken)
     {
         DisposeCursor();
-        var filter = new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", _stored.Id));
+        var filter = GridFSBucket<TMetadata, TFileId>.CreateChunkFileIdFilter(_stored.Id);
 
         // A full read starts without a filter on n, so chunks with an invalid number are found as extra chunks. A full
         // read that resumes after a failed batch fetch also returns the chunk it read last and every chunk whose number
