@@ -114,6 +114,94 @@ public class GridFSLazyIndexesIntegrationTests
     }
 
     [Test]
+    public async Task Upload_ExplicitIndexRefreshSupersedesColdCheck_UsesTheRefreshedResult([Values] Boolean indexInitiallyVisible)
+    {
+        var databaseName = TestDatabases.NewName("GridFSRefreshLazyCheck");
+        var recorder = new CommandRecorder();
+        var settings = MongoClientSettings.FromConnectionString(_connectionString);
+        settings.ServerApi = new ServerApi(ServerApiVersion.V1, strict: true);
+        recorder.Attach(settings);
+        using var client = new MongoClient(settings);
+        var database = client.GetDatabase(databaseName);
+        var options = new GridFSOptions
+        {
+            AutomaticIndexCreation = false
+        };
+        var bucketOptions = new GridFSBucketOptions
+        {
+            BucketName = "bucket"
+        };
+        var cache = new GridFSIndexCache();
+        var logger = new RecordingLogger<GridFSBucketProvider>();
+        var bucket = new GridFSBucket<TestMetadata>(new GridFSBucketContext(bucketOptions, options, database, cache, TimeProvider.System, logger));
+        if (indexInitiallyVisible)
+        {
+            await database.GetCollection<BsonDocument>("bucket.chunks").Indexes.CreateOneAsync(
+                new CreateIndexModel<BsonDocument>(new BsonDocument
+                                                   {
+                                                       { "files_id", 1 },
+                                                       { "n", 1 }
+                                                   },
+                                                   new CreateIndexOptions
+                                                   {
+                                                       Name = "unique_chunks",
+                                                       Unique = true
+                                                   }));
+        }
+
+        var observed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var resume = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        bucket.IndexCheckHook = token => observed.TrySetResult() ? resume.Task.WaitAsync(token) : Task.CompletedTask;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var id = ObjectId.GenerateNewId();
+        var upload = bucket.UploadFromBytesAsync(id, "refresh.bin", new Byte[1], cancellationToken: timeout.Token);
+        try
+        {
+            var first = await Task.WhenAny(observed.Task, upload).WaitAsync(timeout.Token);
+            if (first == upload)
+            {
+                await upload;
+                Assert.Fail("The upload completed before its index check paused.");
+            }
+
+            if (indexInitiallyVisible)
+            {
+                using var adminClient = new MongoClient(_connectionString);
+                await adminClient.GetDatabase(databaseName).RunCommandAsync<BsonDocument>(new BsonDocument
+                {
+                    { "collMod", "bucket.chunks" },
+                    {
+                        "index", new BsonDocument
+                        {
+                            { "name", "unique_chunks" },
+                            { "hidden", true }
+                        }
+                    }
+                }, cancellationToken: timeout.Token);
+            }
+
+            await bucket.EnsureIndexesAsync(timeout.Token);
+        }
+        finally
+        {
+            resume.TrySetResult();
+        }
+
+        cache.TryGet(databaseName, "bucket").Should().Be(new GridFSIndexState(!indexInitiallyVisible));
+        if (indexInitiallyVisible)
+        {
+            Func<Task> act = () => upload;
+            await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*no confirmed non-partial unique index*");
+            recorder.For("insert", "bucket.chunks").Should().BeEmpty();
+        }
+        else
+        {
+            (await upload).Id.Should().Be(id);
+            recorder.For("insert", "bucket.chunks").Should().ContainSingle();
+        }
+    }
+
+    [Test]
     public async Task Upload_HiddenChunksIndexWithStrictApi_ReusesTheCacheUntilExplicitRefresh()
     {
         var databaseName = TestDatabases.NewName("GridFSHiddenLazyCache");

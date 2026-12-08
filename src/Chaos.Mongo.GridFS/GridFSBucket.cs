@@ -67,6 +67,15 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
     /// </summary>
     internal IBsonSerializer IdSerializer { get; }
 
+    /// <summary>
+    /// Gets or sets a hook that runs during an index check, after the indexes were listed. Only tests set it.
+    /// </summary>
+    internal Func<CancellationToken, Task>? IndexCheckHook
+    {
+        get => _indexes.CheckHook;
+        set => _indexes.CheckHook = value;
+    }
+
     private IBsonSerializer MetadataSerializer { get; }
 
     // Retain indexed equality while requiring the whole stored reference. Query equality also matches array elements

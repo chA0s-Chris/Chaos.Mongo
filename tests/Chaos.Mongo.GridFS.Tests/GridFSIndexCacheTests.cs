@@ -11,7 +11,7 @@ public class GridFSIndexCacheTests
     public void Invalidate_AfterRecord_ForgetsTheStateAndRaisesTheGeneration()
     {
         var cache = new GridFSIndexCache();
-        cache.TryRecord("db", "bucket", cache.GetGeneration("db", "bucket"), new GridFSIndexState(true));
+        cache.ResolveLazyCheckResult("db", "bucket", cache.GetGeneration("db", "bucket"), new GridFSIndexState(true));
 
         cache.Invalidate("db", "bucket");
 
@@ -24,31 +24,48 @@ public class GridFSIndexCacheTests
         => new GridFSIndexCache().TryGet("db", "bucket").Should().BeNull();
 
     [Test]
-    public void TryRecord_CurrentGeneration_RecordsTheState()
+    public void ResolveLazyCheckResult_CurrentGeneration_RecordsTheState()
     {
         var cache = new GridFSIndexCache();
 
-        var recorded = cache.TryRecord("db", "bucket", cache.GetGeneration("db", "bucket"), new GridFSIndexState(false));
+        var result = cache.ResolveLazyCheckResult("db", "bucket", cache.GetGeneration("db", "bucket"), new GridFSIndexState(false));
 
-        recorded.Should().BeTrue();
+        result.Should().Be(new GridFSIndexState(false));
         cache.TryGet("db", "bucket").Should().Be(new GridFSIndexState(false));
         cache.TryGet("db", "other").Should().BeNull();
         cache.TryGet("other", "bucket").Should().BeNull();
     }
 
     [Test]
-    public void TryRecord_LazyCheckOverlappingAnExplicitCheck_CannotReplaceTheExplicitResult()
+    public void ResolveLazyCheckResult_LazyCheckOverlappingAnExplicitCheck_CannotReplaceTheExplicitResult()
     {
         var cache = new GridFSIndexCache();
         var lazyGeneration = cache.GetGeneration("db", "bucket");
         var explicitGeneration = cache.GetGeneration("db", "bucket");
 
         var explicitRecorded = cache.TryRecordAndSupersede("db", "bucket", explicitGeneration, new GridFSIndexState(true));
-        var lazyRecorded = cache.TryRecord("db", "bucket", lazyGeneration, new GridFSIndexState(false));
+        var lazyResult = cache.ResolveLazyCheckResult("db", "bucket", lazyGeneration, new GridFSIndexState(false));
 
         explicitRecorded.Should().BeTrue();
-        lazyRecorded.Should().BeFalse();
+        lazyResult.Should().Be(new GridFSIndexState(true));
         cache.TryGet("db", "bucket").Should().Be(new GridFSIndexState(true));
+    }
+
+    [Test]
+    public void ResolveLazyCheckResult_ExplicitCheckFoundAPendingBuild_RequiresARecheck()
+    {
+        var cache = new GridFSIndexCache();
+        var generation = cache.GetGeneration("db", "bucket");
+        var pending = new GridFSIndexState(false)
+        {
+            HasPendingUniqueChunksIndex = true
+        };
+
+        cache.TryRecordAndSupersede("db", "bucket", generation, pending).Should().BeTrue();
+        var lazyResult = cache.ResolveLazyCheckResult("db", "bucket", generation, new GridFSIndexState(true));
+
+        lazyResult.Should().BeNull();
+        cache.TryGet("db", "bucket").Should().BeNull();
     }
 
     [Test]
@@ -66,15 +83,15 @@ public class GridFSIndexCacheTests
     }
 
     [Test]
-    public void TryRecord_GenerationChangedSinceTheCheckStarted_DoesNotRecord()
+    public void ResolveLazyCheckResult_GenerationChangedSinceTheCheckStarted_DoesNotRecord()
     {
         var cache = new GridFSIndexCache();
         var generation = cache.GetGeneration("db", "bucket");
         cache.Invalidate("db", "bucket");
 
-        var recorded = cache.TryRecord("db", "bucket", generation, new GridFSIndexState(true));
+        var result = cache.ResolveLazyCheckResult("db", "bucket", generation, new GridFSIndexState(true));
 
-        recorded.Should().BeFalse();
+        result.Should().Be(new GridFSIndexState(true));
         cache.TryGet("db", "bucket").Should().BeNull();
     }
 }

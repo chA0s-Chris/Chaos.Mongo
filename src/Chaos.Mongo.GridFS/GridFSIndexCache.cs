@@ -50,7 +50,26 @@ internal sealed class GridFSIndexCache
         lock (entry)
         {
             entry.AdvanceGeneration();
+            entry.ExplicitlyRefreshed = false;
             entry.State = null;
+        }
+    }
+
+    /// <summary>
+    /// Records the lazy result if the generation is unchanged. An explicit refresh supplies its current result instead.
+    /// Drop invalidation leaves the cache empty for the next operation.
+    /// </summary>
+    /// <returns>The state to use, or <c>null</c> if the explicit refresh found a pending build and a recheck is needed.</returns>
+    public GridFSIndexState? ResolveLazyCheckResult(String databaseName, String bucketName, Int64 generation, GridFSIndexState state)
+    {
+        var entry = GetEntry(databaseName, bucketName);
+        lock (entry)
+        {
+            if (entry.Generation != generation)
+                return entry.State is null && !entry.ExplicitlyRefreshed ? state : entry.State;
+
+            entry.State = state;
+            return state;
         }
     }
 
@@ -68,23 +87,6 @@ internal sealed class GridFSIndexCache
     }
 
     /// <summary>
-    /// Records <paramref name="state"/> if the generation still equals <paramref name="generation"/>.
-    /// </summary>
-    /// <returns><c>true</c> when the state was recorded.</returns>
-    public Boolean TryRecord(String databaseName, String bucketName, Int64 generation, GridFSIndexState state)
-    {
-        var entry = GetEntry(databaseName, bucketName);
-        lock (entry)
-        {
-            if (entry.Generation != generation)
-                return false;
-
-            entry.State = state;
-            return true;
-        }
-    }
-
-    /// <summary>
     /// Records <paramref name="state"/> and raises the generation if the generation still equals
     /// <paramref name="generation"/>, so no check that started earlier can record its older result afterwards.
     /// </summary>
@@ -98,6 +100,7 @@ internal sealed class GridFSIndexCache
                 return false;
 
             entry.AdvanceGeneration();
+            entry.ExplicitlyRefreshed = true;
             entry.State = state;
             return true;
         }
@@ -108,6 +111,7 @@ internal sealed class GridFSIndexCache
 
     private sealed class Entry
     {
+        public Boolean ExplicitlyRefreshed;
         public Int64 Generation;
         public SemaphoreSlim LazyCheckGate = new(1, 1);
         private GridFSIndexState? _state;

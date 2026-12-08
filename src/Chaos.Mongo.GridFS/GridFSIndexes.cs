@@ -62,6 +62,11 @@ internal sealed class GridFSIndexes
     }
 
     /// <summary>
+    /// Gets or sets a hook that runs during a check, after the indexes were listed. Only tests set it.
+    /// </summary>
+    internal Func<CancellationToken, Task>? CheckHook { get; set; }
+
+    /// <summary>
     /// Creates the missing indexes regardless of the documents in the bucket and records the result in the cache. The
     /// result supersedes every lazy check that is still running, so an older observation cannot replace it.
     /// </summary>
@@ -117,8 +122,9 @@ internal sealed class GridFSIndexes
                     return finished;
 
                 var result = await CheckCacheMissAsync(automaticCreation, isRegistered, inTransaction, cancellationToken).ConfigureAwait(false);
-                _cache.TryRecord(_databaseName, _bucketName, generation, result.State);
-                return result.State;
+                cancellationToken.ThrowIfCancellationRequested();
+                if (_cache.ResolveLazyCheckResult(_databaseName, _bucketName, generation, result.State) is { } current)
+                    return current;
             }
             finally
             {
@@ -263,6 +269,8 @@ internal sealed class GridFSIndexes
     {
         var filesIndexes = await ListIndexesAsync(_files, cancellationToken).ConfigureAwait(false);
         var chunksIndexes = await ListChunksIndexesAsync(cancellationToken).ConfigureAwait(false);
+        if (CheckHook is { } hook)
+            await hook(cancellationToken).ConfigureAwait(false);
 
         var hasFilesIndex = filesIndexes.Exists(index => MatchesKeys(index, FilesIndexKeys));
         if (createMissing && !hasFilesIndex)
