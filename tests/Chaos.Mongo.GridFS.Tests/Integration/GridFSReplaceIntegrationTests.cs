@@ -496,7 +496,7 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
-    public async Task ReplaceFromStreamAsync_SourceChangesTheCallerId_ReplacesOnlyTheMatchedFile()
+    public async Task ReplaceFromStreamAsync_SourceChangesTheCallerId_ReplacesOnlyTheMatchedFile([Values] Boolean changeBeforeRead)
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceMutableId");
         await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
@@ -516,7 +516,10 @@ public class GridFSReplaceIntegrationTests
         var replaced = await helper.ExecuteInTransactionAsync(async (_, session, token) =>
         {
             await using var source = new RecordingSourceStream(replacement);
-            source.AfterReadAction = _ => id["name"] = "other";
+            if (changeBeforeRead)
+                source.PositionGetterAction = () => id["name"] = "other";
+            else
+                source.AfterReadAction = _ => id["name"] = "other";
             return await bucket.ReplaceFromStreamAsync(session, id, source, cancellationToken: token);
         });
 
