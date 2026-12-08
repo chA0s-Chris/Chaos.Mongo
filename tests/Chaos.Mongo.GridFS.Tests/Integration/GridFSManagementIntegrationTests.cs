@@ -61,6 +61,34 @@ public class GridFSManagementIntegrationTests
     }
 
     [Test]
+    public async Task Delete_BsonNullFileId_PreservesChunksWithoutAnExactReference([Values] Boolean orphaned)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDeleteNullId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("bucket");
+        var id = BsonNull.Value;
+        if (!orphaned)
+            await database.GetCollection<BsonDocument>("bucket.files").InsertOneAsync(GridFSDownloadIntegrationTests.FilesDocument(id, 1, 1));
+        var missing = GridFSUploads.ChunkWithoutExactReference(id, 1, missingFileId: true);
+        var array = GridFSUploads.ChunkWithoutExactReference(id, 2, missingFileId: false);
+        var chunks = database.GetCollection<BsonDocument>("bucket.chunks");
+        await chunks.InsertManyAsync([GridFSDownloadIntegrationTests.Chunk(id, 0, [1]), missing, array]);
+
+        if (orphaned)
+            (await bucket.DeleteOrphanedChunksAsync(id)).Should().Be(1);
+        else
+            await bucket.DeleteAsync(id);
+
+        var remaining = await chunks.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync();
+        remaining.Select(chunk => chunk["_id"]).Should().BeEquivalentTo(new[]
+        {
+            missing["_id"],
+            array["_id"]
+        });
+    }
+
+    [Test]
     public async Task DeleteAsync_ExistingFile_RemovesTheFilesDocumentAndAllItsChunks([Values] Boolean withSession)
     {
         var databaseName = TestDatabases.NewName("GridFSDelete");
@@ -363,11 +391,24 @@ public class GridFSManagementIntegrationTests
             await resumeCheck.Task;
         };
 
-        var upload = bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(10));
-        await checkPaused.Task;
-        await bucket.DropAsync();
-        resumeCheck.SetResult();
-        await upload;
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        var upload = bucket.UploadFromBytesAsync("a.bin", GridFSUploads.Content(10), cancellationToken: timeout.Token);
+        try
+        {
+            var first = await Task.WhenAny(checkPaused.Task, upload).WaitAsync(timeout.Token);
+            if (first == upload)
+            {
+                await upload;
+                Assert.Fail("The upload completed without pausing its index check.");
+            }
+
+            await bucket.DropAsync(cancellationToken: timeout.Token);
+        }
+        finally
+        {
+            resumeCheck.TrySetResult();
+            await upload.WaitAsync(TimeSpan.FromSeconds(15));
+        }
 
         cache.TryGet(databaseName, "bucket").Should().BeNull();
         recorder.Clear();
