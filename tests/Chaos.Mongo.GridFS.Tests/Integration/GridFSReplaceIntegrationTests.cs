@@ -129,6 +129,38 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
+    public async Task ReplaceFromBytesAsync_BsonNullFileId_PreservesChunksWithoutAnExactReference()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceNullId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("bucket");
+        var id = BsonNull.Value;
+        await bucket.UploadFromBytesAsync(id, "null.bin", new Byte[] { 1 });
+        var missing = GridFSUploads.ChunkWithoutExactReference(id, 1, missingFileId: true);
+        var array = GridFSUploads.ChunkWithoutExactReference(id, 2, missingFileId: false);
+        var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+        await chunks.InsertManyAsync([missing, array]);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+
+        await bucket.ReplaceFromBytesAsync(session, id, new Byte[] { 42 });
+        await session.CommitTransactionAsync();
+
+        (await bucket.DownloadAsBytesAsync(id)).Should().Equal(42);
+        var unrelated = await chunks.Find(new BsonDocument("_id", new BsonDocument("$in", new BsonArray
+        {
+            missing["_id"],
+            array["_id"]
+        }))).ToListAsync();
+        unrelated.Select(chunk => chunk["_id"]).Should().BeEquivalentTo(new[]
+        {
+            missing["_id"],
+            array["_id"]
+        });
+    }
+
+    [Test]
     public async Task Replace_CommittedWithADifferentChunkCount_StoresTheNewContent([Values] ReplaceMethod method, [Values] Boolean withOptions)
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceCommitted");
