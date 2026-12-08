@@ -75,7 +75,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
   - After a failed write, or a write cancelled while in flight, the stream is faulted, and `DisposeAsync` deletes nothing.
   - An abort, including one caused by a cancellation seen before a driver call, cleans up as described under Upload › Clean-up. That includes a bucket with a non-unique chunks index when the ID was generated. A file that already exists under the same ID stays byte-identical.
   - Writes after completion, abort or dispose throw.
-  - A stream bound to a transaction state cannot complete after that state changes, and no files document is stored. This applies to a transaction that was aborted, and to a transaction started on the session after the stream was opened.
+  - A stream permanently rejects writes, completion and abort once it detects a transaction change. It stores no files document and skips clean-up. This applies when the bound transaction ends, when another transaction starts, and when an intervening transaction ends while the driver still exposes its identity. Ordinary retryable writes on a session outside a transaction preserve the binding.
   - Its synchronous members behave as described under Synchronous stream members.
 - [x] Inside `ExecuteInTransactionAsync`, an upload and a document that references it commit together.
 - [x] Tests cover these behaviours.
@@ -332,7 +332,7 @@ services.AddMongo(...)
 
 ### Sessions and transactions
 
-- **Transaction binding.** When an upload stream is opened, it records whether the session was in a transaction and, if so, that transaction's `session.WrappedCoreSession.CurrentTransaction.TransactionNumber`. Once that state changes, `WriteAsync`, `CompleteAsync` and `AbortAsync` throw `InvalidOperationException`, and `DisposeAsync` does nothing.
+- **Transaction binding.** When an upload stream is opened, it records whether the session is in a transaction and the latest transaction number still exposed by the driver. Once GridFS detects a change, `WriteAsync`, `CompleteAsync` and `AbortAsync` throw `InvalidOperationException`, and `DisposeAsync` skips clean-up. The driver can discard the identity of a completed transaction when it sends a later command. An idle session can therefore start and finish a transaction between checks without GridFS detecting it. Callers must leave the session's transaction state unchanged for the lifetime of the stream.
 - **Download streams.** A download stream uses its session for later reads and must not outlive that session. One opened inside a transaction must finish its reads and seeks before the transaction ends.
 - **Stream retry rule.** `ExecuteInTransactionAsync` runs its callback again after transient errors. When `session.IsInTransaction` is true, `UploadFromStreamAsync` and `ReplaceFromStreamAsync` require `CanSeek` and restore the starting position afterwards, so a retried callback reads the same content. `DownloadToStreamAsync` writes its content again on a retry.
 - **Hand-managed transactions.** With a transaction managed by hand, an upload can return normally and `CommitTransactionAsync` throws instead.

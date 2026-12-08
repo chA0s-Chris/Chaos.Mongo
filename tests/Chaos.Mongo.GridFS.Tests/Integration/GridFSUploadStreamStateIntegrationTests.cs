@@ -510,6 +510,65 @@ public class GridFSUploadStreamStateIntegrationTests
     }
 
     [Test]
+    public async Task CompleteAsync_AfterAnInterveningTransactionAborted_SendsNoWrites([Values] Boolean observeBeforeAbort)
+    {
+        var databaseName = TestDatabases.NewName("GridFSStreamTxnIntervened");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await GridFSUploadTransactionIntegrationTests.CreateCollectionsAsync(helper.Database);
+        using var session = await helper.Client.StartSessionAsync();
+        var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+        await using (var stream = await bucket.OpenUploadStreamAsync("a.bin", session: session))
+        {
+            await stream.WriteAsync(GridFSUploads.Content(17 * ChunkSize));
+
+            session.StartTransaction();
+            if (observeBeforeAbort)
+                await stream.Invoking(s => s.WriteAsync(new Byte[1]).AsTask()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state*");
+            await session.AbortTransactionAsync();
+
+            if (observeBeforeAbort)
+            {
+                // An ordinary command clears the completed transaction from the driver. The stream must stay invalid.
+                await chunks.CountDocumentsAsync(session, FilterDefinition<BsonDocument>.Empty);
+                session.WrappedCoreSession.CurrentTransaction.Should().BeNull();
+            }
+
+            recorder.Clear();
+            await stream.Invoking(s => s.CompleteAsync()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state*");
+            await stream.Invoking(s => s.AbortAsync()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state*");
+        }
+
+        recorder.Commands.Should().BeEmpty();
+        (await chunks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(16);
+        (await bucket.Files.CountDocumentsAsync(FilterDefinition<GridFSFile<TestMetadata, ObjectId>>.Empty)).Should().Be(0);
+    }
+
+    [Test]
+    public async Task CompleteAsync_AfterRetryableWritesOnAnIdleSession_StoresTheFile()
+    {
+        var databaseName = TestDatabases.NewName("GridFSStreamRetryableWrites");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await GridFSUploadTransactionIntegrationTests.CreateCollectionsAsync(helper.Database);
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        await session.AbortTransactionAsync();
+        await using var stream = await bucket.OpenUploadStreamAsync("a.bin", session: session);
+        var content = GridFSUploads.Content(17 * ChunkSize);
+
+        await stream.WriteAsync(content);
+        var file = await stream.CompleteAsync();
+
+        recorder.For("insert", "bucket.chunks").Should().OnlyContain(c => c.Command.Contains("txnNumber") && !c.Command.Contains("autocommit"));
+        (await GridFSUploadTransactionIntegrationTests.DownloadAsync(helper.Database, file.Id)).Should().Equal(content);
+    }
+
+    [Test]
     public async Task CompleteAsync_InASecondTransactionOnTheSession_Throws()
     {
         var databaseName = TestDatabases.NewName("GridFSStreamTxnSecond");

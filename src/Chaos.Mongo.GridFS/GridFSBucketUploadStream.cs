@@ -35,6 +35,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     private Boolean _insertedFirstChunk;
     private Int64 _length;
     private UploadState _state;
+    private Boolean _transactionStateChanged;
 
     public GridFSBucketUploadStream(GridFSBucket<TMetadata, TFileId> bucket,
                                     TFileId id,
@@ -63,7 +64,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
 
     public override Boolean CanSeek => false;
 
-    public override Boolean CanWrite => !_disposed && _state == UploadState.Open;
+    public override Boolean CanWrite => !_disposed && _state == UploadState.Open && !_transactionStateChanged;
 
     public override TFileId Id => _bucket.ReadCapturedFileId(_fileId);
 
@@ -86,7 +87,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     /// </summary>
     internal Int64 NextChunkNumber { get; set; }
 
-    private Boolean TransactionStateChanged => _transactionState.HasChanged(_session);
+    private Boolean TransactionStateChanged => _transactionStateChanged = _transactionStateChanged || _transactionState.HasChanged(_session);
 
     public override async Task AbortAsync(CancellationToken cancellationToken = default)
     {

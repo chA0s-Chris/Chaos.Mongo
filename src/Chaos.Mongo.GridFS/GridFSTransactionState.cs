@@ -5,10 +5,9 @@ namespace Chaos.Mongo.GridFS;
 using MongoDB.Driver;
 
 /// <summary>
-/// The transaction state of a session when a stream was opened: whether it was in a transaction and, if so, that
-/// transaction's number.
+/// Whether a session is in a transaction and the number of the latest transaction still exposed by the driver.
 /// </summary>
-internal readonly record struct GridFSTransactionState(Boolean HasSession, Boolean InTransaction, Int64 TransactionNumber)
+internal readonly record struct GridFSTransactionState(Boolean HasSession, Boolean InTransaction, Int64? TransactionNumber)
 {
     /// <summary>
     /// Captures the transaction state of <paramref name="session"/>, or an unbound state without a session.
@@ -18,9 +17,7 @@ internal readonly record struct GridFSTransactionState(Boolean HasSession, Boole
         if (session is null)
             return default;
 
-        return session.IsInTransaction
-            ? new GridFSTransactionState(true, true, session.WrappedCoreSession.CurrentTransaction.TransactionNumber)
-            : new GridFSTransactionState(true, false, 0);
+        return new GridFSTransactionState(true, session.IsInTransaction, session.WrappedCoreSession.CurrentTransaction?.TransactionNumber);
     }
 
     /// <summary>
@@ -35,7 +32,11 @@ internal readonly record struct GridFSTransactionState(Boolean HasSession, Boole
 
         try
         {
-            return Capture(session) != this;
+            var current = Capture(session);
+            // Ordinary commands can clear the driver's completed transaction. A different transaction number that is
+            // still available identifies an intervening transaction, even if it ended before this check.
+            return !current.HasSession || current.InTransaction != InTransaction ||
+                   ((InTransaction || current.TransactionNumber.HasValue) && current.TransactionNumber != TransactionNumber);
         }
         catch (ObjectDisposedException)
         {

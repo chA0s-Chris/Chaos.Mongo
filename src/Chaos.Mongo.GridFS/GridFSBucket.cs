@@ -30,7 +30,7 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         Chunks = context.Database.GetCollection<GridFSChunk<TFileId>>($"{options.BucketName}{GridFSWireFormat.ChunksCollectionSuffix}", settings);
         var insertSettings = settings.Clone();
         insertSettings.AssignIdOnInsert = false;
-        FilesForInsert = context.Database.GetCollection<BsonDocument>(options.BucketName + GridFSWireFormat.FilesCollectionSuffix, insertSettings);
+        FilesForInsert = context.Database.GetCollection<BsonDocument>($"{options.BucketName}{GridFSWireFormat.FilesCollectionSuffix}", insertSettings);
         DatabaseName = context.Database.DatabaseNamespace.DatabaseName;
 
         var fileClassMap = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
