@@ -299,7 +299,9 @@ reads and cleanup.
 
 Chunks without a files document remain when an upload fails in a way that prevents its clean-up: a crashed process,
 a [faulted stream](#clean-up-and-cancellation), a clean-up failure, an abort without a confirmed unique chunks index,
-or a change of the session's transaction while the upload was open. `DeleteOrphanedChunksAsync(id)` removes them:
+or a change of the session's transaction while the upload was open. A delete outside a transaction can also leave
+chunks if it fails or is cancelled after removing the files document. If you know the file ID, use
+`DeleteOrphanedChunksAsync(id)` under the same concurrency restrictions:
 
 - It checks for a files document with that ID: on the primary outside a transaction, and through the transaction's
   view inside one.
