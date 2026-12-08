@@ -303,7 +303,9 @@ internal sealed class GridFSIndexes
             };
             try
             {
-                using var cursor = await _chunks.FindAsync(FilterDefinition<BsonDocument>.Empty, options, cancellationToken).ConfigureAwait(false);
+                using var cursor = await _chunks.WithReadConcern(ReadConcern.Local)
+                                                .FindAsync(FilterDefinition<BsonDocument>.Empty, options, cancellationToken)
+                                                .ConfigureAwait(false);
             }
             catch (MongoCommandException exception) when (exception.Code == BadValueErrorCode)
             {
