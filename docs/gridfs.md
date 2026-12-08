@@ -293,6 +293,10 @@ changing `length`, `chunkSize` or `uploadDate` by hand makes downloads report co
 
 ### Orphaned Chunks
 
+GridFS uses a chunk only when its `files_id` is present and the entire BSON value matches the file ID. A BSON-null ID
+matches an explicit BSON null. A row with a missing `files_id` or an array containing the ID stays outside that file's
+reads and cleanup.
+
 Chunks without a files document remain when an upload fails in a way that prevents its clean-up: a crashed process,
 a [faulted stream](#clean-up-and-cancellation), a clean-up failure, an abort without a confirmed unique chunks index,
 or a change of the session's transaction while the upload was open. `DeleteOrphanedChunksAsync(id)` removes them:
