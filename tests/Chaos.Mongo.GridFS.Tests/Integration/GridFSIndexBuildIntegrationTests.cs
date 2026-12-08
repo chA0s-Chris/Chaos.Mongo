@@ -45,7 +45,7 @@ public class GridFSIndexBuildIntegrationTests
             await chunks.InsertOneAsync(GridFSIndexesIntegrationTests.GridFSChunkDocument("File"));
 
         var admin = helper.Client.GetDatabase("admin");
-        var configured = await ConfigureIndexBuildPauseAsync(admin, "alwaysOn");
+        await ConfigureIndexBuildPauseAsync(admin, "alwaysOn");
         var build = chunks.Indexes.CreateOneAsync(
             new CreateIndexModel<BsonDocument>(new BsonDocument
                                                {
@@ -59,12 +59,7 @@ public class GridFSIndexBuildIntegrationTests
                                                }));
         try
         {
-            await admin.RunCommandAsync<BsonDocument>(new BsonDocument
-            {
-                { "waitForFailPoint", PauseIndexBuild },
-                { "timesEntered", configured["count"].ToInt64() + 1 },
-                { "maxTimeMS", 10_000 }
-            });
+            await WaitForPendingChunksIndexAsync(helper.Database, build);
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
             await bucket.EnsureIndexesAsync(timeout.Token);
             cache.TryGet(databaseName, "bucket").Should().BeNull();
@@ -96,10 +91,35 @@ public class GridFSIndexBuildIntegrationTests
         (await strictIndexes.EnsureAsync(CancellationToken.None)).HasUniqueChunksIndex.Should().BeTrue();
     }
 
-    private static Task<BsonDocument> ConfigureIndexBuildPauseAsync(IMongoDatabase admin, String mode)
+    private static Task ConfigureIndexBuildPauseAsync(IMongoDatabase admin, String mode)
         => admin.RunCommandAsync<BsonDocument>(new BsonDocument
         {
             { "configureFailPoint", PauseIndexBuild },
             { "mode", mode }
         });
+
+    private static async Task WaitForPendingChunksIndexAsync(IMongoDatabase database, Task build)
+    {
+        // The server-wide failpoint can also be entered by another index build. Wait for this collection's build.
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+        var command = new BsonDocument
+        {
+            { "listIndexes", "bucket.chunks" },
+            { "includeBuildUUIDs", true }
+        };
+        while (true)
+        {
+            if (build.IsCompleted)
+            {
+                await build;
+                Assert.Fail("The chunks index build completed before it could be observed pending.");
+            }
+
+            var result = await database.RunCommandAsync<BsonDocument>(command, cancellationToken: timeout.Token);
+            if (result["cursor"]["firstBatch"].AsBsonArray.Any(index => index.AsBsonDocument.Contains("buildUUID") && index["spec"]["name"] == "external_unique"))
+                return;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+        }
+    }
 }
