@@ -10,10 +10,13 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     /// <summary>
     /// Reads the raw files document with the raw <paramref name="id"/>, or returns <c>null</c> when it does not exist.
     /// </summary>
-    internal async Task<BsonDocument?> FindFileDocumentAsync(BsonValue id, IClientSessionHandle? session, CancellationToken cancellationToken)
+    internal async Task<BsonDocument?> FindFileDocumentAsync(BsonValue id,
+                                                             IClientSessionHandle? session,
+                                                             CancellationToken cancellationToken,
+                                                             BsonDocument? projection = null)
     {
         var filter = new BsonDocument(GridFSWireFormat.IdElement, new BsonDocument("$eq", id));
-        return await FindFirstFileDocumentAsync(filter, null, 0, session, cancellationToken).ConfigureAwait(false);
+        return await FindFirstFileDocumentAsync(filter, null, 0, session, cancellationToken, projection).ConfigureAwait(false);
     }
 
     private static void ThrowIfNotWritable(Stream destination)
@@ -106,12 +109,14 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                  BsonDocument? sort,
                                                                  Int32 skip,
                                                                  IClientSessionHandle? session,
-                                                                 CancellationToken cancellationToken)
+                                                                 CancellationToken cancellationToken,
+                                                                 BsonDocument? projection = null)
     {
         var options = new FindOptions<BsonDocument>
         {
             Collation = Collation.Simple,
             Limit = 1,
+            Projection = projection,
             Skip = skip,
             Sort = sort
         };

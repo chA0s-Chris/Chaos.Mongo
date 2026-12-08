@@ -33,8 +33,8 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
         FilesForInsert = context.Database.GetCollection<BsonDocument>($"{options.BucketName}{GridFSWireFormat.FilesCollectionSuffix}", insertSettings);
         DatabaseName = context.Database.DatabaseNamespace.DatabaseName;
         FilesOnPrimary = Files.WithReadPreference(ReadPreference.Primary).WithReadConcern(ReadConcern.Local);
-        FilesRaw = context.Database.GetCollection<BsonDocument>(options.BucketName + GridFSWireFormat.FilesCollectionSuffix, settings);
-        ChunksRaw = context.Database.GetCollection<BsonDocument>(options.BucketName + GridFSWireFormat.ChunksCollectionSuffix, settings);
+        FilesRaw = context.Database.GetCollection<BsonDocument>($"{options.BucketName}{GridFSWireFormat.FilesCollectionSuffix}", settings);
+        ChunksRaw = context.Database.GetCollection<BsonDocument>($"{options.BucketName}{GridFSWireFormat.ChunksCollectionSuffix}", settings);
 
         var fileClassMap = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
         IdSerializer = fileClassMap.IdMemberMap.GetSerializer();

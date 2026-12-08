@@ -389,7 +389,8 @@ public class GridFSDownloadValidationIntegrationTests
     public async Task OpenDownloadStreamAsync_FileChangedWhileConsumingTheFinalChunk_ChecksVersionAtTheEnd([Values] Boolean snapshot)
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadBufferedChange");
-        await using var serviceProvider = CreateServices(databaseName);
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
         var helper = serviceProvider.GetRequiredService<IMongoHelper>();
         var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
         var content = new Byte[]
@@ -406,6 +407,8 @@ public class GridFSDownloadValidationIntegrationTests
             })
             : null;
         await using var stream = await bucket.OpenDownloadStreamAsync(file.Id, session);
+        recorder.For("find", "bucket.files").Should().ContainSingle().Subject.Command.Contains("projection").Should().BeFalse();
+        recorder.Clear();
         var firstByte = new Byte[1];
         (await stream.ReadAsync(firstByte)).Should().Be(1);
         firstByte.Should().Equal(1);
@@ -434,6 +437,15 @@ public class GridFSDownloadValidationIntegrationTests
             await stream.Invoking(s => s.ReadAsync(remaining.AsMemory()).AsTask()).Should().ThrowAsync<GridFSFileChangedException>();
             stream.Position.Should().Be(1);
         }
+
+        var projection = recorder.For("find", "bucket.files").Should().ContainSingle().Subject.Command["projection"].AsBsonDocument;
+        projection.Should().BeEquivalentTo(new BsonDocument
+        {
+            { "_id", 0 },
+            { "uploadDate", 1 },
+            { "length", 1 },
+            { "chunkSize", 1 }
+        });
     }
 
     [Test]

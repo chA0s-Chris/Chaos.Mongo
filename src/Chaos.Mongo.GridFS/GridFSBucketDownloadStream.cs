@@ -16,6 +16,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
 {
     private const Int64 MaximumBatchBytes = 16 * 1024 * 1024;
     private const Int32 MaximumBatchChunks = 16;
+
     private readonly GridFSBucket<TMetadata, TFileId> _bucket;
     private readonly IClientSessionHandle? _session;
     private readonly GridFSStoredFile _stored;
@@ -231,7 +232,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
 
     private async Task EnsureUnchangedAsync(CancellationToken cancellationToken)
     {
-        var current = await _bucket.FindFileDocumentAsync(_stored.Id, _session, cancellationToken).ConfigureAwait(false);
+        var current = await _bucket.FindFileDocumentAsync(_stored.Id, _session, cancellationToken, GridFSStoredFile.VersionProjection).ConfigureAwait(false);
         if (current is null || !_stored.IsSameVersion(current))
         {
             throw new GridFSFileChangedException(

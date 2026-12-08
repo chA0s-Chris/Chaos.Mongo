@@ -20,6 +20,17 @@ internal sealed class GridFSStoredFile
     }
 
     /// <summary>
+    /// Gets the projection for a version check.
+    /// </summary>
+    public static BsonDocument VersionProjection { get; } = new()
+    {
+        { GridFSWireFormat.IdElement, 0 },
+        { GridFSWireFormat.FileUploadDateElement, 1 },
+        { GridFSWireFormat.FileLengthElement, 1 },
+        { GridFSWireFormat.FileChunkSizeElement, 1 }
+    };
+
+    /// <summary>
     /// Gets the chunk size in bytes.
     /// </summary>
     public Int32 ChunkSizeBytes { get; }
