@@ -132,6 +132,21 @@ public class GridFSSerializationSetupTests
     }
 
     [Test]
+    public void GetBucket_FileClassMapWithMetadataAsExtraElements_ThrowsBeforeAnyCommand()
+    {
+        RegisterFileClassMap<BsonDocument>(cm => cm.SetExtraElementsMember(cm.GetMemberMap(f => f.Metadata)));
+        var recorder = new CommandRecorder();
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit", recorder: recorder);
+        var provider = serviceProvider.GetRequiredService<IGridFSBucketProvider>();
+
+        var act = () => provider.GetBucket<BsonDocument>("mismatch");
+
+        act.Should().Throw<InvalidOperationException>()
+           .WithMessage($"*{typeof(GridFSFile<BsonDocument, ObjectId>).FullName}*'Metadata'*must not capture extra elements*");
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
     public void GetBucket_FileClassMapWithIgnoreIfDefault_ThrowsInvalidOperationException()
     {
         RegisterFileClassMap<IgnoreIfDefaultMetadata>(cm => cm.GetMemberMap(f => f.Length).SetIgnoreIfDefault(true));

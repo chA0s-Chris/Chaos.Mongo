@@ -165,6 +165,9 @@ internal static class GridFSSerializationSetup
         if (BsonClassMap.IsClassMapRegistered(typeof(GridFSFile<TMetadata, TFileId>)))
         {
             var existing = BsonClassMap.LookupClassMap(typeof(GridFSFile<TMetadata, TFileId>));
+            if (existing.ExtraElementsMemberMap is { } extraElements)
+                throw Mismatch(existing.ClassType, $"member '{extraElements.MemberName}' must not capture extra elements");
+
             CheckIgnoreExtraElements(existing);
 
             // Buckets with other metadata types share the chunks class map, so the ID must use its files_id serializer. A
