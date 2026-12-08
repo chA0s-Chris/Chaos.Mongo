@@ -24,8 +24,8 @@ internal class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadata, TFile
         var options = context.Options;
         var settings = options.CreateCollectionSettings();
         BucketName = options.BucketName;
-        Files = context.Database.GetCollection<GridFSFile<TMetadata, TFileId>>(options.BucketName + GridFSWireFormat.FilesCollectionSuffix, settings);
-        Chunks = context.Database.GetCollection<GridFSChunk<TFileId>>(options.BucketName + GridFSWireFormat.ChunksCollectionSuffix, settings);
+        Files = context.Database.GetCollection<GridFSFile<TMetadata, TFileId>>($"{options.BucketName}{GridFSWireFormat.FilesCollectionSuffix}", settings);
+        Chunks = context.Database.GetCollection<GridFSChunk<TFileId>>($"{options.BucketName}{GridFSWireFormat.ChunksCollectionSuffix}", settings);
         _indexes = new GridFSIndexes(context.Database, options.BucketName, settings, context.IndexCache, context.Logger);
     }
 

@@ -112,7 +112,8 @@ internal static class GridFSSerializationSetup
 
     private static InvalidOperationException Mismatch(Type classType, String detail)
         => new($"The class map of '{classType.FullName}' does not match the GridFS wire format: its {detail}. " +
-               "Remove the class map and let Chaos.Mongo.GridFS register it.");
+               "If the application registered the class map, remove that registration. The MongoDB driver can also create a class map automatically. " +
+               "Resolve the GridFS bucket before using its file type with the driver.");
 
     private static void RegisterChunkClassMap<TFileId>(IBsonSerializer idSerializer, Type fileType)
         where TFileId : notnull
@@ -170,13 +171,13 @@ internal static class GridFSSerializationSetup
 
             CheckIgnoreExtraElements(existing);
 
-            // Buckets with other metadata types share the chunks class map, so the ID must use its files_id serializer. A
-            // binary Guid serializer without a representation cannot write the ID.
+            // Validate Guid IDs against the resolved serializer before any files map can set the shared chunks serializer.
+            var guidIdSerializer = typeof(TFileId) == typeof(Guid) ? ResolveIdSerializer<TFileId>() : null;
             var filesIdSerializer = BsonClassMap.IsClassMapRegistered(typeof(GridFSChunk<TFileId>))
                 ? BsonClassMap.LookupClassMap(typeof(GridFSChunk<TFileId>)).GetMemberMap(nameof(GridFSChunk<TFileId>.FilesId))?.GetSerializer()
                 : null;
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Id), GridFSWireFormat.IdElement, true,
-                        s => !IsUnspecifiedBinaryGuidSerializer(s) &&
+                        s => (guidIdSerializer is null || AreEquivalent(guidIdSerializer, s)) &&
                              (filesIdSerializer is null || AreEquivalent(filesIdSerializer, s)));
             CheckMember(existing, nameof(GridFSFile<TMetadata, TFileId>.Filename), GridFSWireFormat.FileFilenameElement, false,
                         s => s is StringSerializer { Representation: BsonType.String }, true);

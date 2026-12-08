@@ -243,6 +243,38 @@ public class GridFSSerializationSetupTests
     }
 
     [Test]
+    public void GetBucket_FileClassMapWithConflictingGuidSerializer_LeavesChunksMapUnregistered()
+    {
+        var result = IsolatedConventionTestProcess.Run(
+            $"{typeof(GridFSSerializationSetupTests).FullName}.{nameof(GetBucket_FileClassMapWithConflictingGuidSerializer_IsolatedCase)}");
+
+        result.ExitCode.Should().Be(0, "the isolated case must pass; output:\n{0}\n{1}", result.StandardOutput, result.StandardError);
+    }
+
+    [Test]
+    [Explicit("Runs in an isolated process through GetBucket_FileClassMapWithConflictingGuidSerializer_LeavesChunksMapUnregistered.")]
+    public void GetBucket_FileClassMapWithConflictingGuidSerializer_IsolatedCase()
+    {
+        var serializer = new GuidSerializer(GuidRepresentation.Standard);
+        BsonSerializer.RegisterSerializer(serializer);
+        BsonClassMap.RegisterClassMap<GridFSFile<ConflictingGuidIdMetadata, Guid>>(cm =>
+        {
+            cm.SetIgnoreExtraElements(true);
+            cm.MapIdMember(f => f.Id).SetElementName("_id").SetSerializer(new GuidSerializer(GuidRepresentation.CSharpLegacy));
+            MapRemainingMembers(cm);
+        });
+
+        AssertResolutionThrows<ConflictingGuidIdMetadata, Guid>("*'Id'*'_id'*serializer*");
+
+        BsonClassMap.IsClassMapRegistered(typeof(GridFSChunk<Guid>)).Should().BeFalse();
+        using var serviceProvider = GridFSTestServices.Create(GridFSTestServices.UnusedConnectionString, "unit");
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, Guid>("matching");
+        bucket.BucketName.Should().Be("matching");
+        var chunksMap = BsonClassMap.LookupClassMap(typeof(GridFSChunk<Guid>));
+        chunksMap.GetMemberMap(nameof(GridFSChunk<Guid>.FilesId)).GetSerializer().Should().BeSameAs(serializer);
+    }
+
+    [Test]
     public void GetBucket_FileClassMapThatWritesNullMetadata_ThrowsInvalidOperationException()
     {
         RegisterFileClassMap<NullMetadataMetadata>(cm => cm.GetMemberMap(f => f.Metadata).SetIgnoreIfNull(false));
@@ -403,6 +435,8 @@ public class GridFSSerializationSetupTests
             change(cm);
         });
 }
+
+public sealed class ConflictingGuidIdMetadata;
 
 public sealed class CustomIdSerializerMetadata;
 

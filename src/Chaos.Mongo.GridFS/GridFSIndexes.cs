@@ -44,10 +44,10 @@ internal sealed class GridFSIndexes
         _logger = logger;
         _databaseName = database.DatabaseNamespace.DatabaseName;
 
-        var files = database.GetCollection<BsonDocument>(bucketName + GridFSWireFormat.FilesCollectionSuffix, settings);
+        var files = database.GetCollection<BsonDocument>($"{bucketName}{GridFSWireFormat.FilesCollectionSuffix}", settings);
         var writeConcern = files.Settings.WriteConcern.IsAcknowledged ? files.Settings.WriteConcern : WriteConcern.Acknowledged;
         _files = files.WithReadPreference(ReadPreference.Primary).WithWriteConcern(writeConcern);
-        _chunks = database.GetCollection<BsonDocument>(bucketName + GridFSWireFormat.ChunksCollectionSuffix, settings)
+        _chunks = database.GetCollection<BsonDocument>($"{bucketName}{GridFSWireFormat.ChunksCollectionSuffix}", settings)
                           .WithReadPreference(ReadPreference.Primary)
                           .WithWriteConcern(writeConcern);
     }
