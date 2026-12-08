@@ -310,8 +310,8 @@ public interface IGridFSBucket<TMetadata, TFileId>
     ///     The new content is staged as chunks under a temporary ID. Then the old chunks are deleted, the staged chunks are
     ///     moved to the file's ID, and the files document gets the new <c>length</c>, <c>chunkSize</c> and
     ///     <c>uploadDate</c>. The ID, the filename and other fields stay. <c>uploadDate</c> becomes the later of now and the
-    ///     previous upload date plus one millisecond, so every replace changes it and a concurrent full download throws
-    ///     <see cref="GridFSFileChangedException"/>.
+    ///     previous upload date plus one millisecond. A concurrent full download that observes the changed version
+    ///     throws <see cref="GridFSFileChangedException"/>. A snapshot read can continue reading the original version.
     ///     </para>
     ///     <para>
     ///     A source error or cancellation before the destructive phase cleans up staged chunks in the original active

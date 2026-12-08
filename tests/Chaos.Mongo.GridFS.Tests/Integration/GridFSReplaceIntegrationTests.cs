@@ -122,9 +122,15 @@ public class GridFSReplaceIntegrationTests
         session.StartTransaction();
         var id = ObjectId.GenerateNewId();
 
-        var act = session.Invoking(s => Replace(bucket, method, s, id, new MemoryStream(GridFSUploads.Content(10)), null));
+        using var source = new RecordingSourceStream(GridFSUploads.Content(10));
+        source.PositionSetterException = new IOException("The source position cannot be restored.");
+
+        // The assertion awaits replacement before the source is disposed.
+        // ReSharper disable once AccessToDisposedClosure
+        var act = session.Invoking(s => Replace(bucket, method, s, id, source, null));
 
         await act.Should().ThrowAsync<GridFSFileNotFoundException>().WithMessage($"*no file with the ID {id}*");
+        source.BytesRead.Should().Be(0);
         await session.AbortTransactionAsync();
     }
 
@@ -309,6 +315,47 @@ public class GridFSReplaceIntegrationTests
         (await documents.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
         (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
         (await helper.Database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
+    }
+
+    [Test]
+    public async Task ReplaceFromStreamAsync_SourceFailureWhileStaging_PreservesAnArrayValuedReference()
+    {
+        var databaseName = TestDatabases.NewName("GridFSReplaceStagingReference");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        var content = GridFSUploads.Content(3 * ChunkSize);
+        var file = await bucket.UploadFromBytesAsync("a.bin", content);
+        var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+        var malformedId = ObjectId.GenerateNewId();
+        var stagedFilter = new BsonDocument("files_id", new BsonDocument("$ne", file.Id));
+        using var session = await helper.Client.StartSessionAsync();
+        session.StartTransaction();
+        using var source = new RecordingSourceStream(GridFSUploads.Content(16 * ChunkSize));
+        source.EndOfContentAction = () =>
+        {
+            // Replacement reads the source before the session is disposed.
+            // ReSharper disable AccessToDisposedClosure
+            var staged = chunks.Find(session, stagedFilter).Limit(1).First();
+            var malformed = GridFSDownloadIntegrationTests.Chunk(new BsonArray
+            {
+                staged["files_id"]
+            }, 99, [42]);
+            malformed["_id"] = malformedId;
+            chunks.InsertOne(session, malformed);
+            // ReSharper restore AccessToDisposedClosure
+            throw new IOException("source failed");
+        };
+
+        // The assertion awaits replacement before the source is disposed.
+        // ReSharper disable once AccessToDisposedClosure
+        var act = session.Invoking(s => bucket.ReplaceFromStreamAsync(s, file.Id, source));
+
+        await act.Should().ThrowAsync<IOException>().WithMessage("source failed");
+        await session.CommitTransactionAsync();
+        var remaining = await chunks.Find(stagedFilter).ToListAsync();
+        remaining.Should().ContainSingle().Which["_id"].Should().Be(new BsonObjectId(malformedId));
+        (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
     }
 
     [Test]
@@ -578,7 +625,7 @@ public class GridFSReplaceIntegrationTests
     }
 
     [Test]
-    public async Task ReplaceFromBytesAsync_StagedChunkDeletedBeforeItIsMoved_ThrowsAndKeepsThePreviousContent()
+    public async Task ReplaceFromBytesAsync_StagedChunkMissingOrMalformed_ThrowsAndKeepsThePreviousContent([Values] Boolean arrayReference)
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceStagedDeleted");
         await using var serviceProvider = CreateServices(databaseName);
@@ -591,15 +638,32 @@ public class GridFSReplaceIntegrationTests
         session.StartTransaction();
         ((GridFSBucket<TestMetadata, ObjectId>)bucket).ReplaceHook = async (step, _) =>
         {
+            if (step != GridFSReplaceStep.AfterOldChunksDeleted)
+                return;
+
             // The replace runs the hook before the session is disposed.
-            // ReSharper disable once AccessToDisposedClosure
-            if (step == GridFSReplaceStep.AfterOldChunksDeleted)
+            // ReSharper disable AccessToDisposedClosure
+            if (arrayReference)
+            {
+                var chunkZero = new BsonDocument("n", 0);
+                var staged = await chunks.Find(session, chunkZero).SingleAsync();
+                var idFilter = new BsonDocument("_id", staged["_id"]);
+                var update = Builders<BsonDocument>.Update.Set("files_id", new BsonArray
+                {
+                    staged["files_id"]
+                });
+                await chunks.UpdateOneAsync(session, idFilter, update);
+            }
+            else
+            {
                 await chunks.DeleteManyAsync(session, FilterDefinition<BsonDocument>.Empty);
+            }
+            // ReSharper restore AccessToDisposedClosure
         };
 
         var act = session.Invoking(s => bucket.ReplaceFromBytesAsync(s, file.Id, GridFSUploads.Content(4 * ChunkSize)));
 
-        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*staged chunk*was deleted before it was moved*");
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*staged chunk*could not be found before it was moved*");
         session.IsInTransaction.Should().BeFalse();
         (await bucket.DownloadAsBytesAsync(file.Id)).Should().Equal(content);
         (await chunks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(3);
@@ -949,6 +1013,7 @@ public class GridFSReplaceIntegrationTests
             if (++deserializations != 2)
                 return;
 
+            // Replacement invokes the callback before the session is disposed. The test clears it in finally.
             // ReSharper disable AccessToDisposedClosure
             if (commitStaging)
                 session.CommitTransaction();

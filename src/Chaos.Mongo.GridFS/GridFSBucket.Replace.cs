@@ -51,7 +51,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
         try
         {
-            var filter = new BsonDocument(GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", stagingId));
+            var filter = CreateChunkFileIdFilter(stagingId);
             await ChunksRaw.DeleteManyAsync(session, filter, new DeleteOptions
                            {
                                Collation = Collation.Simple
@@ -134,16 +134,13 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             };
             for (var chunkNumber = 0L; chunkNumber < staged.ChunkCount; chunkNumber++)
             {
-                var chunkFilter = new BsonDocument
-                {
-                    { GridFSWireFormat.ChunkFilesIdElement, new BsonDocument("$eq", stagingId) },
-                    { GridFSWireFormat.ChunkNumberElement, new BsonDocument("$eq", (Int32)chunkNumber) }
-                };
+                var chunkFilter = CreateChunkFileIdFilter(stagingId)
+                    .Add(GridFSWireFormat.ChunkNumberElement, new BsonDocument("$eq", (Int32)chunkNumber));
                 var promoted = await ChunksRaw.UpdateOneAsync(session, chunkFilter, promote, promoteOptions, CancellationToken.None).ConfigureAwait(false);
                 if (promoted.MatchedCount != 1)
                 {
                     throw new InvalidOperationException(
-                        $"A staged chunk of the replace of GridFS file {idValue} in bucket '{BucketName}' was deleted before it was moved to the file.");
+                        $"A staged chunk of the replace of GridFS file {idValue} in bucket '{BucketName}' could not be found before it was moved to the file.");
                 }
             }
 
@@ -414,11 +411,13 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         // starting position. It returns at the end of the source, before the destructive phase, so a failure to restore
         // the position counts as a source error and cannot follow a replace that is already applied.
         var startPosition = source.Position;
+        var sourceReadStarted = false;
         var rewindAttempted = false;
         try
         {
             return await ReplaceCoreAsync(session, transaction, id, chunkSizeBytes, metadata, async (buffer, token) =>
             {
+                sourceReadStarted = true;
                 var count = await source.ReadAsync(buffer, token).ConfigureAwait(false);
                 if (count == 0)
                 {
@@ -429,7 +428,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                 return count;
             }, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception exception) when (!rewindAttempted)
+        catch (Exception exception) when (sourceReadStarted && !rewindAttempted)
         {
             RestoreSourcePositionAfterFailure(source, startPosition, exception);
             throw;
