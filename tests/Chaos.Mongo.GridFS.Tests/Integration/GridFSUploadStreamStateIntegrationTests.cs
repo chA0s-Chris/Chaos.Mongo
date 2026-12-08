@@ -175,6 +175,35 @@ public class GridFSUploadStreamStateIntegrationTests
     }
 
     [Test]
+    public async Task AbortAsync_BsonNullFileId_DeletesOnlyChunksWithAnExactReference()
+    {
+        var databaseName = TestDatabases.NewName("GridFSAbortNullId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("bucket");
+        var id = BsonNull.Value;
+        var missing = GridFSUploads.ChunkWithoutExactReference(id, 20, missingFileId: true);
+        var array = GridFSUploads.ChunkWithoutExactReference(id, 21, missingFileId: false);
+        var chunks = database.GetCollection<BsonDocument>("bucket.chunks");
+        await chunks.InsertManyAsync([missing, array]);
+        await bucket.EnsureIndexesAsync();
+        await using var stream = await bucket.OpenUploadStreamAsync(id, "abort.bin", new GridFSUploadOptions<TestMetadata>
+        {
+            ChunkSizeBytes = 1
+        });
+        await stream.WriteAsync(new Byte[17]);
+
+        await stream.AbortAsync();
+
+        var remaining = await chunks.Find(FilterDefinition<BsonDocument>.Empty).ToListAsync();
+        remaining.Select(chunk => chunk["_id"]).Should().BeEquivalentTo(new[]
+        {
+            missing["_id"],
+            array["_id"]
+        });
+    }
+
+    [Test]
     public async Task AbortAsync_GeneratedIdWithANonUniqueChunksIndex_DeletesTheChunks([Values] Boolean dispose)
     {
         var databaseName = TestDatabases.NewName("GridFSStreamAbortGenerated");
@@ -530,7 +559,10 @@ public class GridFSUploadStreamStateIntegrationTests
     {
         var delete = recorder.For("delete", "bucket.chunks").Should().ContainSingle().Subject;
         var statement = delete.Command["deletes"].AsBsonArray.Should().ContainSingle().Subject.AsBsonDocument;
-        statement["q"].Should().Be(new BsonDocument("files_id", new BsonDocument("$eq", id)));
+        var query = statement["q"].AsBsonDocument;
+        query["files_id"]["$eq"].Should().Be(id);
+        query["files_id"]["$exists"].AsBoolean.Should().BeTrue();
+        query["$expr"]["$eq"].AsBsonArray.Should().Equal("$files_id", new BsonDocument("$literal", id));
         statement["collation"].Should().Be(new BsonDocument("locale", "simple"));
         statement["limit"].ToInt32().Should().Be(0);
         return delete;

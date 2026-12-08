@@ -104,4 +104,23 @@ public static class GridFSUploads
         for (var offset = 0; offset < content.Length; offset += WriteSize)
             await stream.WriteAsync(content.AsMemory(offset, Math.Min(WriteSize, content.Length - offset)), cancellationToken);
     }
+
+    internal static BsonDocument ChunkWithoutExactReference(BsonValue id, Int32 number, Boolean missingFileId)
+    {
+        var chunk = new BsonDocument
+        {
+            { "_id", ObjectId.GenerateNewId() },
+            { "n", number },
+            { "data", new BsonBinaryData([0x55]) }
+        };
+        if (!missingFileId)
+        {
+            chunk.Add("files_id", new BsonArray
+            {
+                id
+            });
+        }
+
+        return chunk;
+    }
 }

@@ -61,8 +61,31 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
 
     private IBsonSerializer MetadataSerializer { get; }
 
+    // Retain indexed equality while requiring the whole stored reference. Query equality also matches array elements
+    // and treats a missing field as null when the operand is BSON null.
+    internal static BsonDocument CreateChunkFileIdFilter(BsonValue id)
+        => new()
+        {
+            {
+                GridFSWireFormat.ChunkFilesIdElement, new BsonDocument
+                {
+                    { "$eq", id },
+                    { "$exists", true }
+                }
+            },
+            {
+                "$expr", new BsonDocument("$eq", new BsonArray
+                {
+                    $"${GridFSWireFormat.ChunkFilesIdElement}",
+                    new BsonDocument("$literal", id)
+                })
+            }
+        };
+
     internal static FilterDefinition<TDocument> CreateSerializedIdFilter<TDocument>(String elementName, BsonValue id)
-        => new BsonDocumentFilterDefinition<TDocument>(new BsonDocument(elementName, new BsonDocument("$eq", id)));
+        => new BsonDocumentFilterDefinition<TDocument>(elementName == GridFSWireFormat.ChunkFilesIdElement
+                                                           ? CreateChunkFileIdFilter(id)
+                                                           : new BsonDocument(elementName, new BsonDocument("$eq", id)));
 
     internal BsonValue CaptureFileId(TFileId id) => CopySerializedId(SerializeValue(IdSerializer, id));
 

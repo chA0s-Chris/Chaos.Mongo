@@ -323,7 +323,7 @@ services.AddMongo(...)
   - The serializer for `TFileId` is resolved once and applied identically to `_id` and `files_id`.
   - The files collection used for inserts sets `AssignIdOnInsert = false`, and `_id` is written even when it holds a default value.
   - `IGridFSBucket<TMetadata>` generates its `ObjectId` before writing the first chunk.
-  - Every command that embeds a caller-supplied ID filters `_id` or `files_id` with `$eq`, using the simple (binary) collation.
+  - Every command that embeds a caller-supplied ID filters `_id` or `files_id` with `$eq`, using the simple (binary) collation. A chunks filter also requires a present `files_id` equal to the entire BSON ID. BSON null is a valid ID and remains distinct from a missing field.
 - **`Guid` IDs.**
   - `WithGridFS` tries to register a `GuidSerializer` with `GuidRepresentation.Standard`, as `MongoEventStoreSerializationSetup.EnsureGuidSerializer()` does, and keeps any serializer that already exists.
   - The `_id` and `files_id` members use the registry's `Guid` serializer only when it has a specified representation, and otherwise their own Standard `GuidSerializer`.
