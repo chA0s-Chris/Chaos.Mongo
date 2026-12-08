@@ -25,6 +25,12 @@ public interface IGridFSBucket<TMetadata> : IGridFSBucket<TMetadata, ObjectId>
     /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document.</exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
+    /// <remarks>
+    /// Index preparation runs before the first server write, so it can fail during
+    /// <see cref="Stream.WriteAsync(ReadOnlyMemory{Byte},CancellationToken)"/> or
+    /// <see cref="GridFSUploadStream{TMetadata,TFileId}.CompleteAsync"/>. The stream is bound to the session's
+    /// transaction state when opened. Keep that state unchanged until the stream is closed.
+    /// </remarks>
     Task<GridFSUploadStream<TMetadata, ObjectId>> OpenUploadStreamAsync(String filename,
                                                                         GridFSUploadOptions<TMetadata>? options = null,
                                                                         IClientSessionHandle? session = null,
