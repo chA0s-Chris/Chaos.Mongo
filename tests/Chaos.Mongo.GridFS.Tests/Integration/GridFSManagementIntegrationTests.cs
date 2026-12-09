@@ -28,6 +28,29 @@ public class GridFSManagementIntegrationTests
     public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
 
     [Test]
+    public async Task RenameAndDelete_DocumentIdWithValidDbRef_ManageTheStoredFile([Values] Boolean withDatabase)
+    {
+        var databaseName = TestDatabases.NewName("GridFSManageDbRef");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonDocument>("bucket");
+        var id = new BsonDocument("$ref", "items").Add("$id", 1);
+        if (withDatabase)
+            id.Add("$db", databaseName);
+
+        var content = GridFSUploads.Content(10);
+        await bucket.UploadFromBytesAsync(id, "original.bin", content);
+
+        await bucket.RenameAsync(id, "renamed.bin");
+
+        (await bucket.DownloadAsBytesByNameAsync("renamed.bin")).Should().Equal(content);
+        await bucket.DeleteAsync(id);
+
+        (await bucket.Files.CountDocumentsAsync(FilterDefinition<GridFSFile<TestMetadata, BsonDocument>>.Empty)).Should().Be(0);
+        (await database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
+    }
+
+    [Test]
     public async Task ManagementOperation_UndefinedId_ThrowsArgumentExceptionBeforeAnyCommand(
         [Values(ManagementOperation.Delete, ManagementOperation.Rename, ManagementOperation.DeleteOrphanedChunks)]
         ManagementOperation operation)

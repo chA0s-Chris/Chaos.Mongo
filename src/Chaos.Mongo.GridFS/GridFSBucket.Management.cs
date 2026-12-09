@@ -7,6 +7,16 @@ using MongoDB.Driver;
 
 internal partial class GridFSBucket<TMetadata, TFileId>
 {
+    private static FilterDefinition<BsonDocument> CreateFileWriteFilter(BsonValue id)
+    {
+        var filter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id);
+        // SERVER-126499: a second predicate bypasses the Express write path for dollar-prefixed document IDs, including DBRefs.
+        if (id is BsonDocument { ElementCount: > 0 } document && document.GetElement(0).Name.StartsWith('$'))
+            filter &= Builders<BsonDocument>.Filter.Exists(GridFSWireFormat.IdElement);
+
+        return filter;
+    }
+
     private async Task<Int64> DeleteChunksAsync(BsonValue id, IClientSessionHandle? session, CancellationToken cancellationToken)
     {
         var filter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.ChunkFilesIdElement, id);
@@ -40,7 +50,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         var capturedId = CaptureFileId(id);
         EnsureManagementTransactionUnchanged(transaction, session);
         ValidateLookupId(capturedId);
-        var filesFilter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, capturedId);
+        var filesFilter = CreateFileWriteFilter(capturedId);
         var result = session is null
             ? await FilesRaw.DeleteOneAsync(filesFilter, options, cancellationToken).ConfigureAwait(false)
             : await FilesRaw.DeleteOneAsync(session, filesFilter, options, cancellationToken).ConfigureAwait(false);
@@ -108,7 +118,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         var capturedId = CaptureFileId(id);
         EnsureManagementTransactionUnchanged(transaction, session);
         ValidateLookupId(capturedId);
-        var filter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, capturedId);
+        var filter = CreateFileWriteFilter(capturedId);
         var update = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.FileFilenameElement, newFilename));
         var options = new UpdateOptions
         {
