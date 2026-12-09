@@ -390,6 +390,20 @@ public class GridFSDownloadIntegrationTests
     }
 
     [Test]
+    public async Task Download_UndefinedId_ThrowsArgumentExceptionBeforeAnyCommand([Values] DownloadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadUndefined");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("values");
+
+        var act = () => GridFSDownloads.DownloadAsync(bucket, method, BsonUndefined.Value);
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("id");
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
     public async Task Download_RegularExpressionIdMatchingAStringId_ThrowsGridFSFileNotFoundException([Values] DownloadMethod method)
     {
         var databaseName = TestDatabases.NewName("GridFSDownloadRegex");

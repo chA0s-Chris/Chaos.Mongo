@@ -127,6 +127,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
   - a download in a snapshot session returns the original bytes.
 - [x] `DownloadAsBytesAsync` throws before reading any chunks when the file is larger than `Array.MaxLength` or than the given maximum length.
 - [x] A missing file throws `GridFSFileNotFoundException`. For a bucket whose `TFileId` is `BsonValue`, a download with a `BsonRegularExpression` ID whose pattern matches an existing file's string ID also throws `GridFSFileNotFoundException`.
+- [x] An ID that serializes to BSON undefined throws `ArgumentException` before any database command.
 - [x] With a session, downloads use it for every read. Inside a transaction, they see the transaction's uncommitted uploads.
 - [x] Tests cover these behaviours.
 - [x] On this branch, `bash ./build.sh PackCheck` passes, and `bash ./build.sh Test` passes on Primary, including the coverage gate.

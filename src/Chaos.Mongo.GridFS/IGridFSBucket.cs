@@ -41,6 +41,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The file's content.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The ID serializes to BSON undefined.</exception>
     /// <exception cref="ArgumentOutOfRangeException"><paramref name="maximumLength"/> is not positive.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
     /// <exception cref="InvalidOperationException">The file is longer than the maximum length; no chunk is read.</exception>
@@ -87,7 +88,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>A task that completes when the content is written.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="destination"/> is <c>null</c>.</exception>
-    /// <exception cref="ArgumentException">The destination cannot write.</exception>
+    /// <exception cref="ArgumentException">The ID serializes to BSON undefined, or the destination cannot write.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
     /// <exception cref="GridFSCorruptFileException">The file fails validation.</exception>
     /// <exception cref="GridFSFileChangedException">The file changed or was deleted while it was read.</exception>
@@ -144,6 +145,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The download stream.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The ID serializes to BSON undefined.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
     /// <exception cref="GridFSCorruptFileException">The files document fails validation.</exception>
     /// <remarks>

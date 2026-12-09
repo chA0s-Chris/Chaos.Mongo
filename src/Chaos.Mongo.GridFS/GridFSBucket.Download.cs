@@ -31,6 +31,12 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             throw new ArgumentNullException(nameof(id));
     }
 
+    private static void ValidateLookupId(BsonValue id)
+    {
+        if (id.BsonType == BsonType.Undefined)
+            throw new ArgumentException("A GridFS lookup ID cannot serialize to BSON undefined.", nameof(id));
+    }
+
     private static void ValidateMaximumLength(Int64? maximumLength)
     {
         if (maximumLength is <= 0)
@@ -74,6 +80,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
     private async Task<GridFSStoredFile> FindFileAsync(BsonValue id, IClientSessionHandle? session, CancellationToken cancellationToken)
     {
+        ValidateLookupId(id);
         var document = await FindFileDocumentAsync(id, session, cancellationToken).ConfigureAwait(false)
                        ?? throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
         return GridFSStoredFile.Parse(document, BucketName);
