@@ -149,28 +149,72 @@ public class GridFSUploadStreamStateIntegrationTests
     [Test]
     public async Task WriteAsync_CancelledWhileInFlight_FaultsTheStreamAndDisposeDeletesNothing()
     {
+        const String pauseInsert = "hangAfterCollectionInserts";
         var databaseName = TestDatabases.NewName("GridFSStreamInFlight");
         var recorder = new CommandRecorder();
         await using var serviceProvider = CreateServices(databaseName, recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
         var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
-        await GridFSUploadTransactionIntegrationTests.CreateCollectionsAsync(serviceProvider.GetRequiredService<IMongoHelper>().Database);
+        await GridFSUploadTransactionIntegrationTests.CreateCollectionsAsync(helper.Database);
         using var cancellation = new CancellationTokenSource();
-        // The handler and the delegate run before the cancellation source is disposed.
-        // ReSharper disable AccessToDisposedClosure
-        recorder.CommandStarted += command =>
+        await using (var stream = await bucket.OpenUploadStreamAsync("a.bin"))
         {
-            if (command.Name == "insert")
+            var content = GridFSUploads.Content(16 * ChunkSize);
+            var admin = helper.Client.GetDatabase("admin");
+            var currentInsert = new BsonDocument
+            {
+                { "currentOp", 1 },
+                { "active", true },
+                { "command.$db", databaseName },
+                { "command.insert", "bucket.chunks" }
+            };
+            var pause = await admin.RunCommandAsync<BsonDocument>(new BsonDocument
+            {
+                { "configureFailPoint", pauseInsert },
+                { "mode", "alwaysOn" },
+                { "data", new BsonDocument("collectionNS", $"{databaseName}.bucket.chunks") }
+            });
+            recorder.Clear();
+
+            var write = stream.WriteAsync(content, cancellation.Token).AsTask();
+            try
+            {
+                await admin.RunCommandAsync<BsonDocument>(new BsonDocument
+                {
+                    { "waitForFailPoint", pauseInsert },
+                    { "timesEntered", pause["count"].ToInt64() + 1 },
+                    { "maxTimeMS", 15_000 }
+                });
+                var active = await admin.RunCommandAsync<BsonDocument>(currentInsert);
+                active["inprog"].AsBsonArray.Should().ContainSingle();
+
                 cancellation.Cancel();
-        };
-        var stream = await bucket.OpenUploadStreamAsync("a.bin");
-        recorder.Clear();
+                var act = () => write.WaitAsync(TimeSpan.FromSeconds(15));
+                await act.Should().ThrowAsync<OperationCanceledException>();
+            }
+            finally
+            {
+                await admin.RunCommandAsync<BsonDocument>(new BsonDocument
+                {
+                    { "configureFailPoint", pauseInsert },
+                    { "mode", "off" }
+                });
 
-        var act = () => stream.WriteAsync(GridFSUploads.Content(16 * ChunkSize), cancellation.Token).AsTask();
-        // ReSharper restore AccessToDisposedClosure
+                // A cancelled client task does not tell us when MongoDB has finished processing the insert.
+                try
+                {
+                    await write.WaitAsync(TimeSpan.FromSeconds(15));
+                }
+                catch (OperationCanceledException) when (cancellation.IsCancellationRequested) { }
+                finally
+                {
+                    await WaitForChunkInsertToFinishAsync(admin, currentInsert);
+                }
+            }
 
-        await act.Should().ThrowAsync<OperationCanceledException>();
-        await stream.Invoking(s => s.WriteAsync(new Byte[1]).AsTask()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*faulted*");
-        await stream.DisposeAsync();
+            await stream.Invoking(s => s.WriteAsync(new Byte[1]).AsTask()).Should().ThrowAsync<InvalidOperationException>().WithMessage("*faulted*");
+        }
+
         recorder.Commands.Should().NotContain(c => c.Name == "delete");
     }
 
@@ -625,6 +669,19 @@ public class GridFSUploadStreamStateIntegrationTests
         statement["collation"].Should().Be(new BsonDocument("locale", "simple"));
         statement["limit"].ToInt32().Should().Be(0);
         return delete;
+    }
+
+    private static async Task WaitForChunkInsertToFinishAsync(IMongoDatabase admin, BsonDocument currentInsert)
+    {
+        using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(15));
+        while (true)
+        {
+            var result = await admin.RunCommandAsync<BsonDocument>(currentInsert, cancellationToken: timeout.Token);
+            if (result["inprog"].AsBsonArray.Count == 0)
+                return;
+
+            await Task.Delay(TimeSpan.FromMilliseconds(20), timeout.Token);
+        }
     }
 
     private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null)

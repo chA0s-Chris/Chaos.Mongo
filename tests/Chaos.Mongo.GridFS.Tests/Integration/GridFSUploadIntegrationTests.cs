@@ -479,6 +479,21 @@ public class GridFSUploadIntegrationTests
         recorder.Commands.Should().BeEmpty();
     }
 
+    [TestCase(1, 0)]
+    [TestCase(0, 1)]
+    public async Task Upload_NonzeroBsonTimestampId_StoresTheExactId(Int32 timestamp, Int32 increment)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadTimestampId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("bucket");
+        var id = new BsonTimestamp(timestamp, increment);
+
+        var file = await bucket.UploadFromBytesAsync(id, "timestamp.bin", new Byte[] { 1 });
+
+        file.Id.Should().Be(id);
+        await AssertStoredIdAsync(serviceProvider, id, 1);
+    }
+
     [Test]
     public async Task Upload_DocumentIdWithValidDbRef_StoresTheId([Values] Boolean withDatabase)
     {
