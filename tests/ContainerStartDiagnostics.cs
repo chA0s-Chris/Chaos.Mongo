@@ -15,7 +15,8 @@ public static class ContainerStartDiagnostics
 
     /// <summary>
     /// Starts <paramref name="container"/>. When the start fails, throws an exception that carries the original
-    /// failure together with the container's exit code and the last lines of its output.
+    /// failure together with the container's exit code and the last lines of its output, or with the note that
+    /// Testcontainers has no state for the container.
     /// </summary>
     public static async Task StartWithDiagnosticsAsync(this IContainer container)
     {
@@ -28,18 +29,26 @@ public static class ContainerStartDiagnostics
         catch (Exception exception)
         {
             throw new InvalidOperationException(
-                $"The container {container.Name} of image {container.Image.FullName} failed to start. {await DescribeAsync(container)}",
+                $"A container of image {container.Image.FullName} failed to start: {exception.Message}{Environment.NewLine}{await DescribeAsync(container)}",
                 exception);
         }
     }
 
     private static async Task<String> DescribeAsync(IContainer container)
     {
+        // The name, exit code and logs are only known once Testcontainers has created and inspected the container;
+        // reading the name before throws and would hide the original failure, such as a refused image pull.
+        if (container.State == TestcontainersStates.Undefined)
+        {
+            return
+                "Testcontainers has no state for the container, so its exit code and output are unknown. Docker either never created it, as after a refused image pull, or it could not be inspected.";
+        }
+
         try
         {
             var exitCode = await container.GetExitCodeAsync();
             var (standardOutput, standardError) = await container.GetLogsAsync();
-            return $"Exit code: {exitCode}.{Environment.NewLine}" +
+            return $"Container: {container.Name}. Exit code: {exitCode}.{Environment.NewLine}" +
                    $"Last output:{Environment.NewLine}{Tail(standardOutput)}{Environment.NewLine}" +
                    $"Last errors:{Environment.NewLine}{Tail(standardError)}";
         }
