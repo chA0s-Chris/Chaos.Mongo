@@ -199,8 +199,10 @@ After `CompleteAsync`, `AbortAsync` or `DisposeAsync`, both `WriteAsync` and a s
 
 ### Caller-Supplied IDs
 
-An upload or replace rejects an ID that serializes to a BSON array, regular expression, undefined value, or a
-document with dollar-prefixed fields that MongoDB forbids inside `_id`. Valid DBRef fields are accepted.
+An upload or replace rejects an ID that serializes to a BSON array, regular expression, undefined value, an
+all-zero BSON timestamp, or a document with dollar-prefixed fields that MongoDB forbids inside `_id`. Valid DBRef
+fields are accepted. MongoDB preserves an all-zero timestamp in `_id` and replaces it in `files_id`, which would
+disconnect the chunks from the file.
 Invalid IDs throw `ArgumentException` before GridFS reads the source or sends any command.
 
 Before writing the first chunk of a caller-ID upload, GridFS checks two things:
