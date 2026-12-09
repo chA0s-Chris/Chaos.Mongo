@@ -303,7 +303,10 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// be created; or the new content needs a chunk number beyond <see cref="Int32.MaxValue"/> at its chunk size.
     /// </exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
-    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document.</exception>
+    /// <exception cref="ArgumentException">
+    /// The ID serializes to a BSON array, regular expression, undefined value or document with fields disallowed in
+    /// <c>_id</c>. The metadata does not serialize to a BSON document.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <remarks>
     ///     <para>
@@ -355,8 +358,12 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="GridFSFileNotFoundException">
     /// No file has the ID, or the source deleted the file through the session. The transaction is aborted in the second case.
     /// </exception>
-    /// <exception cref="ArgumentException">The metadata does not serialize to a BSON document, or the source cannot read or seek.</exception>
+    /// <exception cref="ArgumentException">
+    /// The ID serializes to a BSON array, regular expression, undefined value or document with fields disallowed in
+    /// <c>_id</c>. The metadata does not serialize to a BSON document. The source cannot read or seek.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
+    /// <exception cref="IOException">Rewinding after a successful read failed with a retryable transaction error.</exception>
     /// <exception cref="AggregateException">The replace failed and the source could not be rewound.</exception>
     /// <inheritdoc cref="ReplaceFromBytesAsync" path="/remarks"/>
     Task<GridFSFile<TMetadata, TFileId>> ReplaceFromStreamAsync(IClientSessionHandle session,

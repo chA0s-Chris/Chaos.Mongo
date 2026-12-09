@@ -157,7 +157,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 - [x] `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync`:
   - throw `InvalidOperationException` unless the session is in a transaction;
   - throw `GridFSFileNotFoundException` for an unknown ID;
-  - follow the stream retry rule;
+  - follow the stream retry rule, including the non-retryable `IOException` for a retry-labeled rewind-only failure;
   - reject input as in Upload › Validation, before reading the source or sending any command.
 
   Inside a transaction, they replace the content under the same ID all-or-nothing: an aborted transaction leaves the previous content readable.

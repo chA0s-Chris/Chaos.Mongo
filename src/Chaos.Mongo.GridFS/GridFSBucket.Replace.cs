@@ -149,8 +149,12 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                 Collation = Collation.Simple,
                 ReturnDocument = ReturnDocument.After
             };
-            var updated = await FilesRaw.FindOneAndUpdateAsync(session, CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, idValue), update, updateOptions,
-                                                               CancellationToken.None)
+            var fileFilter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, idValue);
+            // SERVER-126499: DBRef IDs need a second predicate to bypass the server's Express write path.
+            if (idValue is BsonDocument { ElementCount: > 0 } idDocument && idDocument.GetElement(0).Name == "$ref")
+                fileFilter &= Builders<BsonDocument>.Filter.Exists(GridFSWireFormat.IdElement);
+
+            var updated = await FilesRaw.FindOneAndUpdateAsync(session, fileFilter, update, updateOptions, CancellationToken.None)
                                         .ConfigureAwait(false)
                           ?? throw new GridFSFileNotFoundException($"The GridFS file {idValue} in bucket '{BucketName}' was deleted during the replace.");
 
@@ -364,6 +368,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         if (transaction.HasChanged(session))
             throw new InvalidOperationException($"The session's transaction ended or changed while capturing the file ID for GridFS bucket '{BucketName}'.");
 
+        ValidateStoredFileId(requestedId);
         var (chunkSizeBytes, metadata) = ValidateUploadOptions(options);
         if (transaction.HasChanged(session))
             throw new InvalidOperationException($"The session's transaction ended or changed while validating options for GridFS bucket '{BucketName}'.");
@@ -424,7 +429,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                 if (count == 0)
                 {
                     rewindAttempted = true;
-                    source.Position = startPosition;
+                    RewindSource(source, startPosition);
                 }
 
                 return count;
