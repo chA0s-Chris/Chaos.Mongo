@@ -431,7 +431,7 @@ public class GridFSUploadIntegrationTests
     [Test]
     public async Task Upload_UnsupportedBsonId_ThrowsArgumentExceptionBeforeAnyCommand(
         [Values] UploadMethod method,
-        [Values(BsonType.Array, BsonType.RegularExpression, BsonType.Undefined)]
+        [Values(BsonType.Array, BsonType.RegularExpression, BsonType.Undefined, BsonType.Document)]
         BsonType type)
     {
         var databaseName = TestDatabases.NewName("GridFSUploadUnsupportedId");
@@ -447,6 +447,10 @@ public class GridFSUploadIntegrationTests
                 "second"
             },
             BsonType.RegularExpression => new BsonRegularExpression("name"),
+            BsonType.Document => new BsonDocument("nested", new BsonArray
+            {
+                new BsonDocument("$invalid", 1)
+            }),
             _ => BsonUndefined.Value
         };
 
@@ -455,6 +459,32 @@ public class GridFSUploadIntegrationTests
         (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("id");
         source.BytesRead.Should().Be(0);
         recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task Upload_DocumentIdWithValidDbRef_StoresTheId([Values] Boolean withDatabase)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadDbRefId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonDocument>("bucket");
+        var reference = new BsonDocument
+        {
+            { "$ref", "items" },
+            { "$id", 1 }
+        };
+        if (withDatabase)
+            reference.Add("$db", databaseName);
+
+        reference.Add("extra", "value");
+        var id = new BsonDocument("nested", new BsonArray
+        {
+            reference
+        });
+
+        var file = await bucket.UploadFromBytesAsync(id, "dbref.bin", new Byte[] { 1 });
+
+        file.Id.Equals(id).Should().BeTrue();
+        await AssertStoredIdAsync(serviceProvider, id, 1);
     }
 
     [Test]

@@ -77,10 +77,43 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
         // Restore the source before publishing the files document. A later write failure can reuse the restored source.
         if (inTransaction)
-            source.Position = startPosition;
+            RewindSource(source, startPosition);
 
         return await stream.CompleteAsync(cancellationToken).ConfigureAwait(false);
     }
+
+    private static Boolean ContainsInvalidIdFields(BsonDocument document)
+    {
+        var firstField = 0;
+        // MongoDB's embedded _id validator accepts a leading DBRef pair and its optional string $db.
+        if (document.ElementCount >= 2 &&
+            document.GetElement(0) is { Name: "$ref", Value.BsonType: BsonType.String } &&
+            document.GetElement(1).Name == "$id")
+        {
+            firstField = document.ElementCount > 2 &&
+                         document.GetElement(2) is { Name: "$db", Value.BsonType: BsonType.String }
+                ? 3
+                : 2;
+        }
+
+        for (var index = firstField; index < document.ElementCount; index++)
+        {
+            var element = document.GetElement(index);
+            if (element.Name.StartsWith('$') || ContainsInvalidIdFields(element.Value))
+                return true;
+        }
+
+        return false;
+    }
+
+    private static Boolean ContainsInvalidIdFields(BsonValue value)
+        => value switch
+        {
+            BsonDocument document => ContainsInvalidIdFields(document),
+            BsonArray array => array.Any(ContainsInvalidIdFields),
+            BsonJavaScriptWithScope script => ContainsInvalidIdFields(script.Scope),
+            _ => false
+        };
 
     private static void RestoreSourcePositionAfterFailure(Stream source, Int64 startPosition, Exception operationError)
     {
@@ -92,6 +125,28 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         {
             throw new AggregateException("The GridFS operation failed and the source stream could not be rewound.", operationError, rewindError);
         }
+    }
+
+    private static void RewindSource(Stream source, Int64 startPosition)
+    {
+        try
+        {
+            source.Position = startPosition;
+        }
+        catch (MongoException exception) when (exception.HasErrorLabel("TransientTransactionError"))
+        {
+            // A transaction retry cannot reuse the source if restoring its position failed.
+            throw new IOException("The GridFS source stream could not be rewound.", exception);
+        }
+    }
+
+    private static void ValidateStoredFileId(BsonValue id)
+    {
+        if (id.BsonType is BsonType.Array or BsonType.RegularExpression or BsonType.Undefined)
+            throw new ArgumentException($"A GridFS file ID cannot serialize to BSON {id.BsonType}.", nameof(id));
+
+        if (id is BsonDocument document && ContainsInvalidIdFields(document))
+            throw new ArgumentException("A GridFS file ID contains a dollar-prefixed field that MongoDB disallows in _id.", nameof(id));
     }
 
     private Task<GridFSBucketUploadStream<TMetadata, TFileId>> OpenUploadStreamCoreAsync(TFileId id,
@@ -111,9 +166,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         if (capturedTransaction.HasChanged(session))
             throw new InvalidOperationException($"The session's transaction state changed while capturing the file ID for GridFS bucket '{BucketName}'.");
 
-        if (fileId.BsonType is BsonType.Array or BsonType.RegularExpression or BsonType.Undefined)
-            throw new ArgumentException($"A GridFS file ID cannot serialize to BSON {fileId.BsonType}.", nameof(id));
-
+        ValidateStoredFileId(fileId);
         var (chunkSizeBytes, metadata) = ValidateUploadOptions(options);
         if (capturedTransaction.HasChanged(session))
             throw new InvalidOperationException($"The session's transaction state changed while validating upload options for GridFS bucket '{BucketName}'.");

@@ -70,6 +70,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 - [x] Inside a transaction, the stream retry rule holds:
   - a non-seekable source throws `ArgumentException` before anything is written;
   - when an `ExecuteInTransactionAsync` callback is retried after a transient error, the upload stores exactly the bytes after the source's non-zero starting position, and the stream is back at that position after each pass.
+  - a retry-labeled exception from rewinding after a successful source read is reported as a non-retryable `IOException` with the original error as its inner exception.
 - [x] A failed write deletes no chunks and reaches the caller unchanged if no rewind is needed or the rewind succeeds. If the operation and rewind both fail, a non-retryable `AggregateException` contains both errors. An upload of a duplicate ID inside `ExecuteInTransactionAsync` surfaces the duplicate-key error and is not retried.
 - [x] The upload stream follows the state rules under Upload › Upload stream states:
   - After a failed write, or a write cancelled while in flight, the stream is faulted, and `DisposeAsync` deletes nothing.
@@ -343,6 +344,7 @@ services.AddMongo(...)
 
 - **Validation.** Rejected input throws before the source is read and before any command is sent:
   - a file ID that serializes to a BSON array, regular expression or undefined value throws `ArgumentException`;
+  - a document ID with dollar-prefixed fields that MongoDB forbids inside `_id` throws `ArgumentException`. Valid DBRef fields are accepted.
   - metadata that does not serialize to a BSON document throws `ArgumentException`;
   - an out-of-range `ChunkSizeBytes` throws `ArgumentOutOfRangeException`;
   - outside a transaction, an unacknowledged effective write concern throws `InvalidOperationException`.

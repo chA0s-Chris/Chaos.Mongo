@@ -66,6 +66,7 @@ public interface IGridFSBucket<TMetadata> : IGridFSBucket<TMetadata, ObjectId>
     /// <exception cref="InvalidOperationException">
     /// The bucket uses unacknowledged writes outside a transaction, or reading the source changed the session's transaction.
     /// </exception>
+    /// <exception cref="IOException">Rewinding after a successful read failed with a retryable transaction error.</exception>
     /// <exception cref="AggregateException">The upload failed and the transactional source could not be rewound.</exception>
     /// <inheritdoc cref="IGridFSBucket{TMetadata,TFileId}.UploadFromStreamAsync" path="/remarks"/>
     Task<GridFSFile<TMetadata, ObjectId>> UploadFromStreamAsync(String filename,

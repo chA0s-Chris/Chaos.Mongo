@@ -199,6 +199,33 @@ public class GridFSUploadTransactionIntegrationTests
     }
 
     [Test]
+    public async Task UploadFromStreamAsync_TransientRewindFailure_DoesNotRetryOrPublish()
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadRewindNoRetry");
+        await using var serviceProvider = CreateServices(databaseName);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucket<TestMetadata>>();
+        await bucket.EnsureIndexesAsync();
+        var rewind = new MongoException("Simulated transient rewind failure.");
+        rewind.AddErrorLabel("TransientTransactionError");
+        var source = new RecordingSourceStream(GridFSUploads.Content((20 * ChunkSize) + 5));
+        var attempts = 0;
+        source.AfterReadAction = _ => source.PositionSetterException = attempts == 1 ? rewind : null;
+
+        var act = () => helper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            attempts++;
+            return await bucket.UploadFromStreamAsync("a.bin", source, session: session, cancellationToken: token);
+        });
+
+        var exception = (await act.Should().ThrowAsync<IOException>()).Which;
+        exception.InnerException.Should().BeSameAs(rewind);
+        attempts.Should().Be(1);
+        source.Position.Should().Be(source.Length);
+        await AssertEmptyAsync(helper.Database);
+    }
+
+    [Test]
     public async Task UploadFromStreamAsync_FailedWriteAndFailedRewind_PreservesBothErrors()
     {
         var databaseName = TestDatabases.NewName("GridFSUploadWriteAndRewind");
