@@ -38,16 +38,24 @@ jobs:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
       DOCKERHUB_PAT: ${{ secrets.DOCKERHUB_PAT }}
       CHAOSMONGO_MONGODB_IMAGE: ${{ matrix.mongo-image }}
+      # Testcontainers pulls Docker Hub images, the MongoDB image and its Ryuk sidecar, through Google's Docker Hub
+      # mirror. Docker Hub's pull quota is per account and shared with every other pull, so a burst of runs exhausted
+      # it and every pull failed with 429 Too Many Requests, which Docker reports as a 500. Testcontainers has no
+      # credentials for mirror.gcr.io, so the Docker Hub login below never reaches the mirror.
+      TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # Forks don't get DOCKERHUB_USER/DOCKERHUB_PAT. Docker then pulls mongo anonymously, which is rate-limited
-      # to 100 pulls per 6 hours per IP; an occasional rerun is acceptable for the rare fork PR.
+      # The tests pull through mirror.gcr.io (see TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX). This login serves only the
+      # "Pull the MongoDB image" step's fallback to Docker Hub when the mirror cannot serve the tag. Forks don't get
+      # DOCKERHUB_USER/DOCKERHUB_PAT; their rare fallback pulls are anonymous. When the login fails, the job goes
+      # on, and the fallback pulls anonymously as well.
       - name: Authenticate to Docker Hub
         if: env.DOCKERHUB_USER != ''
+        continue-on-error: true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ env.DOCKERHUB_USER }}
@@ -59,6 +67,11 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+
+      # Pulls the image once, from the mirror or else from Docker Hub, so the test projects, which start in parallel,
+      # find it locally instead of each pulling it.
+      - name: Pull the MongoDB image
+        run: bash .github/scripts/pull-mongo-test-image.sh
 
       - name: Run Fallout pipeline
         run: bash build.sh Test --test-framework "$TEST_FRAMEWORK"
@@ -83,15 +96,18 @@ jobs:
       DOCKERHUB_USER: ${{ secrets.DOCKERHUB_USER }}
       DOCKERHUB_PAT: ${{ secrets.DOCKERHUB_PAT }}
       CHAOSMONGO_MONGODB_IMAGE: Primary
+      # See the ci job.
+      TESTCONTAINERS_HUB_IMAGE_NAME_PREFIX: mirror.gcr.io
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           persist-credentials: false
 
-      # See the ci job: forks pull anonymously.
+      # See the ci job.
       - name: Authenticate to Docker Hub
         if: env.DOCKERHUB_USER != ''
+        continue-on-error: true
         uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
         with:
           username: ${{ env.DOCKERHUB_USER }}
@@ -103,6 +119,11 @@ jobs:
           dotnet-version: |
             10.0.x
             11.0.x
+
+      # Pulls the image once, from the mirror or else from Docker Hub, so the test projects, which start in parallel,
+      # find it locally instead of each pulling it.
+      - name: Pull the MongoDB image
+        run: bash .github/scripts/pull-mongo-test-image.sh
 
       - name: Run Fallout pipeline
         run: bash build.sh Test --test-framework "$TEST_FRAMEWORK" --use-latest-tested-mongo-driver
@@ -132,7 +153,7 @@ jobs:
       - name: Run Fallout pipeline
         run: bash build.sh PackCheck
 
-  release-scripts:
+  script-tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -144,6 +165,9 @@ jobs:
 
       - name: Test the release scripts
         run: bash .github/scripts/release/tests/run.sh
+
+      - name: Test the CI image pull script
+        run: bash .github/scripts/tests/test-pull-mongo-test-image.sh
 
   repo-baseline:
     runs-on: ubuntu-latest
@@ -196,7 +220,7 @@ jobs:
   result:
     runs-on: ubuntu-latest
     timeout-minutes: 15
-    needs: [ ci, latest-driver, pack-check, release-scripts, repo-baseline, verifier-tests ]
+    needs: [ ci, latest-driver, pack-check, repo-baseline, script-tests, verifier-tests ]
     if: always()
     permissions: {}
     steps:
