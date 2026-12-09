@@ -199,7 +199,10 @@ After `CompleteAsync`, `AbortAsync` or `DisposeAsync`, both `WriteAsync` and a s
 
 ### Caller-Supplied IDs
 
-An upload with a caller-supplied ID checks two things before its first chunk:
+An upload rejects a caller-supplied ID that serializes to a BSON array, regular expression, or undefined value.
+It throws `ArgumentException` before reading the source or sending any command.
+
+For an accepted caller-supplied ID, GridFS checks two things before writing its first chunk:
 
 - **A unique chunks index.** It requires a non-partial unique index on `{ files_id: 1, n: 1 }`, confirmed from the
   [index cache](#indexes). On a cache miss it lists the indexes outside the session, even when automatic index
