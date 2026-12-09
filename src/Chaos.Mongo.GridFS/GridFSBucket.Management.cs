@@ -39,6 +39,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         };
         var capturedId = CaptureFileId(id);
         EnsureManagementTransactionUnchanged(transaction, session);
+        ValidateLookupId(capturedId);
         var filesFilter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, capturedId);
         var result = session is null
             ? await FilesRaw.DeleteOneAsync(filesFilter, options, cancellationToken).ConfigureAwait(false)
@@ -57,6 +58,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         EnsureAcknowledgedWriteConcern(session);
         var capturedId = CaptureFileId(id);
         EnsureManagementTransactionUnchanged(transaction, session);
+        ValidateLookupId(capturedId);
         if (await FileExistsBySerializedIdAsync(capturedId, session, cancellationToken).ConfigureAwait(false))
             return 0;
 
@@ -105,6 +107,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
         var capturedId = CaptureFileId(id);
         EnsureManagementTransactionUnchanged(transaction, session);
+        ValidateLookupId(capturedId);
         var filter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, capturedId);
         var update = new BsonDocument("$set", new BsonDocument(GridFSWireFormat.FileFilenameElement, newFilename));
         var options = new UpdateOptions

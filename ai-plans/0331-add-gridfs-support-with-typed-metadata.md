@@ -139,6 +139,7 @@ The upload layer is checked against the driver's own `GridFSBucket` and `mongofi
 - [x] `DeleteAsync` and `RenameAsync` with a `BsonRegularExpression` ID throw `GridFSFileNotFoundException`. The file whose string ID matches the pattern stays unchanged, and so do its chunks.
 - [x] On a chunks collection with a case-insensitive default collation, deleting a string ID leaves the chunks of an ID that differs only in case untouched.
 - [x] `DeleteOrphanedChunksAsync` deletes the chunks of an ID that has no files document, and deletes nothing when one exists. On a bucket with a non-primary read preference, it checks for the files document on the primary.
+- [x] `RenameAsync`, `DeleteAsync` and `DeleteOrphanedChunksAsync` reject IDs that serialize to BSON undefined with `ArgumentException` before any database command.
 - [x] Downloads, `RenameAsync`, `DeleteAsync` and `DeleteOrphanedChunksAsync` on a bucket without indexes create no indexes.
 - [x] `DropAsync`:
   - drops the files collection and then the chunks collection, using the session when one is given and the effective write concern for both commands, which is checked with a command listener;

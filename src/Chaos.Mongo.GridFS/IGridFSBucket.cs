@@ -38,6 +38,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>A task that completes when the file is deleted.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The ID serializes to BSON undefined.</exception>
     /// <exception cref="GridFSFileNotFoundException">
     /// No file has the ID. No chunk is deleted, because chunks without a files document may belong to an upload in progress.
     /// </exception>
@@ -61,6 +62,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>The number of chunks deleted; <c>0</c> when a files document with the ID exists.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The ID serializes to BSON undefined.</exception>
     /// <exception cref="InvalidOperationException">
     /// The session's transaction state changed before a command could use it, or the bucket's write concern is
     /// unacknowledged outside a transaction.
@@ -275,6 +277,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <param name="cancellationToken">A token to cancel the operation.</param>
     /// <returns>A task that completes when the file is renamed.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="newFilename"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">The ID serializes to BSON undefined.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the ID.</exception>
     /// <exception cref="InvalidOperationException">
     /// The session's transaction state changed before a command could use it, or the bucket's write concern is

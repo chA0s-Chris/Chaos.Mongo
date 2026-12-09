@@ -28,6 +28,28 @@ public class GridFSManagementIntegrationTests
     public async Task GetConnectionString() => _connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
 
     [Test]
+    public async Task ManagementOperation_UndefinedId_ThrowsArgumentExceptionBeforeAnyCommand(
+        [Values(ManagementOperation.Delete, ManagementOperation.Rename, ManagementOperation.DeleteOrphanedChunks)]
+        ManagementOperation operation)
+    {
+        var databaseName = TestDatabases.NewName("GridFSManageUndefined");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("bucket");
+        BsonValue id = BsonUndefined.Value;
+
+        Func<Task> act = operation switch
+        {
+            ManagementOperation.Delete => () => bucket.DeleteAsync(id),
+            ManagementOperation.Rename => () => bucket.RenameAsync(id, "other.bin"),
+            _ => () => bucket.DeleteOrphanedChunksAsync(id)
+        };
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("id");
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
     public async Task Delete_IdChangesAfterTheFilesCommand_DeletesOnlyTheCapturedIdsChunks([Values] Boolean orphaned)
     {
         var databaseName = TestDatabases.NewName("GridFSMutableManagementId");
