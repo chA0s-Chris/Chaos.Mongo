@@ -124,6 +124,24 @@ public class GridFSDownloadIntegrationTests
     }
 
     [Test]
+    public async Task DownloadToStreamAsync_DestinationChangesTheCallerId_ReadsTheOriginalFile()
+    {
+        var databaseName = TestDatabases.NewName("GridFSDownloadMutatedId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonDocument>("bucket");
+        var id = new BsonDocument("name", "original");
+        var otherId = new BsonDocument("name", "other");
+        await bucket.UploadFromBytesAsync(id, "original.bin", new Byte[] { 1 });
+        await bucket.UploadFromBytesAsync(otherId, "other.bin", new Byte[] { 2 });
+        await using var destination = new GridFSDestinationWithCanWriteCallback(() => id["name"] = "other");
+
+        await bucket.DownloadToStreamAsync(id, destination);
+
+        id["name"].AsString.Should().Be("other");
+        destination.ToArray().Should().Equal(1);
+    }
+
+    [Test]
     public async Task DownloadToStreamAsync_FileChangedDuringLastDestinationWrite_ThrowsGridFSFileChangedException()
     {
         var databaseName = TestDatabases.NewName("GridFSCopyEndChanged");
@@ -499,6 +517,22 @@ public class GridFSDownloadIntegrationTests
     private ServiceProvider CreateServices(String databaseName, CommandRecorder? recorder = null, Action<IServiceCollection>? configureServices = null)
         => GridFSTestServices.Create(_connectionString, databaseName,
                                      gridFS => gridFS.WithBucket<TestMetadata>("bucket", b => b.WithChunkSize(ChunkSize)), recorder, configureServices);
+}
+
+internal sealed class GridFSDestinationWithCanWriteCallback : MemoryStream
+{
+    private readonly Action _onCanWrite;
+
+    public GridFSDestinationWithCanWriteCallback(Action onCanWrite) => _onCanWrite = onCanWrite;
+
+    public override Boolean CanWrite
+    {
+        get
+        {
+            _onCanWrite();
+            return base.CanWrite;
+        }
+    }
 }
 
 internal sealed class GridFSChangingDestination : MemoryStream

@@ -10,18 +10,17 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     /// <summary>
     /// Reads the raw files document with the raw <paramref name="id"/>, or returns <c>null</c> when it does not exist.
     /// </summary>
-    internal async Task<BsonDocument?> FindFileDocumentAsync(BsonValue id,
-                                                             IClientSessionHandle? session,
-                                                             CancellationToken cancellationToken,
-                                                             BsonDocument? projection = null)
-    {
-        var filter = new BsonDocument(GridFSWireFormat.IdElement, new BsonDocument("$eq", id));
-        return await FindFirstFileDocumentAsync(filter, null, 0, session, cancellationToken, projection).ConfigureAwait(false);
-    }
+    internal Task<BsonDocument?> FindFileDocumentAsync(BsonValue id, IClientSessionHandle? session, CancellationToken cancellationToken)
+        => FindFileDocumentAsync(id, session, null, cancellationToken);
+
+    internal Task<BsonDocument?> FindFileDocumentAsync(BsonValue id,
+                                                       IClientSessionHandle? session,
+                                                       BsonDocument? projection,
+                                                       CancellationToken cancellationToken)
+        => FindFirstFileDocumentAsync(CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id), null, 0, session, projection, cancellationToken);
 
     private static void ThrowIfNotWritable(Stream destination)
     {
-        ArgumentNullException.ThrowIfNull(destination);
         if (!destination.CanWrite)
             throw new ArgumentException("The destination of a GridFS download must be writable.", nameof(destination));
     }
@@ -73,10 +72,9 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             await destination.WriteAsync(chunk, cancellationToken).ConfigureAwait(false);
     }
 
-    private async Task<GridFSStoredFile> FindFileAsync(TFileId id, IClientSessionHandle? session, CancellationToken cancellationToken)
+    private async Task<GridFSStoredFile> FindFileAsync(BsonValue id, IClientSessionHandle? session, CancellationToken cancellationToken)
     {
-        var filter = CreateIdFilter<BsonDocument>(GridFSWireFormat.IdElement, id);
-        var document = await FindFirstFileDocumentAsync(filter, null, 0, session, cancellationToken).ConfigureAwait(false)
+        var document = await FindFileDocumentAsync(id, session, cancellationToken).ConfigureAwait(false)
                        ?? throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file with the ID {id}.");
         return GridFSStoredFile.Parse(document, BucketName);
     }
@@ -105,12 +103,19 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         throw new GridFSFileNotFoundException($"GridFS bucket '{BucketName}' has no file named '{filename}'.");
     }
 
+    private Task<BsonDocument?> FindFirstFileDocumentAsync(FilterDefinition<BsonDocument> filter,
+                                                           BsonDocument? sort,
+                                                           Int32 skip,
+                                                           IClientSessionHandle? session,
+                                                           CancellationToken cancellationToken)
+        => FindFirstFileDocumentAsync(filter, sort, skip, session, null, cancellationToken);
+
     private async Task<BsonDocument?> FindFirstFileDocumentAsync(FilterDefinition<BsonDocument> filter,
                                                                  BsonDocument? sort,
                                                                  Int32 skip,
                                                                  IClientSessionHandle? session,
-                                                                 CancellationToken cancellationToken,
-                                                                 BsonDocument? projection = null)
+                                                                 BsonDocument? projection,
+                                                                 CancellationToken cancellationToken)
     {
         var options = new FindOptions<BsonDocument>
         {
@@ -133,7 +138,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
     {
         ThrowIfNull(id);
         ValidateMaximumLength(maximumLength);
-        var stored = await FindFileAsync(id, session, cancellationToken).ConfigureAwait(false);
+        var stored = await FindFileAsync(CaptureFileId(id), session, cancellationToken).ConfigureAwait(false);
         return await DownloadAsBytesCoreAsync(stored, maximumLength, session, cancellationToken).ConfigureAwait(false);
     }
 
@@ -155,8 +160,10 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                             CancellationToken cancellationToken = default)
     {
         ThrowIfNull(id);
+        ArgumentNullException.ThrowIfNull(destination);
+        var fileId = CaptureFileId(id);
         ThrowIfNotWritable(destination);
-        var stored = await FindFileAsync(id, session, cancellationToken).ConfigureAwait(false);
+        var stored = await FindFileAsync(fileId, session, cancellationToken).ConfigureAwait(false);
         await DownloadToStreamCoreAsync(stored, destination, session, cancellationToken).ConfigureAwait(false);
     }
 
@@ -167,6 +174,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                   CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(filename);
+        ArgumentNullException.ThrowIfNull(destination);
         ThrowIfNotWritable(destination);
         var stored = await FindFileByNameAsync(filename, revision, session, cancellationToken).ConfigureAwait(false);
         await DownloadToStreamCoreAsync(stored, destination, session, cancellationToken).ConfigureAwait(false);
@@ -177,7 +185,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                                                                                         CancellationToken cancellationToken = default)
     {
         ThrowIfNull(id);
-        var stored = await FindFileAsync(id, session, cancellationToken).ConfigureAwait(false);
+        var stored = await FindFileAsync(CaptureFileId(id), session, cancellationToken).ConfigureAwait(false);
         return new GridFSBucketDownloadStream<TMetadata, TFileId>(this, stored, session);
     }
 

@@ -232,7 +232,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
 
     private async Task EnsureUnchangedAsync(CancellationToken cancellationToken)
     {
-        var current = await _bucket.FindFileDocumentAsync(_stored.Id, _session, cancellationToken, GridFSStoredFile.VersionProjection).ConfigureAwait(false);
+        var current = await _bucket.FindFileDocumentAsync(_stored.Id, _session, GridFSStoredFile.VersionProjection, cancellationToken).ConfigureAwait(false);
         if (current is null || !_stored.IsSameVersion(current))
         {
             throw new GridFSFileChangedException(

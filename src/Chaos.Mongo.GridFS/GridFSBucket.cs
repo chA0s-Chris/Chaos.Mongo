@@ -130,13 +130,6 @@ internal partial class GridFSBucket<TMetadata, TFileId> : IGridFSBucket<TMetadat
     internal BsonValue CaptureFileId(TFileId id) => CopySerializedId(SerializeValue(IdSerializer, id));
 
     /// <summary>
-    /// Creates a filter on <paramref name="elementName"/> that matches <paramref name="id"/> with <c>$eq</c>, so an ID
-    /// such as a regular expression is compared as a value and never as a query operator.
-    /// </summary>
-    internal FilterDefinition<TDocument> CreateIdFilter<TDocument>(String elementName, TFileId id)
-        => CreateSerializedIdFilter<TDocument>(elementName, SerializeValue(IdSerializer, id));
-
-    /// <summary>
     /// Throws when a write outside a transaction would use an unacknowledged write concern, because duplicate-key and
     /// not-found outcomes cannot be reported without acknowledgement. Inside a transaction the transaction's write
     /// concern applies, which is always acknowledged.
