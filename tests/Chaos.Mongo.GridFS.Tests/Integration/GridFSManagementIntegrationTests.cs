@@ -41,13 +41,19 @@ public class GridFSManagementIntegrationTests
         var content = GridFSUploads.Content(10);
         await bucket.UploadFromBytesAsync(id, "original.bin", content);
 
+        var duplicate = () => bucket.UploadFromBytesAsync(id, "duplicate.bin", new Byte[] { 2 });
+        await duplicate.Should().ThrowAsync<InvalidOperationException>().WithMessage("*already has a file*");
+        (await bucket.DeleteOrphanedChunksAsync(id)).Should().Be(0);
+        var chunks = database.GetCollection<BsonDocument>("bucket.chunks");
+        (await chunks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(1);
+
         await bucket.RenameAsync(id, "renamed.bin");
 
         (await bucket.DownloadAsBytesByNameAsync("renamed.bin")).Should().Equal(content);
         await bucket.DeleteAsync(id);
 
         (await bucket.Files.CountDocumentsAsync(FilterDefinition<GridFSFile<TestMetadata, BsonDocument>>.Empty)).Should().Be(0);
-        (await database.GetCollection<BsonDocument>("bucket.chunks").CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
+        (await chunks.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
     }
 
     [Test]
