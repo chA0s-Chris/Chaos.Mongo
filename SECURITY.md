@@ -20,7 +20,7 @@ Fixes ship in a new release and are not backported to older versions.
 
 This policy covers:
 
-- The `Chaos.Mongo`, `Chaos.Mongo.EventStore` and `Chaos.Mongo.Outbox` packages.
+- The `Chaos.Mongo`, `Chaos.Mongo.EventStore`, `Chaos.Mongo.Outbox` and `Chaos.Mongo.GridFS` packages.
 - The [tamper-evidence format](docs/tamper-evidence-specification.md) and the [reference verifier](tools/tamper-evidence-verifier/verify.py).
 
 Beyond the [limitations documented for tamper evidence](docs/event-store.md#threat-model-guarantees-and-limitations), anything that makes verification report altered, removed or backdated data as intact is a vulnerability, even if it requires write access to the database. Tamper evidence is meant to reveal changes made with that access.

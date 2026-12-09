@@ -1,0 +1,77 @@
+#nullable enable
+Chaos.Mongo.GridFS.GridFSBucketBuilder
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithAutomaticIndexCreation(bool enabled) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithChunkSize(int chunkSizeBytes) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithReadConcern(MongoDB.Driver.ReadConcern! readConcern) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithReadPreference(MongoDB.Driver.ReadPreference! readPreference) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBucketBuilder.WithWriteConcern(MongoDB.Driver.WriteConcern! writeConcern) -> Chaos.Mongo.GridFS.GridFSBucketBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder
+Chaos.Mongo.GridFS.GridFSBuilder.WithAutomaticIndexCreation(bool enabled) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata, TFileId>(string! bucketName) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata, TFileId>(string! bucketName, System.Action<Chaos.Mongo.GridFS.GridFSBucketBuilder!>! configure) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata>(string! bucketName) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSBuilder.WithBucket<TMetadata>(string! bucketName, System.Action<Chaos.Mongo.GridFS.GridFSBucketBuilder!>! configure) -> Chaos.Mongo.GridFS.GridFSBuilder!
+Chaos.Mongo.GridFS.GridFSCorruptFileException
+Chaos.Mongo.GridFS.GridFSCorruptFileException.GridFSCorruptFileException(string! message, System.Exception? innerException = null) -> void
+Chaos.Mongo.GridFS.GridFSDownloadStream<TMetadata, TFileId>
+Chaos.Mongo.GridFS.GridFSDownloadStream<TMetadata, TFileId>.GridFSDownloadStream() -> void
+abstract Chaos.Mongo.GridFS.GridFSDownloadStream<TMetadata, TFileId>.File.get -> Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!
+Chaos.Mongo.GridFS.GridFSException
+Chaos.Mongo.GridFS.GridFSException.GridFSException(string! message, System.Exception? innerException = null) -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.ChunkSizeBytes.get -> int
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.ChunkSizeBytes.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Filename.get -> string?
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Filename.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.GridFSFile() -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Id.get -> TFileId
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Id.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Length.get -> long
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Length.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Metadata.get -> TMetadata?
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.Metadata.init -> void
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.UploadDateUtc.get -> System.DateTime
+Chaos.Mongo.GridFS.GridFSFile<TMetadata, TFileId>.UploadDateUtc.init -> void
+Chaos.Mongo.GridFS.GridFSFileChangedException
+Chaos.Mongo.GridFS.GridFSFileChangedException.GridFSFileChangedException(string! message, System.Exception? innerException = null) -> void
+Chaos.Mongo.GridFS.GridFSFileNotFoundException
+Chaos.Mongo.GridFS.GridFSFileNotFoundException.GridFSFileNotFoundException(string! message, System.Exception? innerException = null) -> void
+Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata>
+Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata>.ChunkSizeBytes.get -> int?
+Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata>.ChunkSizeBytes.init -> void
+Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata>.GridFSUploadOptions() -> void
+Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata>.Metadata.get -> TMetadata?
+Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata>.Metadata.init -> void
+Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>
+Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>.GridFSUploadStream() -> void
+abstract Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>.AbortAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+abstract Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>.CompleteAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!>!
+abstract Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata, TFileId>.Id.get -> TFileId
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.BucketName.get -> string!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.DeleteAsync(TFileId id, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.DeleteOrphanedChunksAsync(TFileId id, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.DownloadAsBytesAsync(TFileId id, long? maximumLength = null, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.DownloadAsBytesByNameAsync(string! filename, int revision = -1, long? maximumLength = null, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<byte[]!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.DownloadToStreamAsync(TFileId id, System.IO.Stream! destination, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.DownloadToStreamByNameAsync(string! filename, System.IO.Stream! destination, int revision = -1, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.DropAsync(MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.EnsureIndexesAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.Files.get -> MongoDB.Driver.IMongoCollection<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.OpenDownloadStreamAsync(TFileId id, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSDownloadStream<TMetadata!, TFileId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.OpenDownloadStreamByNameAsync(string! filename, int revision = -1, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSDownloadStream<TMetadata!, TFileId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.OpenUploadStreamAsync(TFileId id, string! filename, Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata!>? options = null, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata!, TFileId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.RenameAsync(TFileId id, string! newFilename, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.ReplaceFromBytesAsync(MongoDB.Driver.IClientSessionHandle! session, TFileId id, System.ReadOnlyMemory<byte> content, Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata!>? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.ReplaceFromStreamAsync(MongoDB.Driver.IClientSessionHandle! session, TFileId id, System.IO.Stream! source, Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata!>? options = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.UploadFromBytesAsync(TFileId id, string! filename, System.ReadOnlyMemory<byte> content, Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata!>? options = null, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata, TFileId>.UploadFromStreamAsync(TFileId id, string! filename, System.IO.Stream! source, Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata!>? options = null, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, TFileId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata>
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata>.OpenUploadStreamAsync(string! filename, Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata!>? options = null, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSUploadStream<TMetadata!, MongoDB.Bson.ObjectId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata>.UploadFromBytesAsync(string! filename, System.ReadOnlyMemory<byte> content, Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata!>? options = null, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, MongoDB.Bson.ObjectId>!>!
+Chaos.Mongo.GridFS.IGridFSBucket<TMetadata>.UploadFromStreamAsync(string! filename, System.IO.Stream! source, Chaos.Mongo.GridFS.GridFSUploadOptions<TMetadata!>? options = null, MongoDB.Driver.IClientSessionHandle? session = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.GridFS.GridFSFile<TMetadata!, MongoDB.Bson.ObjectId>!>!
+Chaos.Mongo.GridFS.IGridFSBucketProvider
+Chaos.Mongo.GridFS.IGridFSBucketProvider.GetBucket<TMetadata, TFileId>(string! bucketName) -> Chaos.Mongo.GridFS.IGridFSBucket<TMetadata!, TFileId>!
+Chaos.Mongo.GridFS.IGridFSBucketProvider.GetBucket<TMetadata>(string! bucketName) -> Chaos.Mongo.GridFS.IGridFSBucket<TMetadata!>!
+Chaos.Mongo.GridFS.MongoBuilderExtensions
+static Chaos.Mongo.GridFS.MongoBuilderExtensions.WithGridFS(this Chaos.Mongo.MongoBuilder! builder, System.Action<Chaos.Mongo.GridFS.GridFSBuilder!>? configure = null) -> Chaos.Mongo.MongoBuilder!

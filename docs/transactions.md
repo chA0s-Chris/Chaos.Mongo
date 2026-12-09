@@ -73,3 +73,5 @@ public async Task ProcessAsync(CancellationToken cancellationToken = default)
 ```
 
 Only use a non-transactional fallback when partial completion is acceptable. Features such as the [Transactional Outbox](transactional-outbox.md) require transaction support to provide their guarantees.
+
+[GridFS](gridfs.md) operations take the session as an optional parameter and run inside the transaction like any other write, except `DropAsync`, which rejects an active transaction, and `EnsureIndexesAsync`, which takes no session; `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync` require one. Inside a transaction, stream uploads need a seekable source so that a retried callback reads the same content, and large files belong outside it. See [GridFS: Sessions and Transactions](gridfs.md#sessions-and-transactions).

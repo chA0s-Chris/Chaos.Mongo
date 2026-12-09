@@ -22,7 +22,8 @@ jobs:
   ci:
     runs-on: ubuntu-latest
     # About three times the slowest leg, which took 2.7 minutes with parallel test fixtures, so a hanging run is
-    # cancelled early. Raise it again when the suite grows.
+    # cancelled early. The slowest local `build.sh Test --test-framework` run on Primary took
+    # 63 seconds on 2026-12-09 with the GridFS tests. Raise it again when the suite grows.
     timeout-minutes: 8
     permissions:
       contents: read
