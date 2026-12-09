@@ -65,8 +65,9 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// that has already used the bucket, its missing indexes could not be created.
     /// </exception>
     /// <remarks>
-    /// The stream is bound to the session's transaction state when it is opened. The index and ID checks of an upload run
-    /// before the stream's first write to the server, so their <see cref="InvalidOperationException"/> comes from
+    /// The stream is bound to the session's transaction state when it is opened. Keep that state unchanged until the
+    /// stream is closed. The index and ID checks run before the first server write, so their
+    /// <see cref="InvalidOperationException"/> comes from
     /// <see cref="Stream.WriteAsync(ReadOnlyMemory{Byte},CancellationToken)"/> or
     /// <see cref="GridFSUploadStream{TMetadata,TFileId}.CompleteAsync"/>.
     /// </remarks>

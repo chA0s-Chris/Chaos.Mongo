@@ -114,6 +114,48 @@ public class GridFSLazyIndexesIntegrationTests
     }
 
     [Test]
+    public async Task Upload_CallerIdWithInterveningTransactionDuringIndexPreparation_SkipsLookupAndWrites([Values(0, 16 * ChunkSize)] Int32 length)
+    {
+        var databaseName = TestDatabases.NewName("GridFSLazyInterveningTxn");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = CreateServices(databaseName, false, recorder: recorder);
+        var helper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var bucket = GetBucket(serviceProvider, true);
+        await GridFSUploadTransactionIntegrationTests.CreateCollectionsAsync(helper.Database);
+        var chunks = helper.Database.GetCollection<BsonDocument>("bucket.chunks");
+        await chunks.Indexes.CreateOneAsync(new CreateIndexModel<BsonDocument>(new BsonDocument
+        {
+            { "files_id", 1 },
+            { "n", 1 }
+        }, new CreateIndexOptions
+        {
+            Unique = true
+        }));
+        using var session = await helper.Client.StartSessionAsync();
+        recorder.CommandStarted += command =>
+        {
+            if (command.Name != "listIndexes" || command.Command["listIndexes"] != "bucket.chunks")
+                return;
+
+            // The awaited upload invokes this listener while the session is alive.
+            // ReSharper disable AccessToDisposedClosure
+            session.StartTransaction();
+            session.AbortTransaction();
+            // ReSharper restore AccessToDisposedClosure
+        };
+        recorder.Clear();
+
+        var act = session.Invoking(s => bucket.UploadFromBytesAsync(ObjectId.GenerateNewId(), "a.bin", GridFSUploads.Content(length), session: s));
+
+        await act.Should().ThrowAsync<InvalidOperationException>().WithMessage("*transaction state*changed*");
+        session.IsInTransaction.Should().BeFalse();
+        session.WrappedCoreSession.CurrentTransaction.Should().NotBeNull();
+        recorder.For("find", "bucket.files").Should().BeEmpty();
+        recorder.Commands.Should().NotContain(c => c.Name == "insert" || c.Name == "delete");
+        await GridFSUploadTransactionIntegrationTests.AssertEmptyAsync(helper.Database);
+    }
+
+    [Test]
     public async Task Upload_ExplicitIndexRefreshSupersedesColdCheck_UsesTheRefreshedResult([Values] Boolean indexInitiallyVisible)
     {
         var databaseName = TestDatabases.NewName("GridFSRefreshLazyCheck");

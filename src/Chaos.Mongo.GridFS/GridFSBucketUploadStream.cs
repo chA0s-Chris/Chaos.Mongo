@@ -368,6 +368,8 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
         try
         {
             indexState = await _bucket.EnsureIndexesLazilyAsync(_session, cancellationToken).ConfigureAwait(false);
+            // An ordinary command on the session can clear the driver's completed transaction identity.
+            EnsureTransactionStateUnchanged();
             if (!_idGenerated && indexState.HasUniqueChunksIndex)
                 fileExists = await _bucket.FileExistsBySerializedIdAsync(_fileId, _session, cancellationToken).ConfigureAwait(false);
         }
