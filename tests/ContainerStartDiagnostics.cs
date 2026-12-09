@@ -40,21 +40,24 @@ public static class ContainerStartDiagnostics
         // reading the name before throws and would hide the original failure, such as a refused image pull.
         if (container.State == TestcontainersStates.Undefined)
         {
-            return
-                "Testcontainers has no state for the container, so its exit code and output are unknown. Docker either never created it, as after a refused image pull, or it could not be inspected.";
+            return "Testcontainers has no state for the container, so its exit code and output are unknown. " +
+                   "Docker either never created it, as after a refused image pull, or it could not be inspected.";
         }
 
+        // The name is read first, so that it is reported even when the exit code or the logs cannot be read.
+        var name = "unknown";
         try
         {
+            name = container.Name;
             var exitCode = await container.GetExitCodeAsync();
             var (standardOutput, standardError) = await container.GetLogsAsync();
-            return $"Container: {container.Name}. Exit code: {exitCode}.{Environment.NewLine}" +
+            return $"Container: {name}. Exit code: {exitCode}.{Environment.NewLine}" +
                    $"Last output:{Environment.NewLine}{Tail(standardOutput)}{Environment.NewLine}" +
                    $"Last errors:{Environment.NewLine}{Tail(standardError)}";
         }
         catch (Exception exception)
         {
-            return $"Its state could not be read: {exception.Message}";
+            return $"Container: {name}. Its state could not be read: {exception.Message}";
         }
     }
 

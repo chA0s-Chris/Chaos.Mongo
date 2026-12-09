@@ -20,7 +20,8 @@ public static class MongoDbTestImages
 
     /// <summary>
     /// The image named by <c>CHAOSMONGO_MONGODB_IMAGE</c>, defaulting to <see cref="Primary"/> when the
-    /// variable is unset or does not name one of the three constants.
+    /// variable is unset or does not name one of the three constants. <c>.github/scripts/pull-mongo-test-image.sh</c>
+    /// repeats this mapping to pre-pull the image in CI, so keep the two in sync.
     /// </summary>
     public static String Selected
         => Environment.GetEnvironmentVariable("CHAOSMONGO_MONGODB_IMAGE") switch
