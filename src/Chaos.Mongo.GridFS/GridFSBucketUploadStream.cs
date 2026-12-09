@@ -38,7 +38,7 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
     private Boolean _transactionStateChanged;
 
     public GridFSBucketUploadStream(GridFSBucket<TMetadata, TFileId> bucket,
-                                    TFileId id,
+                                    BsonValue fileId,
                                     Boolean idGenerated,
                                     String filename,
                                     BsonDocument? metadata,
@@ -47,10 +47,9 @@ internal sealed class GridFSBucketUploadStream<TMetadata, TFileId> : GridFSUploa
                                     GridFSTransactionState transactionState)
     {
         _bucket = bucket;
-        _fileId = bucket.CaptureFileId(id);
+        _fileId = fileId;
         _session = session;
         _transactionState = transactionState;
-        EnsureTransactionStateUnchanged();
 
         _chunks = bucket.Chunks.Database.GetCollection<BsonDocument>(bucket.Chunks.CollectionNamespace.CollectionName, bucket.Chunks.Settings);
         _idGenerated = idGenerated;

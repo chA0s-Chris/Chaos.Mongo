@@ -342,6 +342,7 @@ services.AddMongo(...)
 ### Upload
 
 - **Validation.** Rejected input throws before the source is read and before any command is sent:
+  - a file ID that serializes to a BSON array, regular expression or undefined value throws `ArgumentException`;
   - metadata that does not serialize to a BSON document throws `ArgumentException`;
   - an out-of-range `ChunkSizeBytes` throws `ArgumentOutOfRangeException`;
   - outside a transaction, an unacknowledged effective write concern throws `InvalidOperationException`.

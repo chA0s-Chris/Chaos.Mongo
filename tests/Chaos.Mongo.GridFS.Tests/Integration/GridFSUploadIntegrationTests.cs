@@ -384,6 +384,31 @@ public class GridFSUploadIntegrationTests
     }
 
     [Test]
+    public async Task Upload_MetadataSerializerChangesTheCallerId_StoresTheOriginalId([Values] UploadMethod method)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadMetadataChangesId");
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<SingleSerializationMetadata, BsonDocument>("bucket");
+        await bucket.EnsureIndexesAsync();
+        var id = new BsonDocument("name", "original");
+        var originalId = new BsonDocument("name", "original");
+        var metadata = new SingleSerializationMetadata("metadata")
+        {
+            OnSerialize = () => id["name"] = "changed"
+        };
+        var options = new GridFSUploadOptions<SingleSerializationMetadata>
+        {
+            Metadata = metadata
+        };
+
+        var file = await GridFSUploads.UploadAsync(bucket, method, id, "a.bin", GridFSUploads.Content(10), options);
+
+        id["name"].AsString.Should().Be("changed");
+        file.Id.Equals(originalId).Should().BeTrue();
+        await AssertStoredIdAsync(serviceProvider, originalId, 1);
+    }
+
+    [Test]
     public async Task Upload_MetadataThatIsNotADocument_ThrowsArgumentExceptionBeforeAnyCommand([Values] UploadMethod method)
     {
         var databaseName = TestDatabases.NewName("GridFSUploadScalarMetadata");
@@ -399,6 +424,35 @@ public class GridFSUploadIntegrationTests
         var act = () => Upload(bucket, method, ObjectId.GenerateNewId(), "a.bin", source, options);
 
         (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("options");
+        source.BytesRead.Should().Be(0);
+        recorder.Commands.Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task Upload_UnsupportedBsonId_ThrowsArgumentExceptionBeforeAnyCommand(
+        [Values] UploadMethod method,
+        [Values(BsonType.Array, BsonType.RegularExpression, BsonType.Undefined)]
+        BsonType type)
+    {
+        var databaseName = TestDatabases.NewName("GridFSUploadUnsupportedId");
+        var recorder = new CommandRecorder();
+        await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder);
+        var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("bucket");
+        var source = new RecordingSourceStream(GridFSUploads.Content(10));
+        BsonValue id = type switch
+        {
+            BsonType.Array => new BsonArray
+            {
+                "first",
+                "second"
+            },
+            BsonType.RegularExpression => new BsonRegularExpression("name"),
+            _ => BsonUndefined.Value
+        };
+
+        var act = () => Upload(bucket, method, id, "a.bin", source, null);
+
+        (await act.Should().ThrowAsync<ArgumentException>()).Which.ParamName.Should().Be("id");
         source.BytesRead.Should().Be(0);
         recorder.Commands.Should().BeEmpty();
     }

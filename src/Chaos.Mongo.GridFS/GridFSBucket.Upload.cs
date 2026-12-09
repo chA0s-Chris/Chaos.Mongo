@@ -107,6 +107,13 @@ internal partial class GridFSBucket<TMetadata, TFileId>
 
         ArgumentNullException.ThrowIfNull(filename);
         var capturedTransaction = transaction ?? GridFSTransactionState.Capture(session);
+        var fileId = CaptureFileId(id);
+        if (capturedTransaction.HasChanged(session))
+            throw new InvalidOperationException($"The session's transaction state changed while capturing the file ID for GridFS bucket '{BucketName}'.");
+
+        if (fileId.BsonType is BsonType.Array or BsonType.RegularExpression or BsonType.Undefined)
+            throw new ArgumentException($"A GridFS file ID cannot serialize to BSON {fileId.BsonType}.", nameof(id));
+
         var (chunkSizeBytes, metadata) = ValidateUploadOptions(options);
         if (capturedTransaction.HasChanged(session))
             throw new InvalidOperationException($"The session's transaction state changed while validating upload options for GridFS bucket '{BucketName}'.");
@@ -115,7 +122,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         cancellationToken.ThrowIfCancellationRequested();
 
         return Task.FromResult(new GridFSBucketUploadStream<TMetadata, TFileId>(this,
-                                                                                id,
+                                                                                fileId,
                                                                                 idGenerated,
                                                                                 filename,
                                                                                 metadata,
