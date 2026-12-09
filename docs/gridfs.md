@@ -199,10 +199,11 @@ After `CompleteAsync`, `AbortAsync` or `DisposeAsync`, both `WriteAsync` and a s
 
 ### Caller-Supplied IDs
 
-An upload rejects a caller-supplied ID that serializes to a BSON array, regular expression, or undefined value.
-It throws `ArgumentException` before reading the source or sending any command.
+An upload or replace rejects an ID that serializes to a BSON array, regular expression, undefined value, or a
+document with dollar-prefixed fields that MongoDB forbids inside `_id`. Valid DBRef fields are accepted.
+Invalid IDs throw `ArgumentException` before GridFS reads the source or sends any command.
 
-For an accepted caller-supplied ID, GridFS checks two things before writing its first chunk:
+Before writing the first chunk of a caller-ID upload, GridFS checks two things:
 
 - **A unique chunks index.** It requires a non-partial unique index on `{ files_id: 1, n: 1 }`, confirmed from the
   [index cache](#indexes). On a cache miss it lists the indexes outside the session, even when automatic index
@@ -228,7 +229,8 @@ var file = stream.File;
 - Each method has a `…ByNameAsync` variant that takes a filename and a `revision`. Revisions sort by `uploadDate`,
   then `_id`: `0` is the oldest, `1` the second oldest, `-1` (the default) the newest, `-2` the second newest. An
   unknown filename and an out-of-range revision throw `GridFSFileNotFoundException` with distinct messages.
-- An unknown ID throws `GridFSFileNotFoundException`.
+- An unknown ID throws `GridFSFileNotFoundException`. An ID that serializes to BSON undefined throws
+  `ArgumentException` before GridFS sends a command.
 - `DownloadAsBytesAsync` throws `InvalidOperationException` for a file larger than `maximumLength` or than an array
   can hold, and `ArgumentOutOfRangeException` for a non-positive `maximumLength`.
 - A download stream is read-only and seekable. It uses its session for later reads and must not outlive that session.
@@ -313,6 +315,13 @@ chunks if it fails or is cancelled after removing the files document. If you kno
 
 Callers that need to recover orphans supply their own `ObjectId`, or record an upload stream's `Id` before writing.
 
+`DeleteAsync`, `RenameAsync` and `DeleteOrphanedChunksAsync` reject IDs that serialize to BSON undefined with
+`ArgumentException` before GridFS sends a command. To recover older malformed chunks with an undefined
+`files_id`, first confirm the writer has finished and the chunks are orphaned. In the raw chunks collection,
+inspect and remove only documents matching `{ $expr: { $eq: [{ $type: "$files_id" }, "undefined"] } }`.
+The aggregation `$type` expression matches the field's own type and keeps arrays, null values and missing fields
+out of the cleanup.
+
 ## Replacing File Content
 
 `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync` replace a file's content inside the caller's transaction. They
@@ -378,6 +387,8 @@ content:
   otherwise. `ReplaceFromStreamAsync` always requires one. Both restore the starting position afterwards.
 - If an upload or replace fails and rewinding also fails, it throws an `AggregateException` with both errors. The
   transaction callback is ineligible for automatic retry because the source position is uncertain.
+- If the read succeeds and the rewind alone fails with a `MongoException` labeled `TransientTransactionError`,
+  the operation throws a non-retryable `IOException` with that error as its inner exception.
 - `DownloadToStreamAsync` writes its content to the destination again on a retry, so a destination that cannot be
   rewound belongs outside the transaction.
 
