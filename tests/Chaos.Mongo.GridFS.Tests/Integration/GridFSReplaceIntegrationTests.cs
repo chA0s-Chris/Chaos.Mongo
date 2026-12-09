@@ -52,7 +52,7 @@ public class GridFSReplaceIntegrationTests
     [Test]
     public async Task Replace_UnsupportedBsonId_ThrowsArgumentExceptionBeforeAnyCommand(
         [Values] ReplaceMethod method,
-        [Values(BsonType.Array, BsonType.RegularExpression, BsonType.Undefined, BsonType.Document)]
+        [Values(BsonType.Array, BsonType.RegularExpression, BsonType.Undefined, BsonType.Document, BsonType.Timestamp)]
         BsonType type)
     {
         var databaseName = TestDatabases.NewName("GridFSReplaceInvalidId");
@@ -71,6 +71,7 @@ public class GridFSReplaceIntegrationTests
                 "second"
             },
             BsonType.RegularExpression => new BsonRegularExpression("name"),
+            BsonType.Timestamp => new BsonTimestamp(0, 0),
             BsonType.Document => new BsonDocument("nested", new BsonArray
             {
                 new BsonDocument("$invalid", 1)

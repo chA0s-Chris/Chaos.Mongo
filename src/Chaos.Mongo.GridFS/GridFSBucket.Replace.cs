@@ -149,11 +149,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
                 Collation = Collation.Simple,
                 ReturnDocument = ReturnDocument.After
             };
-            var fileFilter = CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.IdElement, idValue);
-            // SERVER-126499: DBRef IDs need a second predicate to bypass the server's Express write path.
-            if (idValue is BsonDocument { ElementCount: > 0 } idDocument && idDocument.GetElement(0).Name == "$ref")
-                fileFilter &= Builders<BsonDocument>.Filter.Exists(GridFSWireFormat.IdElement);
-
+            var fileFilter = CreateFileWriteFilter(idValue);
             var updated = await FilesRaw.FindOneAndUpdateAsync(session, fileFilter, update, updateOptions, CancellationToken.None)
                                         .ConfigureAwait(false)
                           ?? throw new GridFSFileNotFoundException($"The GridFS file {idValue} in bucket '{BucketName}' was deleted during the replace.");
