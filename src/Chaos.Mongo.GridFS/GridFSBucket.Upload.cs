@@ -145,6 +145,10 @@ internal partial class GridFSBucket<TMetadata, TFileId>
         if (id.BsonType is BsonType.Array or BsonType.RegularExpression or BsonType.Undefined)
             throw new ArgumentException($"A GridFS file ID cannot serialize to BSON {id.BsonType}.", nameof(id));
 
+        // MongoDB rewrites a zero timestamp in files_id but preserves the same value in _id.
+        if (id is BsonTimestamp { Value: 0 })
+            throw new ArgumentException("A GridFS file ID cannot serialize to an all-zero BSON timestamp.", nameof(id));
+
         if (id is BsonDocument document && ContainsInvalidIdFields(document))
             throw new ArgumentException("A GridFS file ID contains a dollar-prefixed field that MongoDB disallows in _id.", nameof(id));
     }

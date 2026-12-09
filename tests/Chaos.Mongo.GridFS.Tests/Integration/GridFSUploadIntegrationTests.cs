@@ -18,6 +18,19 @@ using DriverGridFSBucket = MongoDB.Driver.GridFS.GridFSBucket;
 using DriverGridFSBucketOptions = MongoDB.Driver.GridFS.GridFSBucketOptions;
 using DriverGridFSFileInfo = MongoDB.Driver.GridFS.GridFSFileInfo;
 
+public enum UnsupportedUploadId
+{
+    Array,
+    RegularExpression,
+    Undefined,
+    ZeroTimestamp,
+    NestedDollarField,
+    NonStringDbRefCollection,
+    MissingDbRefId,
+    NonStringDbRefDatabase,
+    NestedJavaScriptScope
+}
+
 [Category("Integration")]
 public class GridFSUploadIntegrationTests
 {
@@ -431,27 +444,32 @@ public class GridFSUploadIntegrationTests
     [Test]
     public async Task Upload_UnsupportedBsonId_ThrowsArgumentExceptionBeforeAnyCommand(
         [Values] UploadMethod method,
-        [Values(BsonType.Array, BsonType.RegularExpression, BsonType.Undefined, BsonType.Document)]
-        BsonType type)
+        [Values] UnsupportedUploadId kind)
     {
         var databaseName = TestDatabases.NewName("GridFSUploadUnsupportedId");
         var recorder = new CommandRecorder();
         await using var serviceProvider = GridFSTestServices.Create(_connectionString, databaseName, recorder: recorder);
         var bucket = serviceProvider.GetRequiredService<IGridFSBucketProvider>().GetBucket<TestMetadata, BsonValue>("bucket");
         var source = new RecordingSourceStream(GridFSUploads.Content(10));
-        BsonValue id = type switch
+        BsonValue id = kind switch
         {
-            BsonType.Array => new BsonArray
+            UnsupportedUploadId.Array => new BsonArray
             {
                 "first",
                 "second"
             },
-            BsonType.RegularExpression => new BsonRegularExpression("name"),
-            BsonType.Document => new BsonDocument("nested", new BsonArray
+            UnsupportedUploadId.RegularExpression => new BsonRegularExpression("name"),
+            UnsupportedUploadId.Undefined => BsonUndefined.Value,
+            UnsupportedUploadId.ZeroTimestamp => new BsonTimestamp(0, 0),
+            UnsupportedUploadId.NestedDollarField => new BsonDocument("nested", new BsonArray
             {
                 new BsonDocument("$invalid", 1)
             }),
-            _ => BsonUndefined.Value
+            UnsupportedUploadId.NonStringDbRefCollection => new BsonDocument("$ref", 1).Add("$id", 1),
+            UnsupportedUploadId.MissingDbRefId => new BsonDocument("$ref", "items"),
+            UnsupportedUploadId.NonStringDbRefDatabase => new BsonDocument("$ref", "items").Add("$id", 1).Add("$db", 1),
+            UnsupportedUploadId.NestedJavaScriptScope => new BsonDocument("script", new BsonJavaScriptWithScope("function() {}", new BsonDocument("$invalid", 1))),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null)
         };
 
         var act = () => Upload(bucket, method, id, "a.bin", source, null);

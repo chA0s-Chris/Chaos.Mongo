@@ -55,8 +55,8 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <returns>The upload stream.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="filename"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// The ID serializes to a BSON array, regular expression, undefined value or document with fields disallowed in
-    /// <c>_id</c>. The metadata does not serialize to a BSON document.
+    /// The ID serializes to a BSON array, regular expression, undefined value, all-zero timestamp or document with
+    /// fields disallowed in <c>_id</c>. The metadata does not serialize to a BSON document.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
@@ -79,8 +79,8 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <returns>The stored file.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/> or <paramref name="filename"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// The ID serializes to a BSON array, regular expression, undefined value or document with fields disallowed in
-    /// <c>_id</c>. The metadata does not serialize to a BSON document.
+    /// The ID serializes to a BSON array, regular expression, undefined value, all-zero timestamp or document with
+    /// fields disallowed in <c>_id</c>. The metadata does not serialize to a BSON document.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <exception cref="InvalidOperationException">Outside a transaction, the bucket's write concern is unacknowledged.</exception>
@@ -103,8 +103,8 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <returns>The stored file.</returns>
     /// <exception cref="ArgumentNullException"><paramref name="id"/>, <paramref name="filename"/> or <paramref name="source"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// The ID serializes to a BSON array, regular expression, undefined value or document with fields disallowed in
-    /// <c>_id</c>. The metadata does not serialize to a BSON document. The source cannot be read, or the session is in
+    /// The ID serializes to a BSON array, regular expression, undefined value, all-zero timestamp or document with
+    /// fields disallowed in <c>_id</c>. The metadata does not serialize to a BSON document. The source cannot be read, or the session is in
     /// a transaction and the source cannot seek.
     /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>

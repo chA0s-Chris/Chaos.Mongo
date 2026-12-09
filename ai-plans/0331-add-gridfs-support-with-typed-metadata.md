@@ -344,6 +344,8 @@ services.AddMongo(...)
 
 - **Validation.** Rejected input throws before the source is read and before any command is sent:
   - a file ID that serializes to a BSON array, regular expression or undefined value throws `ArgumentException`;
+  - a file ID that serializes to a BSON timestamp with both the timestamp and increment zero throws `ArgumentException`.
+    MongoDB preserves that value in `_id` and replaces it in `files_id`, which would disconnect the chunks from the file;
   - a document ID with dollar-prefixed fields that MongoDB forbids inside `_id` throws `ArgumentException`. Valid DBRef fields are accepted.
   - metadata that does not serialize to a BSON document throws `ArgumentException`;
   - an out-of-range `ChunkSizeBytes` throws `ArgumentOutOfRangeException`;
