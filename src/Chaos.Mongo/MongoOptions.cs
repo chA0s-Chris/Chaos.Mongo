@@ -16,13 +16,15 @@ public sealed class MongoOptions
     /// </summary>
     /// <remarks>
     ///     <para>
-    ///     When set to <c>true</c>, all registered migrations will be executed automatically during application startup
-    ///     via the <see cref="MongoHostedService"/>. When <c>false</c>, migrations must be run manually using
+    ///     When set to <c>true</c>, all registered migrations are executed automatically during hosted application
+    ///     startup. When <c>false</c>, migrations must be run manually using
     ///     <see cref="Migrations.IMongoMigrationRunner"/>.
     ///     </para>
     ///     <para>
-    ///     <strong>Warning:</strong> In distributed systems with multiple instances, only one instance will acquire
-    ///     the migration lock and apply migrations. Other instances will skip migration execution.
+    ///     In distributed systems with multiple instances, hosted startup waits to acquire the migration lock and
+    ///     fails if a positive <see cref="MigrationLockWaitTimeout"/> expires before the lock becomes available.
+    ///     See <see cref="MigrationLockWaitTimeout"/> for the <see cref="TimeSpan.Zero"/> opt-out and
+    ///     <see langword="null"/> indefinite-wait behaviors.
     ///     </para>
     /// </remarks>
     public Boolean ApplyMigrationsOnStartup { get; set; } = MongoDefaults.ApplyMigrationsOnStartup;
@@ -121,9 +123,9 @@ public sealed class MongoOptions
     ///     the lock is held, restoring the pre-1.0 behavior. Any other positive value bounds the wait.
     ///     </para>
     ///     <para>
-    ///     When <see cref="MongoHostedService"/> runs migrations on startup and this wait times out, hosted startup
-    ///     fails instead of continuing to configurators against a potentially stale schema. Set this to
-    ///     <see cref="TimeSpan.Zero"/> to opt out of that protection.
+    ///     When hosted startup runs migrations and this wait times out, hosted startup fails instead of continuing to
+    ///     configurators against a potentially stale schema. Set this to <see cref="TimeSpan.Zero"/> to opt out of
+    ///     that protection.
     ///     </para>
     /// </remarks>
     public TimeSpan? MigrationLockWaitTimeout { get; set; } = MongoDefaults.MigrationLockWaitTimeout;
@@ -134,8 +136,8 @@ public sealed class MongoOptions
     /// Defaults to <see cref="MongoDefaults.RunConfiguratorsOnStartup"/>.
     /// </summary>
     /// <remarks>
-    /// When set to <c>true</c>, all registered configurators will be executed automatically during application startup
-    /// via the <see cref="MongoHostedService"/>. When <c>false</c>, configurators must be run manually using
+    /// When set to <c>true</c>, all registered configurators are executed automatically during hosted application
+    /// startup. When <c>false</c>, configurators must be run manually using
     /// <see cref="Configuration.IMongoConfiguratorRunner"/>.
     /// </remarks>
     public Boolean RunConfiguratorsOnStartup { get; set; } = MongoDefaults.RunConfiguratorsOnStartup;
@@ -186,6 +188,7 @@ public sealed class MongoOptions
     /// <typeparam name="T">The CLR type to map.</typeparam>
     /// <param name="collectionName">The MongoDB collection name. If null, the type name is used.</param>
     /// <returns>This <see cref="MongoOptions"/> instance for method chaining.</returns>
+    /// <exception cref="ArgumentException">Thrown when a mapping for <typeparamref name="T"/> already exists.</exception>
     public MongoOptions AddMapping<T>(String? collectionName) => AddMapping(typeof(T), collectionName);
 
     /// <summary>
@@ -199,6 +202,7 @@ public sealed class MongoOptions
     /// <param name="collectionName">The MongoDB collection name. If null, the type name is used.</param>
     /// <returns>This <see cref="MongoOptions"/> instance for method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="type"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when a mapping for <paramref name="type"/> already exists.</exception>
     public MongoOptions AddMapping(Type type, String? collectionName)
     {
         ArgumentNullException.ThrowIfNull(type);

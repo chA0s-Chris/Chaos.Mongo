@@ -158,7 +158,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="GridFSFileNotFoundException">No file has the name, or the revision does not exist.</exception>
     /// <exception cref="GridFSCorruptFileException">The file fails validation.</exception>
     /// <exception cref="GridFSFileChangedException">The file changed or was deleted while it was read.</exception>
-    /// <inheritdoc cref="DownloadToStreamAsync" path="/remarks"/>
+    /// <inheritdoc cref="DownloadToStreamAsync" path="//remarks"/>
     Task DownloadToStreamByNameAsync(String filename,
                                      Stream destination,
                                      Int32 revision = -1,
@@ -228,7 +228,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="ArgumentNullException"><paramref name="filename"/> is <c>null</c>.</exception>
     /// <exception cref="GridFSFileNotFoundException">No file has the name, or the revision does not exist.</exception>
     /// <exception cref="GridFSCorruptFileException">The files document fails validation.</exception>
-    /// <inheritdoc cref="OpenDownloadStreamAsync" path="/remarks"/>
+    /// <inheritdoc cref="OpenDownloadStreamAsync" path="//remarks"/>
     Task<GridFSDownloadStream<TMetadata, TFileId>> OpenDownloadStreamByNameAsync(String filename,
                                                                                  Int32 revision = -1,
                                                                                  IClientSessionHandle? session = null,
@@ -365,7 +365,7 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <exception cref="ArgumentOutOfRangeException">The chunk size of the options is out of range.</exception>
     /// <exception cref="IOException">Rewinding after a successful read failed with a retryable transaction error.</exception>
     /// <exception cref="AggregateException">The replace failed and the source could not be rewound.</exception>
-    /// <inheritdoc cref="ReplaceFromBytesAsync" path="/remarks"/>
+    /// <inheritdoc cref="ReplaceFromBytesAsync" path="//remarks"/>
     Task<GridFSFile<TMetadata, TFileId>> ReplaceFromStreamAsync(IClientSessionHandle session,
                                                                 TFileId id,
                                                                 Stream source,
@@ -428,7 +428,8 @@ public interface IGridFSBucket<TMetadata, TFileId>
     /// <remarks>
     ///     <para>
     ///     Inside a transaction the source must be seekable: the upload returns it to its starting position afterwards, so
-    ///     a callback of <c>ExecuteInTransactionAsync</c> that is retried after a transient error reads the same content.
+    ///     a callback of <see cref="MongoHelperExtensions.ExecuteInTransactionAsync"/> that is retried after a
+    ///     transient error reads the same content.
     ///     The upload holds at most one chunk plus one batch of chunks in memory. An error of the source aborts the upload.
     ///     </para>
     ///     <para>

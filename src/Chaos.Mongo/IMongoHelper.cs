@@ -11,15 +11,19 @@ using MongoDB.Driver;
 public interface IMongoHelper : IMongoConnection
 {
     /// <summary>
-    /// Get the collection for the specified document type <typeparamref name="TDocument"/>.
+    /// Gets the collection for the specified document type <typeparamref name="TDocument"/>.
     /// </summary>
     /// <typeparam name="TDocument">Type of the document.</typeparam>
     /// <param name="settings">Optional <see cref="MongoCollectionSettings"/>.</param>
     /// <returns>Collection for the type <typeparamref name="TDocument"/>.</returns>
+    /// <exception cref="KeyNotFoundException">
+    /// Thrown when <typeparamref name="TDocument"/> is not mapped in <see cref="MongoOptions.CollectionTypeMap"/> and
+    /// <see cref="MongoOptions.UseDefaultCollectionNames"/> is <c>false</c>.
+    /// </exception>
     IMongoCollection<TDocument> GetCollection<TDocument>(MongoCollectionSettings? settings = null);
 
     /// <summary>
-    /// Attempt to acquire a distributed lock in MongoDB without retrying.
+    /// Attempts to acquire a distributed lock in MongoDB without retrying.
     /// </summary>
     /// <remarks>
     /// This method attempts to acquire the lock once and returns immediately.
@@ -31,7 +35,11 @@ public interface IMongoHelper : IMongoConnection
     /// <param name="leaseTime">Optional lease duration. Defaults to <see cref="MongoDefaults.LockLeaseTime"/>.</param>
     /// <param name="cancellationToken">Optional cancellation token.</param>
     /// <returns>A lock instance if successful, or <c>null</c> if the lock could not be acquired.</returns>
-    /// <exception cref="ArgumentException">Thrown when <paramref name="lockName"/> is null or whitespace.</exception>
-    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="leaseTime"/> is shorter than one millisecond.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="lockName"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="lockName"/> is empty or whitespace.</exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="leaseTime"/> is shorter than one millisecond. The default helper also throws when
+    /// the lease expiration would exceed <see cref="DateTime.MaxValue"/>.
+    /// </exception>
     Task<IMongoLock?> TryAcquireLockAsync(String lockName, TimeSpan? leaseTime = null, CancellationToken cancellationToken = default);
 }

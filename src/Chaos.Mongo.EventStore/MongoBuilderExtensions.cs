@@ -18,8 +18,30 @@ public static class MongoBuilderExtensions
     /// </summary>
     /// <typeparam name="TAggregate">The aggregate type.</typeparam>
     /// <param name="builder">The Mongo builder.</param>
-    /// <param name="configure">Action to configure the event store builder.</param>
+    /// <param name="configure">
+    /// Action to configure the event store builder. Exceptions from this action propagate to the caller.
+    /// </param>
     /// <returns>The Mongo builder for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="builder"/> or <paramref name="configure"/> is <c>null</c>.
+    /// Also thrown when a required builder argument passed within <paramref name="configure"/> is <c>null</c>,
+    /// such as the event-registration callback.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown by builder methods invoked by <paramref name="configure"/> for invalid arguments, such as a blank event
+    /// discriminator or an attempt to register <see cref="ObservationalEvent{TAggregate}"/> itself.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown by builder methods invoked by <paramref name="configure"/> when a numeric option is out of range,
+    /// such as a negative append retry count.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when an event store for <typeparamref name="TAggregate"/> is already registered, when no event types
+    /// are registered, or when collection names collide with another event store. Duplicate or reserved event
+    /// discriminators and incompatible BSON class maps also cause this exception. Registration rejects invalid marks
+    /// added with <see cref="EventRegistrationBuilder{TAggregate, TEvent}.WithPersonalData{TMember}"/>, including
+    /// overlapping paths and unmapped or non-nullable members.
+    /// </exception>
     public static MongoBuilder WithEventStore<TAggregate>(this MongoBuilder builder,
                                                           Action<MongoEventStoreBuilder<TAggregate>> configure)
         where TAggregate : class, IAggregate, new()
@@ -129,10 +151,23 @@ public static class MongoBuilderExtensions
     /// stream heads from a database-wide change stream.
     /// </summary>
     /// <param name="builder">The Mongo builder.</param>
-    /// <param name="configure">Configures the authorities, the completion hook and the run settings.</param>
+    /// <param name="configure">
+    /// Configures the authorities, the completion hook and the run settings.
+    /// Exceptions from this action propagate to the caller.
+    /// </param>
     /// <returns>The Mongo builder for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="builder"/> or <paramref name="configure"/> is <c>null</c>.
+    /// Also thrown when a required builder argument passed within <paramref name="configure"/> is <c>null</c>,
+    /// such as the RFC 3161 authority name or URI.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown by builder methods invoked by <paramref name="configure"/> for invalid arguments, such as a blank or
+    /// duplicate RFC 3161 authority name or an RFC 3161 authority with no trusted roots.
+    /// </exception>
     /// <exception cref="ArgumentOutOfRangeException">
-    /// Thrown by the builder's methods when a duration, count or threshold is not positive.
+    /// Thrown by builder methods invoked by <paramref name="configure"/> when numeric options are out of range,
+    /// such as a nonpositive revocation grace period.
     /// </exception>
     /// <exception cref="InvalidOperationException">
     /// Thrown when anchoring is already configured, when no timestamp authority is configured, when settings
@@ -215,8 +250,23 @@ public static class MongoBuilderExtensions
     /// authority's own settings and the trust configured here, so a root rotation updates both.
     /// </summary>
     /// <param name="builder">The Mongo builder.</param>
-    /// <param name="configure">Configures the trust settings, the revocation grace period and the anchor collections.</param>
+    /// <param name="configure">
+    /// Configures the trust settings, the revocation grace period and the anchor collections.
+    /// Exceptions from this action propagate to the caller.
+    /// </param>
     /// <returns>The Mongo builder for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">
+    /// Thrown when <paramref name="builder"/> is <c>null</c> or a required builder argument passed within
+    /// <paramref name="configure"/> is <c>null</c>, such as the timestamp authority name.
+    /// </exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown by builder methods invoked by <paramref name="configure"/> for invalid arguments, such as a blank or
+    /// duplicate timestamp authority name or trust settings with no trusted roots.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown by builder methods invoked by <paramref name="configure"/> when a numeric option is out of range,
+    /// such as a nonpositive revocation grace period.
+    /// </exception>
     /// <exception cref="InvalidOperationException">
     /// Thrown when verification is already configured, or when it names other anchor collections than the anchoring
     /// configuration.

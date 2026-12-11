@@ -21,6 +21,7 @@ public interface IGridFSBucketProvider
     /// <typeparam name="TMetadata">The type of the files' metadata.</typeparam>
     /// <param name="bucketName">The bucket name.</param>
     /// <returns>The bucket.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="bucketName"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">The bucket name is invalid.</exception>
     /// <exception cref="InvalidOperationException">
     /// The name is registered with other type arguments, or a class map of the files type does not match the GridFS
@@ -36,6 +37,7 @@ public interface IGridFSBucketProvider
     /// <typeparam name="TFileId">The type of the files' IDs.</typeparam>
     /// <param name="bucketName">The bucket name.</param>
     /// <returns>The bucket.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="bucketName"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">The bucket name is invalid.</exception>
     /// <exception cref="InvalidOperationException">
     /// The name is registered with other type arguments, or a class map of the files type does not match the GridFS

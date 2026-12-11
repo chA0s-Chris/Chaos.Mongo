@@ -33,6 +33,8 @@ public sealed class MongoEventStoreBuilder<TAggregate> where TAggregate : class,
     /// </summary>
     /// <param name="suffix">The checkpoint collection suffix.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="suffix"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="suffix"/> is empty or whitespace.</exception>
     public MongoEventStoreBuilder<TAggregate> WithCheckpointCollectionSuffix(String suffix)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(suffix);
@@ -41,13 +43,17 @@ public sealed class MongoEventStoreBuilder<TAggregate> where TAggregate : class,
     }
 
     /// <summary>
-    /// Enables checkpoint creation at the specified interval.
+    /// Enables checkpoint creation at the specified revision interval.
     /// </summary>
     /// <param name="interval">
-    /// The number of versions between checkpoints. For example, an interval of 100 means
-    /// a checkpoint is created at versions 100, 200, 300, etc.
+    /// The number of state-changing revisions between checkpoint thresholds.
+    /// Observational events do not advance the revision.
+    /// An append creates one checkpoint at its final revision whenever it crosses one or more configured
+    /// revision-interval thresholds (for example, an interval of 100 triggers checkpoints when crossing revisions
+    /// 100, 200, 300, etc.).
     /// </param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="interval"/> is less than or equal to 0.</exception>
     public MongoEventStoreBuilder<TAggregate> WithCheckpoints(Int32 interval)
     {
         if (interval <= 0)
@@ -67,6 +73,8 @@ public sealed class MongoEventStoreBuilder<TAggregate> where TAggregate : class,
     /// </remarks>
     /// <param name="prefix">The collection prefix.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="prefix"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="prefix"/> is empty or whitespace.</exception>
     public MongoEventStoreBuilder<TAggregate> WithCollectionPrefix(String prefix)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(prefix);
@@ -122,6 +130,11 @@ public sealed class MongoEventStoreBuilder<TAggregate> where TAggregate : class,
     /// </param>
     /// <param name="configure">Configures the registration of the event type.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="configure"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// Thrown when <paramref name="discriminator"/> is empty or whitespace, or when <typeparamref name="TEvent"/> is
+    /// <see cref="ObservationalEvent{TAggregate}"/> itself.
+    /// </exception>
     public MongoEventStoreBuilder<TAggregate> WithEvent<TEvent>(String? discriminator,
                                                                 Action<EventRegistrationBuilder<TAggregate, TEvent>> configure)
         where TEvent : Event<TAggregate>
@@ -145,6 +158,8 @@ public sealed class MongoEventStoreBuilder<TAggregate> where TAggregate : class,
     /// </summary>
     /// <param name="suffix">The events collection suffix.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="suffix"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="suffix"/> is empty or whitespace.</exception>
     public MongoEventStoreBuilder<TAggregate> WithEventsCollectionSuffix(String suffix)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(suffix);
@@ -183,9 +198,11 @@ public sealed class MongoEventStoreBuilder<TAggregate> where TAggregate : class,
 
     /// <summary>
     /// Disables the automatic check that verifies — and, when permitted, creates — the unique concurrency index
-    /// before an append relies on it. Use this only for a connection whose role cannot create indexes, after the
-    /// index has been provisioned out-of-band, for example by running configurators once with an
-    /// elevated-privilege connection. Without this index, concurrent appends can commit duplicate positions.
+    /// before an append relies on it. Use this only for a connection whose role cannot create indexes, after
+    /// provisioning the unique <c>(AggregateId, Version)</c> index out-of-band, for example by running configurators
+    /// once with an elevated-privilege connection. Use the exact name <c>AggregateId_with_Version_Unique</c> so the
+    /// event store recognizes duplicate keys on this index as append concurrency conflicts. The unique index also
+    /// prevents concurrent appends from committing duplicate positions.
     /// </summary>
     /// <returns>This builder instance for method chaining.</returns>
     public MongoEventStoreBuilder<TAggregate> WithoutConcurrencyIndexVerification()

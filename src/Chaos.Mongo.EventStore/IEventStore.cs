@@ -20,18 +20,18 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     ///     Their versions are either all left unset (<c>0</c>) or all set explicitly.
     ///     </para>
     ///     <para>
-    ///     <b>Store-assigned versions:</b> when every version is <c>0</c>, the event store assigns sequential
+    ///     Store-assigned versions: when every version is <c>0</c>, the event store assigns sequential
     ///     versions after the stream's highest version and writes them back to the events. If another writer
     ///     commits to the stream concurrently, the append reloads the stream and the read model, re-checks
     ///     <paramref name="expectedRevision"/>, executes the events again against the fresh aggregate and retries,
     ///     up to <see cref="MongoEventStoreOptions{TAggregate}.MaxAppendRetries"/> additional times.
     ///     <see cref="Event{TAggregate}.Execute"/> and <paramref name="onBeforeCommit"/> may therefore run more than
-    ///     once and must be deterministic. If the append fails, the versions are reset to <c>0</c>.
+    ///     once and must be deterministic. If the append throws, the store-assigned versions are reset to <c>0</c>.
     ///     </para>
     ///     <para>
-    ///     <b>Explicit versions:</b> the events must have sequential versions starting from the stream's highest
+    ///     Explicit versions: the events must have sequential versions starting from the stream's highest
     ///     version + 1. The highest version is read from the events collection, so it includes observational
-    ///     events. Explicit appends are never retried.
+    ///     events. An optimistic-concurrency conflict ends an explicit-version append immediately.
     ///     </para>
     ///     <para>
     ///     A first event whose version was already committed is treated as an optimistic-concurrency
@@ -61,11 +61,12 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     ///     If <paramref name="onBeforeCommit"/> is provided, it is invoked within the transaction
     ///     after all event store operations complete but before the transaction commits. This allows
     ///     additional transactional operations (e.g., inserting into a transactional outbox).
+    ///     In either version mode, the driver can invoke the callback again when it retries the transaction after
+    ///     a transient error.
+    ///     Throw an exception from the callback to signal a failed append.
     ///     </para>
     ///     <para>
-    ///     The returned aggregate is a commit-time snapshot: it reflects the state after all events
-    ///     have been applied and the transaction has committed. Callers may read its properties freely,
-    ///     but mutations to the returned object will not be persisted back to the database.
+    ///     Changes made to the returned object after the append affect only that in-memory object.
     ///     </para>
     /// </remarks>
     /// <param name="events">
@@ -77,11 +78,17 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     /// or persisted. Observational events appended concurrently do not change the revision.
     /// </param>
     /// <param name="onBeforeCommit">
-    /// An optional callback invoked within the transaction before commit. Receives the session handle,
-    /// the committed aggregate, and <see cref="IMongoHelper"/> for performing additional transactional operations.
+    /// An optional callback invoked within the transaction before commit. Receives the session handle, the aggregate
+    /// with the events applied, and an <see cref="IMongoHelper"/> for additional transactional operations.
     /// </param>
     /// <param name="cancellationToken">A cancellation token.</param>
-    /// <returns>The aggregate with all events applied, as it was at commit time.</returns>
+    /// <returns>
+    /// The in-memory aggregate with all events applied. If <paramref name="onBeforeCommit"/> aborts the transaction
+    /// and returns normally, the append still returns the aggregate and the transaction's writes are rolled back.
+    /// Store-assigned versions stay set on the supplied events in this case, so a subsequent append reusing those
+    /// instances uses explicit versions.
+    /// </returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="events"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
     /// Thrown when <paramref name="events"/> is empty, contains events for different aggregates,
     /// mixes unset and explicit versions, starts at a version below one, leaves a gap above the stream's
@@ -95,18 +102,33 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     /// an observational event has no preceding state-changing event.
     /// </exception>
     /// <exception cref="MongoConcurrencyException">
-    /// Thrown when <paramref name="expectedRevision"/> does not match the aggregate's revision. For explicit
-    /// versions, also thrown when the first event's version was already committed for this aggregate, when a
-    /// state change was committed between reading the stream and reading the read model, and when another
-    /// process inserts an event for the same aggregate version before this append commits. For store-assigned
-    /// versions, also thrown when these conflicts persist after
-    /// <see cref="MongoEventStoreOptions{TAggregate}.MaxAppendRetries"/> retries.
+    /// Thrown when <paramref name="expectedRevision"/> does not match the aggregate's revision, when the first
+    /// explicit event version is stale and none of the supplied event IDs are stored, or when the stream changes
+    /// concurrently during pre-append integrity sealing. A concurrent state change between reading the stream and the
+    /// read model, or a duplicate-key write error on the <c>AggregateId_with_Version_Unique</c> index, raises this
+    /// exception immediately for explicit versions or after <see cref="MongoEventStoreOptions{TAggregate}.MaxAppendRetries"/>
+    /// is exhausted for store-assigned versions.
     /// </exception>
     /// <exception cref="MongoDuplicateEventException">
     /// Thrown when an event with the same ID already exists. Never retried.
     /// </exception>
+    /// <exception cref="MongoConcurrencyIndexMissingException">
+    /// Thrown when concurrency index verification is enabled and MongoDB rejects the request for the unique
+    /// <c>(AggregateId, Version)</c> index because the connection lacks <c>createIndex</c> permission or the server
+    /// reports <c>IndexOptionsConflict</c> or <c>IndexKeySpecsConflict</c>. An equivalent index under another name
+    /// can cause a conflict.
+    /// </exception>
     /// <exception cref="MongoEventStoreException">
-    /// Thrown when the stream contains events but the aggregate's read model is missing.
+    /// Thrown when the stream contains events but the aggregate's read model is missing, or when the integrity
+    /// chain cannot be continued, for example because a predecessor is missing, stored integrity data is malformed,
+    /// or the unsealed prefix exceeds one sealing chunk.
+    /// </exception>
+    /// <exception cref="NotSupportedException">
+    /// Thrown when bulk-write optimization is enabled and the MongoDB server is older than 8.0.
+    /// </exception>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when bulk-write optimization is enabled and the MongoDB <c>buildInfo</c> response contains no usable
+    /// server version.
     /// </exception>
     Task<TAggregate> AppendEventsAsync(
         IEnumerable<Event<TAggregate>> events,
@@ -137,7 +159,7 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     /// </summary>
     /// <remarks>
     /// Returns the highest existing version + 1, or 1 if no events exist for this aggregate.
-    /// This returns the <em>expected</em> next version based on current state, not a reserved slot.
+    /// This returns the expected next version based on current state, not a reserved slot.
     /// Concurrent callers may receive the same value; only the first to insert will succeed
     /// (enforced by the unique compound index on <c>(AggregateId, Version)</c>).
     /// </remarks>

@@ -3,9 +3,11 @@
 namespace Chaos.Mongo.EventStore.Errors;
 
 /// <summary>
-/// Thrown when a duplicate key error occurs on the <c>(AggregateId, Version)</c> compound index,
-/// indicating that another process inserted an event for the same aggregate version.
-/// The caller should typically retry with a new version.
+/// Thrown when an event-store operation encounters an optimistic-concurrency conflict, including a duplicate key
+/// on the <c>AggregateId_with_Version_Unique</c> compound index on <c>(AggregateId, Version)</c>, an
+/// <c>expectedRevision</c> mismatch, a stale explicit event version, a concurrent state change between reading the
+/// stream and read model, exhausted store-assigned append retries, or concurrent retroactive integrity sealing or
+/// personal-data erasure.
 /// </summary>
 public sealed class MongoConcurrencyException : MongoEventStoreException
 {

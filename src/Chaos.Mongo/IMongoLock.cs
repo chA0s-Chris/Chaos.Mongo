@@ -22,7 +22,8 @@ namespace Chaos.Mongo;
 public interface IMongoLock : IAsyncDisposable
 {
     /// <summary>
-    /// Gets the unique identifier of the lock.
+    /// Gets the lock name supplied when acquiring the lock. This identifies the protected resource and stays the same
+    /// across acquisitions of that lock; it is not a unique per-acquisition fencing token.
     /// </summary>
     String Id { get; }
 

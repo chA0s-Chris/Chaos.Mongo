@@ -28,9 +28,9 @@ public static class MongoIndexManagerExtensions
     /// The existing index is located by its key specification and options, not by the name the server reports
     /// in the conflict, so renaming an index that keeps the same key specification is handled correctly. A
     /// concurrent caller resolving the same conflict is tolerated. When <c>model.Options.Hidden</c> is set
-    /// explicitly, the created index's actual <c>Hidden</c> value is also verified (see
-    /// <see cref="ResolveHiddenMismatchAsync{TDocument}"/>): some MongoDB server versions accept a same-name
-    /// request that only changes <c>Hidden</c> without raising a conflict, leaving the index unchanged.
+    /// explicitly, the created index's actual <c>Hidden</c> value is also verified: some MongoDB server versions
+    /// accept a same-name request that only changes <c>Hidden</c> without raising a conflict, leaving the index
+    /// unchanged.
     /// </summary>
     /// <typeparam name="TDocument">The type of the document.</typeparam>
     /// <param name="indexManager">The index manager.</param>
@@ -41,7 +41,7 @@ public static class MongoIndexManagerExtensions
     /// <exception cref="MongoCommandException">
     /// Thrown when an error occurs that is not related to index conflicts, when the
     /// conflicting index cannot be identified, or when resolving the conflict requires
-    /// resolving the model's effective <c>Collation</c> (see <see cref="ProbeEffectiveCollationAsync{TDocument}"/>)
+    /// resolving the model's effective <c>Collation</c> via a temporary probe index
     /// and the target collection is already at MongoDB's 64-index limit: that probe needs one spare
     /// index slot, so at capacity the original index conflict is thrown instead of silently succeeding.
     /// </exception>
@@ -90,9 +90,9 @@ public static class MongoIndexManagerExtensions
     /// The existing index is located by its key specification and options, not by the name the server reports
     /// in the conflict, so renaming an index that keeps the same key specification is handled correctly. A
     /// concurrent caller resolving the same conflict is tolerated. When <c>model.Options.Hidden</c> is set
-    /// explicitly, the created index's actual <c>Hidden</c> value is also verified (see
-    /// <see cref="ResolveHiddenMismatchAsync{TDocument}"/>): some MongoDB server versions accept a same-name
-    /// request that only changes <c>Hidden</c> without raising a conflict, leaving the index unchanged.
+    /// explicitly, the created index's actual <c>Hidden</c> value is also verified: some MongoDB server versions
+    /// accept a same-name request that only changes <c>Hidden</c> without raising a conflict, leaving the index
+    /// unchanged.
     /// </summary>
     /// <typeparam name="TDocument">The type of the document.</typeparam>
     /// <param name="indexManager">The index manager.</param>
@@ -104,7 +104,7 @@ public static class MongoIndexManagerExtensions
     /// <exception cref="MongoCommandException">
     /// Thrown when an error occurs that is not related to index conflicts, when the
     /// conflicting index cannot be identified, or when resolving the conflict requires
-    /// resolving the model's effective <c>Collation</c> (see <see cref="ProbeEffectiveCollationAsync{TDocument}"/>)
+    /// resolving the model's effective <c>Collation</c> via a temporary probe index
     /// and the target collection is already at MongoDB's 64-index limit: that probe needs one spare
     /// index slot, so at capacity the original index conflict is thrown instead of silently succeeding.
     /// </exception>
@@ -156,6 +156,7 @@ public static class MongoIndexManagerExtensions
     /// <param name="indexManager">The index manager.</param>
     /// <param name="name">The name of the index to drop.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that completes when the index has been dropped or confirmed absent.</returns>
     /// <exception cref="MongoCommandException">
     /// Thrown when an error occurs that is not related to a missing index or
     /// collection.
@@ -174,6 +175,7 @@ public static class MongoIndexManagerExtensions
     /// <param name="name">The name of the index to drop.</param>
     /// <param name="options">The options for dropping the index.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that completes when the index has been dropped or confirmed absent.</returns>
     /// <exception cref="MongoCommandException">
     /// Thrown when an error occurs that is not related to a missing index or
     /// collection.
@@ -193,6 +195,7 @@ public static class MongoIndexManagerExtensions
     /// <param name="session">The client session.</param>
     /// <param name="name">The name of the index to drop.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that completes when the index has been dropped or confirmed absent.</returns>
     /// <exception cref="MongoCommandException">
     /// Thrown when an error occurs that is not related to a missing index or
     /// collection.
@@ -213,6 +216,7 @@ public static class MongoIndexManagerExtensions
     /// <param name="name">The name of the index to drop.</param>
     /// <param name="options">The options for dropping the index.</param>
     /// <param name="cancellationToken">The cancellation token.</param>
+    /// <returns>A task that completes when the index has been dropped or confirmed absent.</returns>
     /// <exception cref="MongoCommandException">
     /// Thrown when an error occurs that is not related to a missing index or
     /// collection.

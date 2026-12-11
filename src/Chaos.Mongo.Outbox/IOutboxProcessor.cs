@@ -6,8 +6,9 @@ namespace Chaos.Mongo.Outbox;
 /// Controls the lifecycle of the outbox background processor.
 /// </summary>
 /// <remarks>
-/// When auto-start is enabled, the processor is started automatically by <see cref="OutboxHostedService"/>.
-/// When auto-start is off, the user can inject this interface and start/stop the processor manually.
+/// When auto-start is enabled via <see cref="OutboxBuilder.WithAutoStartProcessor"/>, the processor is started
+/// automatically during hosted application startup. When auto-start is off, inject this interface and start or stop
+/// the processor manually.
 /// </remarks>
 public interface IOutboxProcessor
 {

@@ -43,9 +43,10 @@ public static class MongoBuilderExtensions
     /// collection is shared.
     /// </exception>
     /// <remarks>
-    /// Resolve IOutbox&lt;TOutbox&gt; and IOutboxProcessor&lt;TOutbox&gt; to use this destination.
+    /// Resolve <see cref="IOutbox{TOutbox}"/> and <see cref="IOutboxProcessor{TOutbox}"/> to use this destination.
     /// Publisher lifetimes are independent per registration; scoped and transient publishers resolve once per batch.
-    /// Without automatic startup, initialize indexes using IOutboxConfiguratorRunner before starting processors manually.
+    /// Without automatic startup, initialize indexes using <see cref="IOutboxConfiguratorRunner"/> before starting
+    /// processors manually.
     /// Writes require an active transaction on a session compatible with the configured MongoDB database.
     /// </remarks>
     public static MongoBuilder WithOutbox<TOutbox>(this MongoBuilder builder, Action<OutboxBuilder> configure)

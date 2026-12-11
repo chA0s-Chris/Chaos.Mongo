@@ -41,6 +41,7 @@ public sealed class GridFSBuilder
     /// <typeparam name="TMetadata">The type of the files' metadata.</typeparam>
     /// <param name="bucketName">The bucket name, which prefixes the <c>.files</c> and <c>.chunks</c> collections.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="bucketName"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">The bucket name is invalid.</exception>
     /// <exception cref="InvalidOperationException">The bucket name or the type pair is already registered.</exception>
     public GridFSBuilder WithBucket<TMetadata>(String bucketName)
@@ -56,7 +57,7 @@ public sealed class GridFSBuilder
     /// <param name="bucketName">The bucket name, which prefixes the <c>.files</c> and <c>.chunks</c> collections.</param>
     /// <param name="configure">Configures the bucket.</param>
     /// <returns>This builder instance for method chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="bucketName"/> or <paramref name="configure"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">The bucket name is invalid.</exception>
     /// <exception cref="InvalidOperationException">The bucket name or the type pair is already registered.</exception>
     public GridFSBuilder WithBucket<TMetadata>(String bucketName, Action<GridFSBucketBuilder> configure)
@@ -72,6 +73,7 @@ public sealed class GridFSBuilder
     /// <typeparam name="TFileId">The type of the files' IDs.</typeparam>
     /// <param name="bucketName">The bucket name, which prefixes the <c>.files</c> and <c>.chunks</c> collections.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="bucketName"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">The bucket name is invalid.</exception>
     /// <exception cref="InvalidOperationException">The bucket name or the type pair is already registered.</exception>
     /// <remarks>A metadata and file ID type pair can be registered for one bucket only.</remarks>
@@ -90,7 +92,7 @@ public sealed class GridFSBuilder
     /// <param name="bucketName">The bucket name, which prefixes the <c>.files</c> and <c>.chunks</c> collections.</param>
     /// <param name="configure">Configures the bucket.</param>
     /// <returns>This builder instance for method chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="configure"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentNullException"><paramref name="bucketName"/> or <paramref name="configure"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">The bucket name is invalid.</exception>
     /// <exception cref="InvalidOperationException">The bucket name or the type pair is already registered.</exception>
     /// <remarks>A metadata and file ID type pair can be registered for one bucket only.</remarks>

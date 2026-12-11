@@ -161,7 +161,6 @@ public sealed class MongoBuilder
     /// <returns>This builder instance for method chaining.</returns>
     /// <remarks>
     ///     <para>
-    ///     Discovered migration types are added to the <see cref="DiscoveredMigrations"/> property.
     ///     Migrations are executed in order based on their <see cref="Migrations.IMongoMigration.Id"/> using ordinal string
     ///     comparison.
     ///     </para>
@@ -202,8 +201,8 @@ public sealed class MongoBuilder
     /// <returns>This builder instance for method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="configure"/> is null.</exception>
     /// <exception cref="InvalidOperationException">
-    /// Thrown when a registration for a MongoDB queue with the same payload type
-    /// already exists.
+    /// Thrown when a registration for a MongoDB queue with the same payload type already exists, or when the
+    /// configured queue specifies neither or both a payload handler type and a payload handler factory.
     /// </exception>
     public MongoBuilder WithQueue<TPayload>(Action<MongoQueueBuilder<TPayload>> configure)
         where TPayload : class
