@@ -3,9 +3,10 @@
 namespace Chaos.Mongo.EventStore.Errors;
 
 /// <summary>
-/// Thrown when an append cannot verify or create the unique concurrency index on <c>(AggregateId, Version)</c>,
-/// either because the connection lacks permission to create indexes, or because an index already exists under
-/// that name with different keys or options. Appends are unsafe without this exact index.
+/// Thrown when MongoDB rejects an append's request to verify or create the unique <c>(AggregateId, Version)</c>
+/// index because the connection lacks <c>createIndex</c> permission or the server reports
+/// <c>IndexOptionsConflict</c> or <c>IndexKeySpecsConflict</c>. An equivalent index under another name can cause
+/// a conflict. Appends rely on the unique index to protect concurrent writes.
 /// </summary>
 public sealed class MongoConcurrencyIndexMissingException : MongoEventStoreException
 {

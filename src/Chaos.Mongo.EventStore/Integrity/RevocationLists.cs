@@ -36,6 +36,7 @@ public sealed class RevocationLists
     /// </summary>
     /// <param name="lists">The CRLs.</param>
     /// <returns>The result.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="lists"/> is <c>null</c>.</exception>
     public static RevocationLists Issued(IReadOnlyList<Byte[]> lists)
     {
         ArgumentNullException.ThrowIfNull(lists);

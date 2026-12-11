@@ -56,15 +56,20 @@ public sealed class IntegrityVerificationBuilder
     /// Sets the trust settings for the stored tokens of an authority. They replace the settings of an RFC 3161
     /// authority with the same name in the anchoring configuration rather than adding to them; tokens of an authority
     /// without trust settings are not trusted. In a container that also anchors, they apply on receipt as well: a token
-    /// whose chain does not equal the chain built to one of these roots, or that is not issued under the required
+    /// whose chain does not satisfy the chain-validation rules described on
+    /// <see cref="TimestampAuthorityTrust.TrustedRoots"/> against these roots, or that is not issued under the required
     /// policy, counts as a failed request, so keep the roots of current tokens trusted when adding older ones.
     /// </summary>
     /// <param name="name">The authority name stored on the anchors.</param>
-    /// <param name="configure">Configures the trusted roots and the required policy.</param>
+    /// <param name="configure">
+    /// Configures the trusted roots and the required policy. Omitting this parameter leaves
+    /// <see cref="TimestampAuthorityTrust.TrustedRoots"/> empty and throws <see cref="ArgumentException"/>.
+    /// </param>
     /// <returns>The builder for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// Thrown when the name is empty or already configured, or when <paramref name="configure"/> leaves
-    /// <see cref="TimestampAuthorityTrust.TrustedRoots"/> empty.
+    /// Thrown when <paramref name="name"/> is empty, whitespace, or already configured, or when
+    /// <paramref name="configure"/> leaves <see cref="TimestampAuthorityTrust.TrustedRoots"/> empty.
     /// </exception>
     public IntegrityVerificationBuilder WithTimestampAuthorityTrust(String name, Action<TimestampAuthorityTrust>? configure = null)
     {

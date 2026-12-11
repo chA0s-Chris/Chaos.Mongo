@@ -6,14 +6,10 @@ namespace Chaos.Mongo.EventStore.Integrity;
 /// Describes how an event was sealed into its stream's hash chain.
 /// </summary>
 /// <remarks>
-/// <see cref="MongoEventStoreSerializationSetup"/> registers an
-/// <c>EnumSerializer&lt;IntegritySealMode&gt;(BsonType.String)</c>
-/// for <see cref="EventIntegrity.SealMode"/>, so this enum is persisted as a string: its member names (
-/// <see cref="Append"/>,
-/// <see cref="Retroactive"/>) are the storage contract and must not be renamed. This is independent of
-/// <see cref="EventIntegrityChain.EncodeSealMode"/>'s separate, fixed <c>0x01</c>/<c>0x02</c> byte encoding used inside
-/// the
-/// hash chain itself, which does not change with this enum's member names.
+/// This enum is persisted in MongoDB as a string, so its member names (<see cref="Append"/> and
+/// <see cref="Retroactive"/>) are part of the storage contract and must not be renamed. Inside the hash chain itself,
+/// the seal mode uses a separate, fixed <c>0x01</c>/<c>0x02</c> byte encoding that is independent of the enum's
+/// member names.
 /// </remarks>
 public enum IntegritySealMode
 {

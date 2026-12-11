@@ -6,8 +6,8 @@ namespace Chaos.Mongo.Migrations;
 /// Executes pending MongoDB migrations in order.
 /// </summary>
 /// <remarks>
-/// This runner is typically invoked automatically during application startup via <see cref="MongoHostedService"/>
-/// when <see cref="MongoOptions.ApplyMigrationsOnStartup"/> is enabled.
+/// This runner is typically invoked automatically during hosted application startup when
+/// <see cref="MongoOptions.ApplyMigrationsOnStartup"/> is enabled.
 /// </remarks>
 public interface IMongoMigrationRunner
 {
@@ -44,7 +44,7 @@ public interface IMongoMigrationRunner
     ///     returns a result with <see cref="MongoMigrationResult.Skipped"/> set to <see langword="true"/> instead of
     ///     throwing. Callers that invoke this method directly are responsible for inspecting
     ///     <see cref="MongoMigrationResult.Skipped"/> and deciding whether to proceed, retry, or fail; unlike
-    ///     <see cref="MongoHostedService"/>, this method does not fail hosted startup automatically.
+    ///     automatic hosted startup, this method does not fail startup automatically.
     ///     </para>
     ///     <para>
     ///     If a migration fails, or the lock's lease cannot be renewed while a migration run is in progress, execution

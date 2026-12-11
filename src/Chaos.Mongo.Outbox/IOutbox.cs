@@ -18,7 +18,7 @@ public interface IOutbox
     /// Adds a typed message to the outbox within the caller's MongoDB transaction.
     /// </summary>
     /// <typeparam name="TPayload">
-    /// The payload type. Must be registered via the builder API using <c>WithMessage&lt;TPayload&gt;()</c>.
+    /// The payload type. Must be registered via the builder API using <see cref="OutboxBuilder.WithMessage{TPayload}"/>.
     /// </typeparam>
     /// <param name="session">
     /// The caller's client session handle with an active transaction.

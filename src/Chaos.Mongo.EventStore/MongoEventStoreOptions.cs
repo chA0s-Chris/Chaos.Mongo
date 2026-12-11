@@ -18,7 +18,7 @@ public sealed class MongoEventStoreOptions<TAggregate> where TAggregate : class,
     internal MongoEventStoreOptions() { }
 
     /// <summary>
-    /// Gets or sets a value indicating whether the MongoDB 8+ client bulk-write optimization is enabled.
+    /// Gets a value indicating whether the MongoDB 8+ client bulk-write optimization is enabled.
     /// Defaults to <c>false</c>.
     /// </summary>
     public Boolean BulkWriteOptimizationEnabled { get; internal set; }
@@ -29,15 +29,15 @@ public sealed class MongoEventStoreOptions<TAggregate> where TAggregate : class,
     public String CheckpointCollectionName => $"{CollectionPrefix}{CheckpointCollectionSuffix}";
 
     /// <summary>
-    /// Gets or sets the suffix appended to the collection prefix for the checkpoint collection.
+    /// Gets the suffix appended to the collection prefix for the checkpoint collection.
     /// Defaults to <c>"_Checkpoints"</c>.
     /// </summary>
     public String CheckpointCollectionSuffix { get; internal set; } = "_Checkpoints";
 
     /// <summary>
-    /// Gets or sets the checkpoint interval. When set to a value greater than 0,
-    /// checkpoints are created every N versions.
-    /// A value of 0 or less means checkpoints are disabled.
+    /// Gets the checkpoint interval. When the interval is positive, an append creates one checkpoint at its
+    /// final revision whenever it crosses one or more multiples of this revision interval (counting state-changing
+    /// events only, not observational events). A value of 0 or less means checkpoints are disabled.
     /// </summary>
     public Int32 CheckpointInterval { get; internal set; }
 
@@ -63,7 +63,7 @@ public sealed class MongoEventStoreOptions<TAggregate> where TAggregate : class,
     public String EventsCollectionName => $"{CollectionPrefix}{EventsCollectionSuffix}";
 
     /// <summary>
-    /// Gets or sets the suffix appended to the collection prefix for the events collection.
+    /// Gets the suffix appended to the collection prefix for the events collection.
     /// Defaults to <c>"_Events"</c>.
     /// </summary>
     public String EventsCollectionSuffix { get; internal set; } = "_Events";
@@ -75,7 +75,7 @@ public sealed class MongoEventStoreOptions<TAggregate> where TAggregate : class,
     public Boolean IntegrityProtectionEnabled { get; internal set; }
 
     /// <summary>
-    /// Gets or sets the number of additional attempts an append with store-assigned versions makes after the
+    /// Gets the number of additional attempts an append with store-assigned versions makes after the
     /// first one, when another writer commits to the same stream concurrently. Defaults to 3.
     /// </summary>
     public Int32 MaxAppendRetries { get; internal set; } = 3;

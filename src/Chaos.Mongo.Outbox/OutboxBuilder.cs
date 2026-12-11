@@ -74,6 +74,7 @@ public sealed class OutboxBuilder
     /// </summary>
     /// <param name="batchSize">The batch size.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="batchSize"/> is less than or equal to 0.</exception>
     public OutboxBuilder WithBatchSize(Int32 batchSize)
     {
         if (batchSize <= 0)
@@ -89,6 +90,8 @@ public sealed class OutboxBuilder
     /// </summary>
     /// <param name="collectionName">The collection name.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="collectionName"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="collectionName"/> is empty or whitespace.</exception>
     public OutboxBuilder WithCollectionName(String collectionName)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(collectionName);
@@ -114,6 +117,7 @@ public sealed class OutboxBuilder
     /// </summary>
     /// <param name="leaseTime">The lock lease time.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="leaseTime"/> is less than or equal to zero.</exception>
     public OutboxBuilder WithLockLeaseTime(TimeSpan leaseTime)
     {
         if (leaseTime <= TimeSpan.Zero)
@@ -127,11 +131,12 @@ public sealed class OutboxBuilder
     /// Sets the number of retries allowed after the first delivery attempt before a message is permanently
     /// marked as failed. A configured value of <c>N</c> allows <c>N + 1</c> total delivery attempts; every lock
     /// claim counts as a delivery attempt, not only a failed <see cref="IOutboxPublisher"/> call. This is the
-    /// same meaning as a queue's <c>MongoQueueBuilder{TPayload}.WithMaxRetries</c>. Omit this call to allow
+    /// same meaning as a queue's <see cref="Queues.MongoQueueBuilder{TPayload}.WithMaxRetries"/>. Omit this call to allow
     /// unlimited attempts, bounded only by <see cref="WithRetryBackoff"/>'s maximum delay; this is the default.
     /// </summary>
     /// <param name="maxRetries">The number of retries allowed after the first delivery attempt.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="maxRetries"/> is negative.</exception>
     public OutboxBuilder WithMaxRetries(Int32 maxRetries)
     {
         if (maxRetries < 0)
@@ -154,6 +159,7 @@ public sealed class OutboxBuilder
     /// The discriminator name. If <c>null</c>, defaults to the class name.
     /// </param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="discriminator"/> is empty or whitespace.</exception>
     public OutboxBuilder WithMessage<TPayload>(String? discriminator = null)
         where TPayload : class
     {
@@ -173,6 +179,7 @@ public sealed class OutboxBuilder
     /// </summary>
     /// <param name="pollingInterval">The polling interval.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="pollingInterval"/> is less than or equal to zero.</exception>
     public OutboxBuilder WithPollingInterval(TimeSpan pollingInterval)
     {
         if (pollingInterval <= TimeSpan.Zero)
@@ -187,7 +194,7 @@ public sealed class OutboxBuilder
     /// </summary>
     /// <param name="filter">The filter, which must not be mutated after configuration.</param>
     /// <returns>This builder instance for method chaining.</returns>
-    /// <exception cref="ArgumentNullException">The filter is <c>null</c>.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="filter"/> is <c>null</c>.</exception>
     /// <remarks>
     /// Replaces any previously configured processing filter. Omit this call to use normal eligibility rules.
     /// Message-type registration and publisher routing are configured separately.
@@ -205,7 +212,7 @@ public sealed class OutboxBuilder
     /// <param name="factory">The factory creating the publisher.</param>
     /// <param name="lifetime">The service lifetime for the publisher. Defaults to <see cref="ServiceLifetime.Transient"/>.</param>
     /// <returns>This builder instance for method chaining.</returns>
-    /// <exception cref="ArgumentNullException"><paramref name="factory"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="factory"/> is <c>null</c>.</exception>
     /// <remarks>
     /// Replaces any previously configured publisher type or factory. The processor resolves the publisher once per
     /// nonempty batch from a fresh scope, so transient and scoped factories receive that scope's provider and may
@@ -255,6 +262,7 @@ public sealed class OutboxBuilder
     /// </summary>
     /// <param name="retentionPeriod">The retention period after which messages are automatically removed.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">Thrown when <paramref name="retentionPeriod"/> is less than or equal to zero.</exception>
     public OutboxBuilder WithRetentionPeriod(TimeSpan retentionPeriod)
     {
         if (retentionPeriod <= TimeSpan.Zero)
@@ -271,6 +279,9 @@ public sealed class OutboxBuilder
     /// <param name="initialDelay">The initial delay between retry attempts.</param>
     /// <param name="maxDelay">The maximum delay cap.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="initialDelay"/> or <paramref name="maxDelay"/> is less than or equal to zero.
+    /// </exception>
     public OutboxBuilder WithRetryBackoff(TimeSpan initialDelay, TimeSpan maxDelay)
     {
         if (initialDelay <= TimeSpan.Zero)

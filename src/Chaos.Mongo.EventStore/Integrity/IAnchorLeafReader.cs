@@ -4,7 +4,7 @@ namespace Chaos.Mongo.EventStore.Integrity;
 
 /// <summary>
 /// Streams the leaves of an anchor, which may exceed what fits into memory or one document, for example to replicate
-/// them from a completion hook. Registered with integrity anchoring.
+/// them from a completion hook. Registered with integrity anchoring and with integrity verification.
 /// </summary>
 public interface IAnchorLeafReader
 {

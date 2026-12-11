@@ -6,8 +6,8 @@ using Microsoft.Extensions.Logging;
 
 /// <summary>
 /// Initializes every registered outbox, default and typed, so their indexes exist before processors start.
-/// This is the manual initialization entry point; automatic startup via <see cref="OutboxHostedService"/>
-/// initializes only the outboxes registered with automatic startup and does not use this runner.
+/// This is the manual initialization entry point; automatic hosted startup initializes only the outboxes registered
+/// with <see cref="OutboxBuilder.WithAutoStartProcessor"/> and does not use this runner.
 /// </summary>
 public interface IOutboxConfiguratorRunner
 {

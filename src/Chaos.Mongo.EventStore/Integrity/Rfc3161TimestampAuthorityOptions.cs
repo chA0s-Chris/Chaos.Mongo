@@ -48,7 +48,7 @@ public sealed class Rfc3161TimestampAuthorityOptions
     /// <summary>
     /// Gets or sets the largest timestamp response or CRL, in bytes, that an attempt reads. The authority enforces it
     /// itself, because a client from <see cref="HttpClientFactory"/> may buffer up to 2 GB per response. A CRL above it
-    /// counts as unavailable at that location. Defaults to 16 MB; raise it for a CA that publishes larger CRLs.
+    /// counts as unavailable at that location. Defaults to 16 MiB (16,777,216 bytes); raise it for a CA that publishes larger CRLs.
     /// </summary>
     public Int32 MaximumResponseSize { get; set; } = 16 * 1024 * 1024;
 

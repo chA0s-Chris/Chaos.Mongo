@@ -36,6 +36,7 @@ public sealed class EventRegistrationBuilder<TAggregate, TEvent>
     /// <typeparam name="TMember">The member type.</typeparam>
     /// <param name="member">The member-access chain selecting the member.</param>
     /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="member"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">Thrown when <paramref name="member"/> is not a plain member-access chain.</exception>
     public EventRegistrationBuilder<TAggregate, TEvent> WithPersonalData<TMember>(Expression<Func<TEvent, TMember>> member)
     {

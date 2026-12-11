@@ -18,12 +18,12 @@ public static class OutboxMetrics
     public static class Instruments
     {
         /// <summary>
-        /// The histogram name for the age of an outbox message when it reached the processed state.
+        /// The histogram name for the age of an outbox message when it reached the processed state, recorded in seconds (<c>"s"</c>).
         /// </summary>
         public const String MessageAge = "chaos.mongo.outbox.message.age";
 
         /// <summary>
-        /// The histogram name for the duration of the publisher call of delivered outbox messages.
+        /// The histogram name for the duration of the publisher call of delivered outbox messages, recorded in seconds (<c>"s"</c>).
         /// </summary>
         public const String PublishDuration = "chaos.mongo.outbox.publish.duration";
 

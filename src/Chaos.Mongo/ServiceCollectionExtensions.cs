@@ -22,6 +22,7 @@ public static class ServiceCollectionExtensions
     /// <param name="services">The service collection to add MongoDB services to.</param>
     /// <param name="configure">Optional action to configure <see cref="MongoOptions"/>.</param>
     /// <returns>A <see cref="MongoBuilder"/> for configuring MongoDB services.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/> is null.</exception>
     public static MongoBuilder AddMongo(this IServiceCollection services, Action<MongoOptions>? configure = null)
     {
         var builder = services.AddOptions<MongoOptions>();
@@ -45,7 +46,7 @@ public static class ServiceCollectionExtensions
     /// <param name="services">The service collection to add MongoDB services to.</param>
     /// <param name="configure">The action that configures <see cref="MongoOptions"/> using the service provider.</param>
     /// <returns>A <see cref="MongoBuilder"/> for configuring MongoDB services.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="configure"/> is null.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/> or <paramref name="configure"/> is null.</exception>
     public static MongoBuilder AddMongo(this IServiceCollection services, Action<IServiceProvider, MongoOptions> configure)
     {
         ArgumentNullException.ThrowIfNull(configure);
@@ -60,8 +61,8 @@ public static class ServiceCollectionExtensions
     /// <param name="configuration">The configuration instance containing MongoDB settings.</param>
     /// <param name="sectionName">The name of the configuration section containing MongoDB options.</param>
     /// <returns>A <see cref="MongoBuilder"/> for configuring MongoDB services.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="configuration"/> is null.</exception>
-    /// <exception cref="ArgumentException">Thrown when <paramref name="sectionName"/> is null or whitespace.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/>, <paramref name="configuration"/>, or <paramref name="sectionName"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="sectionName"/> is empty or whitespace.</exception>
     public static MongoBuilder AddMongo(this IServiceCollection services, IConfiguration configuration, String sectionName)
     {
         ArgumentNullException.ThrowIfNull(configuration);
@@ -85,7 +86,8 @@ public static class ServiceCollectionExtensions
     /// </param>
     /// <param name="configure">Optional action to configure additional <see cref="MongoOptions"/>.</param>
     /// <returns>A <see cref="MongoBuilder"/> for configuring MongoDB services.</returns>
-    /// <exception cref="ArgumentException">Thrown when <paramref name="connectionString"/> is null or whitespace.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/> or <paramref name="connectionString"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="connectionString"/> is empty or whitespace.</exception>
     public static MongoBuilder AddMongo(this IServiceCollection services, String connectionString, String? databaseName = null, Action<MongoOptions>? configure = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
@@ -114,8 +116,8 @@ public static class ServiceCollectionExtensions
     /// </param>
     /// <param name="configure">The action that configures <see cref="MongoOptions"/> using the service provider.</param>
     /// <returns>A <see cref="MongoBuilder"/> for configuring MongoDB services.</returns>
-    /// <exception cref="ArgumentException">Thrown when <paramref name="connectionString"/> is null or whitespace.</exception>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="configure"/> is null.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/>, <paramref name="connectionString"/>, or <paramref name="configure"/> is null.</exception>
+    /// <exception cref="ArgumentException">Thrown when <paramref name="connectionString"/> is empty or whitespace.</exception>
     public static MongoBuilder AddMongo(this IServiceCollection services,
                                         String connectionString,
                                         String? databaseName,
@@ -135,7 +137,7 @@ public static class ServiceCollectionExtensions
     /// <param name="databaseName">Optional database name to use. If not specified, the database name from the URL is used.</param>
     /// <param name="configure">Optional action to configure additional <see cref="MongoOptions"/>.</param>
     /// <returns>A <see cref="MongoBuilder"/> for configuring MongoDB services.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="url"/> is null.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/> or <paramref name="url"/> is null.</exception>
     public static MongoBuilder AddMongo(this IServiceCollection services, MongoUrl url, String? databaseName = null, Action<MongoOptions>? configure = null)
     {
         ArgumentNullException.ThrowIfNull(url);
@@ -162,7 +164,7 @@ public static class ServiceCollectionExtensions
     /// <param name="databaseName">The database name to use, or <c>null</c> to use the database name from the URL.</param>
     /// <param name="configure">The action that configures <see cref="MongoOptions"/> using the service provider.</param>
     /// <returns>A <see cref="MongoBuilder"/> for configuring MongoDB services.</returns>
-    /// <exception cref="ArgumentNullException">Thrown when <paramref name="url"/> or <paramref name="configure"/> is null.</exception>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="services"/>, <paramref name="url"/>, or <paramref name="configure"/> is null.</exception>
     public static MongoBuilder AddMongo(this IServiceCollection services,
                                         MongoUrl url,
                                         String? databaseName,

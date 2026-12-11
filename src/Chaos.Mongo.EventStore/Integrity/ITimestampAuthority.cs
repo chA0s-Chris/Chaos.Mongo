@@ -63,9 +63,10 @@ public interface ITimestampAuthority
     /// verification rules. Names are compared after decoding, so an issuer name in another string type or ASCII case
     /// than the issuer's subject still links. A token
     /// that fails counts as a failed request. When trust settings for the authority's name are configured for
-    /// verification, the returned chain must also equal the chain built from it to one of their trusted roots, as
-    /// verification requires, and the token must be issued under their policy; otherwise trust and policy are checked
-    /// at verification only.
+    /// verification, the returned chain must also satisfy the chain-validation rules described on
+    /// <see cref="TimestampAuthorityTrust.TrustedRoots"/> (recorded signer/intermediate prefix, per-position
+    /// intermediate uniqueness, and isolated validation of the recorded chain and root) against those roots, and the
+    /// token must be issued under their policy; otherwise trust and policy are checked at verification only.
     /// </remarks>
     /// <exception cref="ArgumentException">Thrown when the algorithm is not SHA-256 or the digest has the wrong length.</exception>
     /// <exception cref="TimestampAuthorityException">Thrown when no valid token could be obtained.</exception>

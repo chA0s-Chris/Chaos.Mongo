@@ -48,7 +48,7 @@ public sealed class MongoQueueBuilder<TPayload>
     /// Configures the queue to use a specific maximum number of queue items to fetch and process in a single query.
     /// </summary>
     /// <remarks>
-    /// The default batch size is <see cref="MongoDefaults.QueueBatchSize"/>
+    /// The default batch size is <see cref="MongoDefaults.QueueBatchSize"/>.
     /// </remarks>
     /// <param name="batchSize">The maximum number of queue items to fetch and process in a single query.</param>
     /// <returns>This builder instance for method chaining.</returns>
@@ -146,6 +146,11 @@ public sealed class MongoQueueBuilder<TPayload>
     /// <summary>
     /// Configures the queue to use a specific payload handler type.
     /// </summary>
+    /// <remarks>
+    /// A queue must configure either a payload handler type or a payload handler factory, but not both; otherwise
+    /// <see cref="MongoBuilder.WithQueue{TPayload}"/> throws <see cref="InvalidOperationException"/> when registering
+    /// the queue.
+    /// </remarks>
     /// <typeparam name="TPayloadHandler">The type of payload handler to use.</typeparam>
     /// <returns>This builder instance for method chaining.</returns>
     public MongoQueueBuilder<TPayload> WithPayloadHandler<TPayloadHandler>()
@@ -158,6 +163,11 @@ public sealed class MongoQueueBuilder<TPayload>
     /// <summary>
     /// Configures the queue to use a specific payload handler type.
     /// </summary>
+    /// <remarks>
+    /// A queue must configure either a payload handler type or a payload handler factory, but not both; otherwise
+    /// <see cref="MongoBuilder.WithQueue{TPayload}"/> throws <see cref="InvalidOperationException"/> when registering
+    /// the queue.
+    /// </remarks>
     /// <param name="payloadHandlerType">The type of payload handler to use.</param>
     /// <returns>This builder instance for method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="payloadHandlerType"/> is null.</exception>
@@ -184,6 +194,11 @@ public sealed class MongoQueueBuilder<TPayload>
     /// <summary>
     /// Configures the queue to use a specific payload handler factory.
     /// </summary>
+    /// <remarks>
+    /// A queue must configure either a payload handler type or a payload handler factory, but not both; otherwise
+    /// <see cref="MongoBuilder.WithQueue{TPayload}"/> throws <see cref="InvalidOperationException"/> when registering
+    /// the queue.
+    /// </remarks>
     /// <param name="payloadHandlerFactory">The factory for creating payload handlers.</param>
     /// <returns>This builder instance for method chaining.</returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="payloadHandlerFactory"/> is null.</exception>

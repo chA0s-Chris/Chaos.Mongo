@@ -18,7 +18,7 @@ public static class IntegrityMetrics
     public static class Instruments
     {
         /// <summary>
-        /// The histogram name for the age of the oldest unanchored candidate.
+        /// The histogram name for the age of the oldest unanchored candidate, recorded in seconds (<c>"s"</c>).
         /// </summary>
         public const String AnchorDelay = "chaos.mongo.eventstore.anchoring.delay";
 
@@ -34,7 +34,8 @@ public static class IntegrityMetrics
         public const String MalformedCandidatesSkipped = "chaos.mongo.eventstore.anchoring.malformed_candidates_skipped";
 
         /// <summary>
-        /// The histogram name for the age of the oldest timestamp token with an unconfirmed revocation status.
+        /// The histogram name for the age of the oldest timestamp token with an unconfirmed revocation status,
+        /// recorded in seconds (<c>"s"</c>).
         /// </summary>
         public const String RevocationConfirmationDelay = "chaos.mongo.eventstore.anchoring.revocation_confirmation_delay";
 
@@ -61,7 +62,8 @@ public static class IntegrityMetrics
         public const String Authority = "anchoring.authority";
 
         /// <summary>
-        /// The tag name describing why a candidate document was skipped.
+        /// The tag name describing why a candidate document was skipped
+        /// (<c>"AggregateId"</c>, <c>"Version"</c>, or <c>"Hash"</c>).
         /// </summary>
         public const String MalformedReason = "anchoring.malformed_reason";
     }

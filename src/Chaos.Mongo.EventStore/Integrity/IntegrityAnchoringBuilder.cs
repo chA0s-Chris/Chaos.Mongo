@@ -43,6 +43,7 @@ public sealed class IntegrityAnchoringBuilder
     /// </remarks>
     /// <param name="hook">The hook; it receives the service provider, the anchor and a cancellation token.</param>
     /// <returns>The builder for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="hook"/> is <c>null</c>.</exception>
     public IntegrityAnchoringBuilder OnAnchorCompleted(Func<IServiceProvider, CompletedAnchor, CancellationToken, Task> hook)
     {
         ArgumentNullException.ThrowIfNull(hook);
@@ -150,11 +151,15 @@ public sealed class IntegrityAnchoringBuilder
     /// </summary>
     /// <param name="name">The name that identifies the authority in stored anchors.</param>
     /// <param name="uri">The URI that accepts timestamp queries.</param>
-    /// <param name="configure">Configures the HTTP client factory and the trust settings.</param>
+    /// <param name="configure">
+    /// Configures the HTTP client factory and the trust settings. Omitting this parameter leaves
+    /// <see cref="Rfc3161TimestampAuthorityOptions.TrustedRoots"/> empty and throws <see cref="ArgumentException"/>.
+    /// </param>
     /// <returns>The builder for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="name"/> or <paramref name="uri"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// Thrown when the name is empty or already used, or when <paramref name="configure"/> leaves
-    /// <see cref="Rfc3161TimestampAuthorityOptions.TrustedRoots"/> empty.
+    /// Thrown when <paramref name="name"/> is empty, whitespace, or already used, or when
+    /// <paramref name="configure"/> leaves <see cref="Rfc3161TimestampAuthorityOptions.TrustedRoots"/> empty.
     /// </exception>
     public IntegrityAnchoringBuilder WithRfc3161TimestampAuthority(String name, Uri uri, Action<Rfc3161TimestampAuthorityOptions>? configure = null)
     {
@@ -186,10 +191,11 @@ public sealed class IntegrityAnchoringBuilder
     /// Authority names must be unique. For custom authorities this is checked when the anchoring run is created,
     /// because they only exist once the service provider is built. Anchoring checks every token a custom authority
     /// returns before storing it, see <see cref="ITimestampAuthority.TimestampAsync"/>; trust its roots for
-    /// verification with <c>WithIntegrityVerification</c>.
+    /// verification with <see cref="MongoBuilderExtensions.WithIntegrityVerification"/>.
     /// </remarks>
     /// <param name="factory">Creates the authority.</param>
     /// <returns>The builder for method chaining.</returns>
+    /// <exception cref="ArgumentNullException">Thrown when <paramref name="factory"/> is <c>null</c>.</exception>
     public IntegrityAnchoringBuilder WithTimestampAuthority(Func<IServiceProvider, ITimestampAuthority> factory)
     {
         ArgumentNullException.ThrowIfNull(factory);

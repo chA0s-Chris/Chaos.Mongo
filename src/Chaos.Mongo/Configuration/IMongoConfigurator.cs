@@ -6,8 +6,8 @@ namespace Chaos.Mongo.Configuration;
 /// Provides an interface for MongoDB initialization logic (e.g., creating collections, ensuring indexes).
 /// </summary>
 /// <remarks>
-/// Implementations of this interface are used by the <see cref="MongoConfiguratorRunner"/> to perform
-/// MongoDB initialization during application startup.
+/// Implementations of this interface are executed by <see cref="IMongoConfiguratorRunner"/> to perform
+/// MongoDB initialization during application startup or when invoked manually.
 /// </remarks>
 public interface IMongoConfigurator
 {

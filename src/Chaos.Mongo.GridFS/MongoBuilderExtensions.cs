@@ -23,9 +23,10 @@ public static class MongoBuilderExtensions
     /// <exception cref="ArgumentNullException"><paramref name="builder"/> is <c>null</c>.</exception>
     /// <exception cref="InvalidOperationException">GridFS is already registered, or a bucket registration conflicts with another.</exception>
     /// <remarks>
-    /// Tries to register a <c>GuidSerializer</c> with <c>GuidRepresentation.Standard</c> and keeps any serializer that
-    /// already exists. Registered buckets are injected as <see cref="IGridFSBucket{TMetadata,TFileId}"/>, and buckets with
-    /// <c>ObjectId</c> IDs also as <see cref="IGridFSBucket{TMetadata}"/>.
+    /// Tries to register a <see cref="MongoDB.Bson.Serialization.Serializers.GuidSerializer"/> with
+    /// <see cref="MongoDB.Bson.GuidRepresentation.Standard"/> and keeps any serializer that already exists. Registered
+    /// buckets are injected as <see cref="IGridFSBucket{TMetadata,TFileId}"/>, and buckets with
+    /// <see cref="MongoDB.Bson.ObjectId"/> IDs also as <see cref="IGridFSBucket{TMetadata}"/>.
     /// </remarks>
     public static MongoBuilder WithGridFS(this MongoBuilder builder, Action<GridFSBuilder>? configure = null)
     {

@@ -20,78 +20,78 @@ public sealed class OutboxMessage
     internal OutboxMessage() { }
 
     /// <summary>
-    /// Gets or sets the number of times this message has been claimed for processing, not the number of
+    /// Gets the number of times this message has been claimed for processing, not the number of
     /// failures. Every lock claim increments this, including a lease-expiry reclaim after a crash, so a
     /// message that succeeds on its very first claim has <c>AttemptCount == 1</c>.
     /// </summary>
     public Int64 AttemptCount { get; internal set; }
 
     /// <summary>
-    /// Gets or sets an optional correlation identifier for tracing across systems.
+    /// Gets an optional correlation identifier for tracing across systems.
     /// </summary>
     public String? CorrelationId { get; internal init; }
 
     /// <summary>
-    /// Gets or sets the timestamp when the message was written to the outbox.
+    /// Gets the timestamp when the message was written to the outbox.
     /// </summary>
     public DateTime CreatedUtc { get; internal set; }
 
     /// <summary>
-    /// Gets or sets the last error message from a failed processing attempt.
+    /// Gets the last error message from a failed processing attempt.
     /// </summary>
     public String? Error { get; internal set; }
 
     /// <summary>
-    /// Gets or sets the timestamp when the message was permanently marked as failed.
+    /// Gets the timestamp when the message was permanently marked as failed.
     /// Used for TTL cleanup of failed messages.
     /// </summary>
     public DateTime? FailedUtc { get; internal set; }
 
     /// <summary>
-    /// Gets or sets the MongoDB document identifier.
+    /// Gets the MongoDB document identifier.
     /// Used as a tie-breaker after retry scheduling and lock timing when sorting eligible messages.
     /// </summary>
     public ObjectId Id { get; internal set; }
 
     /// <summary>
-    /// Gets or sets whether the message is currently being processed.
+    /// Gets a value indicating whether the message is currently being processed.
     /// </summary>
     public Boolean IsLocked { get; internal set; }
 
     /// <summary>
-    /// Gets or sets the opaque claim token identifying the processor's current lock ownership.
+    /// Gets the opaque claim token identifying the processor's current lock ownership.
     /// A new value is generated every time a message is claimed or reclaimed.
     /// </summary>
     public String? LockId { get; internal set; }
 
     /// <summary>
-    /// Gets or sets the timestamp when the lock was acquired. Used for stale lock detection.
+    /// Gets the timestamp when the lock was acquired. Used for stale lock detection.
     /// </summary>
     public DateTime? LockedUtc { get; internal set; }
 
     /// <summary>
-    /// Gets or sets when the message becomes eligible for another processing attempt after a failure.
+    /// Gets when the message becomes eligible for another processing attempt after a failure.
     /// <c>null</c> means the message is eligible immediately.
     /// </summary>
     public DateTime? NextAttemptUtc { get; internal set; }
 
     /// <summary>
-    /// Gets or sets the payload as a raw BSON document.
+    /// Gets the payload as a raw BSON document.
     /// </summary>
     public BsonDocument Payload { get; internal init; } = [];
 
     /// <summary>
-    /// Gets or sets the timestamp when the message was successfully published.
+    /// Gets the timestamp when the message was successfully published.
     /// </summary>
     public DateTime? ProcessedUtc { get; internal set; }
 
     /// <summary>
-    /// Gets or sets the processing state of the message.
+    /// Gets the processing state of the message.
     /// </summary>
     public OutboxMessageState State { get; internal init; } = OutboxMessageState.Pending;
 
     /// <summary>
-    /// Gets or sets the message type discriminator (e.g., "OrderCreated").
+    /// Gets the message type discriminator (e.g., "OrderCreated").
     /// Set automatically from the discriminator registered via the builder API.
     /// </summary>
     public String Type { get; internal init; } = String.Empty;
