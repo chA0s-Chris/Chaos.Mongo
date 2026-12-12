@@ -2,7 +2,7 @@
 
 A standalone Python reference implementation of
 [`docs/tamper-evidence-specification.md`](../../docs/tamper-evidence-specification.md), the byte-level format behind
-Chaos.Mongo.EventStore's [tamper evidence](../../docs/event-store.md#tamper-evidence) feature. It reads raw BSON
+Chaos.Mongo.EventStore's [tamper evidence](../../docs/tamper-evidence.md) feature. It reads raw BSON
 exported with `mongodump`, recomputes the hash chains and Merkle trees itself using only the Python standard library,
 and delegates verification of RFC 3161 timestamp tokens and CRL signatures to OpenSSL. Its purpose is to prove that
 the specification is sufficient on its own: an independent third party can verify the evidence without Chaos.Mongo,
@@ -24,15 +24,24 @@ alongside the specification it implements.
 python3 verify.py check --events Orders_Events.bson --aggregate-type Order --aggregate-id <uuid> \
     [--anchors IntegrityAnchors.bson --leaves IntegrityAnchorLeaves.bson --evidence IntegrityAnchorEvidence.bson \
      [--evidence-chunks IntegrityAnchorEvidenceChunks.bson] \
-     --trusted-root [NAME=]PEM [--policy NAME=OID ...] [--grace-hours HOURS] [--trusted-head SEQUENCE:DIGESTHEX]] \
+     --trusted-root [NAME=]PEM ... [--policy NAME=OID ...] [--grace-hours HOURS] [--trusted-head SEQUENCE:DIGESTHEX]] \
     [--element-name NAME=STORED ...]
 
 # Run the bundled test vectors against their expected values:
 python3 verify.py vectors DIRECTORY
 ```
 
+Repeat the entire `--trusted-root` option once per PEM. During a rotation, for example, use
+`--trusted-root qualified-tsa=old-root.pem --trusted-root qualified-tsa=new-root.pem`.
+Unnamed roots apply to every authority in addition to its named roots.
+
 Both commands print a JSON report to stdout and exit with `0` when everything verifies, `1` when a check fails, and
 `2` on a usage error or an unreadable input file.
+
+Export all collections from a single consistent snapshot. Before citing a timestamp, require `check`
+to exit with code 0. A successful stream check can have no covering leaves, so also confirm that the
+same run reports a verified anchor with a valid inclusion proof, a `leafVersion` at or above the
+target version and a valid token.
 
 See [Verifying Independently](../../docs/tamper-evidence-specification.md#verifying-independently) in the
 specification for the full option reference — including `--aggregate-type`, `--element-name`, trusted roots and
@@ -60,4 +69,4 @@ CI runs these tests on every pull request and on `main`, in the `verifier-tests`
 ## Related documentation
 
 - [Tamper Evidence Specification](../../docs/tamper-evidence-specification.md)
-- [Event Store: Tamper Evidence](../../docs/event-store.md#tamper-evidence)
+- [Tamper Evidence](../../docs/tamper-evidence.md)

@@ -8,7 +8,10 @@
 
 Event sourcing for MongoDB with aggregate reconstruction, append-only event streams, optimistic concurrency, idempotency, checkpoints, and transactional callbacks.
 
-Opt-in tamper evidence seals event streams into hash chains and anchors them with RFC 3161 timestamps, so modification, deletion and backdating can be proven to third parties, while personal data stays erasable. The evidence follows an open specification and can be verified without .NET.
+Opt-in tamper evidence seals events into hash chains. Retained anchors can reveal changes and deletions
+within their coverage. A valid RFC 3161 timestamp on a covering anchor proves an event existed by that
+time. It cannot establish the event's creation date. Marked personal data stays erasable and the open
+evidence format can be verified without .NET.
 
 ## Installation
 
@@ -59,7 +62,7 @@ the complete documentation.
 Append an event through `IEventStore<TAggregate>`:
 
 ```csharp
-var orderId = Guid.NewGuid();
+var orderId = Guid.CreateVersion7();
 
 var order = await eventStore.AppendEventsAsync(
 [
@@ -78,7 +81,8 @@ This package references [`Chaos.Mongo`](https://www.nuget.org/packages/Chaos.Mon
 ## Documentation
 
 - [Complete Event Store documentation](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/event-store.md)
-- [Tamper evidence](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/event-store.md#tamper-evidence) and its [specification](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/tamper-evidence-specification.md)
+- [Tamper evidence](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/tamper-evidence.md) and its [specification](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/tamper-evidence-specification.md)
+- [Production Checklist](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/production-checklist.md)
 - [Getting Started with Chaos.Mongo](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/getting-started.md)
 - [Transactions](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/transactions.md)
 - [Testing](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/testing.md)

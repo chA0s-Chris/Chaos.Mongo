@@ -105,10 +105,10 @@ internal sealed class EventStreamVerifier<TAggregate> where TAggregate : class, 
     /// <see cref="StreamVerificationFailure.AnchoredLeafInvalid"/> at its version, or at version 1 when its version is a
     /// number but not an integer. A leaf whose version is not a number is not selected by the query for the stream's
     /// leaves at all; the anchor-chain verification, which binds the leaves to the anchor digests and should run too,
-    /// reports it. A stream with no events is always reported as
+    /// reports it. Unless an earlier anchor finding takes precedence, a stream with no events is reported as
     /// <see cref="StreamVerificationFailure.EmptyStream"/>, because the library cannot tell "this aggregate never
-    /// existed" apart from "every event of this stream, and its anchored leaves, were deleted." When the stream has
-    /// events but anchors are configured and no completed leaf could be compared against it
+    /// existed" apart from "every event of this stream, and its anchored leaves, were deleted." When the stream is
+    /// otherwise intact and nonempty, anchors are configured and no completed leaf could be compared against it
     /// (<see cref="StreamVerificationResult.ComparedLeafCount"/> is zero) because the stream was anchored under a
     /// different aggregate type name than the one configured here, it is reported as
     /// <see cref="StreamVerificationFailure.AggregateTypeMismatch"/> instead of an intact, fully covered stream.

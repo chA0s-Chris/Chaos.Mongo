@@ -56,14 +56,15 @@ Alert on a sustained rate of `chaos.mongo.queue.processing.failed`, on any incre
 | `{prefix}_Events` | The unique `(AggregateId, Version)` index, which optimistic concurrency relies on | By configurators, and verified (or created) by the first append on each connection unless `WithoutConcurrencyIndexVerification()` is set; see [Builder Options](event-store.md#builder-options) |
 | `{prefix}_Checkpoints` | `(_id.AggregateId, _id.Version)` and `(_id.AggregateId, Revision)` | By configurators when checkpoints are enabled with `WithCheckpoints(...)` |
 | `{prefix}` (read model) | None beyond `_id` | Create the indexes that your queries through `IAggregateRepository<TAggregate>.Collection` need |
-| Anchors, with [integrity anchoring](event-store.md#anchoring) | `Sequence_Unique` for assigned sequence numbers, `Status`, and the partial indexes `Unnotified_Sequence` and `Unconfirmed_Sequence` | By the anchoring configurator |
+| Anchors, with [integrity anchoring](tamper-evidence.md#anchoring) | `Sequence_Unique` for assigned sequence numbers, `Status`, and the partial indexes `Unnotified_Sequence` and `Unconfirmed_Sequence` | By the anchoring configurator |
 | Anchor leaves | `AggregateType_with_AggregateId_with_AnchorSequence_with_Version`, `AnchorId_with_Index_Unique`, and `AggregateId_with_AggregateType` | By the anchoring configurator |
 
-With restricted MongoDB roles, follow [MongoDB Roles](event-store.md#mongodb-roles), which also covers the
+For protected stores, check [tamper-evidence permissions](tamper-evidence.md#mongodb-roles) in addition to
+[core Event Store roles](event-store.md#mongodb-roles). The core guide covers the
 `MongoConcurrencyIndexMissingException` an application role without `createIndex` otherwise gets.
 
 **Retention.** The event store retains events, read models and checkpoints indefinitely. Use
-[`IPersonalDataEraser<TAggregate>`](event-store.md#erasing-personal-data) to remove personal data.
+[`IPersonalDataEraser<TAggregate>`](tamper-evidence.md#erasing-personal-data) to remove personal data.
 The anchoring worker updates anchor status and timestamps. Completed anchors, their leaves and their evidence are
 retained indefinitely. During cleanup the worker deletes the leaves of discarded attempts and removes attempt
 records discarded more than 24 hours ago.
@@ -72,7 +73,7 @@ records discarded more than 24 hours ago.
 retroactive sealing sweep is enabled. Alert on increases in `chaos.mongo.eventstore.anchoring.malformed_candidates_skipped`
 for either feature. With anchoring enabled, also alert on increases in `chaos.mongo.eventstore.anchoring.delay_exceeded`,
 `chaos.mongo.eventstore.anchoring.revocation_confirmation_delay_exceeded`, and
-`chaos.mongo.eventstore.anchoring.revoked_timestamps`. See [Anchoring](event-store.md#anchoring).
+`chaos.mongo.eventstore.anchoring.revoked_timestamps`. See [Anchoring](tamper-evidence.md#anchoring).
 
 ## Chaos.Mongo.Outbox
 
