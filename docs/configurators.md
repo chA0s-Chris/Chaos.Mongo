@@ -61,6 +61,30 @@ services.AddMongo("mongodb://localhost:27017", "myDatabase")
     .WithConfiguratorAutoDiscovery();
 ```
 
+`WithConfiguratorAutoDiscovery(assemblies)` scans other assemblies instead. It registers every public, non-abstract class that implements `IMongoConfigurator` in the given assemblies, and scans the calling assembly when the argument is `null` or empty:
+
+```csharp
+using Chaos.Mongo;
+
+services.AddMongo("mongodb://localhost:27017", "myDatabase")
+    .WithConfiguratorAutoDiscovery([typeof(UserCollectionConfigurator).Assembly]);
+```
+
+Discovery skips types already registered through the same `MongoBuilder`, with `WithConfigurator<T>()` or an earlier discovery call, so combining them does not register a configurator twice.
+
+## Built-in configurators
+
+Some registrations add configurators of their own, which run together with the application's configurators:
+
+| Registration | Configurators |
+|---|---|
+| `WithEventStore<TAggregate>` | One per aggregate type, for the event store's [indexes](event-store.md#index-names). |
+| `WithIntegrityAnchoring` | One for the anchoring collections; see [Storage and Deployment](tamper-evidence.md#storage-and-deployment). |
+| `WithOutbox` | One per outbox, for its [managed indexes](transactional-outbox.md#managed-indexes). |
+| GridFS buckets | One per registered bucket with automatic index creation on; see [GridFS indexes](gridfs.md#indexes). |
+
+Queues and distributed locks add none: a queue's subscription creates the queue's indexes when it starts (see [Queue items, services and indexes](queues.md#queue-items-services-and-indexes)), and the lock collection has no managed index. Migrations add none either.
+
 ## Startup execution
 
 Enable configurators during hosted application startup:
@@ -82,6 +106,21 @@ During hosted startup, configurators run after migrations (when `ApplyMigrations
 configurator cannot create an index before a migration that cleans up the data it depends on. See
 [Database Migrations](migrations.md#locking-and-lock-wait) for the migration lock-wait and lease-renewal behavior, and for how a
 timed-out migration lock wait fails hosted startup before configurators run.
+
+## Running configurators manually
+
+Without `RunConfiguratorsOnStartup`, run the registered configurators yourself through `IMongoConfiguratorRunner`, for example in a deployment step or a test setup. `RunConfiguratorsAsync` runs them in registration order and stops at the first exception. Resolve the runner from a scope, as the hosted startup does, so configurators with scoped dependencies can be resolved:
+
+```csharp
+using Chaos.Mongo.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+
+await using (var scope = serviceProvider.CreateAsyncScope())
+{
+    var configuratorRunner = scope.ServiceProvider.GetRequiredService<IMongoConfiguratorRunner>();
+    await configuratorRunner.RunConfiguratorsAsync(cancellationToken);
+}
+```
 
 ## Related documentation
 

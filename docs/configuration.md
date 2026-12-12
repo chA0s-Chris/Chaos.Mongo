@@ -16,10 +16,12 @@
 | `LockCollectionName`                      | `string`                       | `"_locks"`               | Collection used for distributed locks                          |
 | `MigrationHistoryCollectionName`          | `string`                       | `"_migrations"`          | Collection used for migration history                          |
 | `MigrationLockName`                       | `string`                       | `"ChaosMongoMigrations"` | Distributed lock used to coordinate migrations                 |
-| `MigrationLockLeaseTime`                  | `TimeSpan`                     | 10 minutes               | Lease duration for the migration lock; minimum one millisecond |
+| `MigrationLockLeaseTime`                  | `TimeSpan`                     | 10 minutes               | Lease duration for the migration lock; minimum one millisecond, checked when the lock is acquired |
 | `MigrationLockWaitTimeout`                | `TimeSpan?`                    | 30 minutes               | How long to wait for the migration lock before reporting a skipped run; `null` waits indefinitely, `TimeSpan.Zero` makes a single attempt |
 | `HolderId`                                | `string?`                      | Generated identifier     | Identifier for this application instance                       |
 | `ConfigureClientSettings`                 | `Action<MongoClientSettings>?` | `null`                   | Customizes the MongoDB driver client settings                  |
+
+`MigrationLockLeaseTime` is not checked by the options validation at startup. A value shorter than one millisecond throws `ArgumentOutOfRangeException` when the migration lock is acquired: during hosted startup with `ApplyMigrationsOnStartup` enabled, otherwise on the first `IMongoMigrationRunner.RunMigrationsAsync` call.
 
 ## Binding from configuration
 
@@ -167,7 +169,7 @@ lives:
 |---|---|---|
 | Collections of `IMongoHelper.GetCollection<T>()` | The type name, while `UseDefaultCollectionNames` is `true` | `MongoOptions.AddMapping<T>(name)` or `CollectionTypeMap` |
 | [Event store](event-store.md#collections-created) | Prefix = aggregate type name: `{prefix}`, `{prefix}_Events`, `{prefix}_Checkpoints`, `{prefix}_IntegrityState` | `MongoEventStoreBuilder<TAggregate>.WithCollectionPrefix(prefix)` |
-| [Tamper-evidence anchors](tamper-evidence.md#anchoring) | Prefix `Integrity`: `IntegrityAnchors`, `IntegrityAnchorLeaves` and so on | `WithCollectionPrefix(prefix)` on both `IntegrityAnchoringBuilder` and `IntegrityVerificationBuilder`, with the same value |
+| [Tamper-evidence anchors](tamper-evidence.md#anchoring) | Prefix `Integrity`: `IntegrityAnchors`, `IntegrityAnchorLeaves`, `IntegrityAnchorEvidence`, `IntegrityAnchorEvidenceChunks` and `IntegrityChangeStreamState` | `WithCollectionPrefix(prefix)` on both `IntegrityAnchoringBuilder` and `IntegrityVerificationBuilder`, with the same value |
 | [Queues](queues.md) | `_Queue.` followed by a name derived from the payload type | `MongoQueueBuilder<TPayload>.WithCollectionName(name)` |
 | [Outboxes](transactional-outbox.md) | `Outbox` | `OutboxBuilder.WithCollectionName(name)`, distinct for every outbox |
 | [GridFS buckets](gridfs.md#registration) | No default: `{bucketName}.files` and `{bucketName}.chunks` for the name you pass | `GridFSBuilder.WithBucket<TMetadata>(bucketName, ...)` or `IGridFSBucketProvider.GetBucket<TMetadata>(bucketName)` |

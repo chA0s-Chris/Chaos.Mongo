@@ -15,7 +15,7 @@ instead of returning a misleading default:
 using Chaos.Mongo;
 using MongoDB.Driver;
 
-private sealed class FakeMongoHelper : IMongoHelper
+sealed class FakeMongoHelper : IMongoHelper
 {
     public IMongoClient Client => throw new NotImplementedException();
     public IMongoDatabase Database => throw new NotImplementedException();
@@ -23,7 +23,7 @@ private sealed class FakeMongoHelper : IMongoHelper
     public IMongoCollection<TDocument> GetCollection<TDocument>(MongoCollectionSettings? settings = null)
         => throw new NotImplementedException();
 
-    public Task<IMongoLock?> TryAcquireLockAsync(String lockName, TimeSpan? leaseTime = null, CancellationToken cancellationToken = default)
+    public Task<IMongoLock?> TryAcquireLockAsync(string lockName, TimeSpan? leaseTime = null, CancellationToken cancellationToken = default)
         => throw new NotImplementedException();
 }
 ```
@@ -62,6 +62,31 @@ var queue = serviceProvider.GetRequiredService<IMongoQueue<EmailMessage>>();
 [Testcontainers](https://dotnet.testcontainers.org/) for the duration of the test run. Give each test (or test
 class) its own database name, as above, so tests that run concurrently do not interfere with each other's
 collections, indexes or locks.
+
+### A Replica Set with Testcontainers
+
+Transactions, change streams and everything built on them, such as the outbox, the event store and GridFS inside a
+transaction, need a replica set. The `Testcontainers.MongoDb` package starts a single-node replica set:
+
+```csharp
+using MongoDB.Driver;
+using Testcontainers.MongoDb;
+
+await using var container = new MongoDbBuilder("mongo:8.0")
+    .WithReplicaSet()
+    // MongoDB 8.x images crash on Linux kernels newer than 6.19 unless rseq is pinned.
+    // See https://jira.mongodb.org/browse/SERVER-121912
+    .WithEnvironment("GLIBC_TUNABLES", "glibc.pthread.rseq=1")
+    .Build();
+
+await container.StartAsync();
+
+var testDatabaseUrl = new MongoUrl(container.GetConnectionString());
+```
+
+The connection string the container returns supports transactions. Start the container once per test run, for
+example in a one-time setup, and dispose it when the run ends; the `await using` above does that at the end of its
+scope.
 
 ## Overriding the Clock
 
@@ -156,8 +181,113 @@ var file = new GridFSFile<InvoiceAttachment, ObjectId>
 `GridFSUploadStream<TMetadata, TFileId>` and `GridFSDownloadStream<TMetadata, TFileId>` are abstract classes with
 protected constructors, so a double can return its own stream subclass from the methods that open streams, for example
 one that writes to a `MemoryStream` and returns a `GridFSFile<TMetadata, TFileId>` from `CompleteAsync`. Test
-transaction and index behaviour, and the package's own streams, against a real replica set instead, as described in
+transaction and index behavior, and the package's own streams, against a real replica set instead, as described in
 [Integration Tests](#integration-tests-a-real-database).
+
+## Testing Event Store Code
+
+Application code that depends on `IEventStore<TAggregate>` or `IAggregateRepository<TAggregate>` can be tested
+against hand-crafted doubles. Both interfaces constrain `TAggregate` to `class, IAggregate, new()`. A recording event
+store captures the appended events and returns an aggregate the test chooses:
+
+```csharp
+using Chaos.Mongo;
+using Chaos.Mongo.EventStore;
+using MongoDB.Driver;
+
+sealed class RecordingOrderEventStore : IEventStore<OrderAggregate>
+{
+    public List<Event<OrderAggregate>> AppendedEvents { get; } = [];
+
+    public OrderAggregate Result { get; set; } = new();
+
+    public Task<OrderAggregate> AppendEventsAsync(
+        IEnumerable<Event<OrderAggregate>> events,
+        long? expectedRevision = null,
+        Func<IClientSessionHandle, OrderAggregate, IMongoHelper, CancellationToken, Task>? onBeforeCommit = null,
+        CancellationToken cancellationToken = default)
+    {
+        AppendedEvents.AddRange(events);
+        return Task.FromResult(Result);
+    }
+
+    public IAsyncEnumerable<Event<OrderAggregate>> GetEventStreamAsync(
+        Guid aggregateId,
+        long fromVersion = 0,
+        long? toVersion = null,
+        CancellationToken cancellationToken = default)
+        => throw new NotImplementedException();
+
+    public Task<long> GetExpectedNextVersionAsync(Guid aggregateId, CancellationToken cancellationToken = default)
+        => throw new NotImplementedException();
+}
+```
+
+A repository double must also provide `Collection`; like other unused members, it can throw:
+
+```csharp
+using Chaos.Mongo.EventStore;
+using MongoDB.Driver;
+
+sealed class InMemoryOrderRepository : IAggregateRepository<OrderAggregate>
+{
+    public Dictionary<Guid, OrderAggregate> Aggregates { get; } = [];
+
+    public IMongoCollection<OrderAggregate> Collection => throw new NotImplementedException();
+
+    public Task<OrderAggregate?> GetAsync(Guid aggregateId, CancellationToken cancellationToken = default)
+        => Task.FromResult(Aggregates.GetValueOrDefault(aggregateId));
+
+    public Task<OrderAggregate?> GetAtRevisionAsync(Guid aggregateId, long revision, CancellationToken cancellationToken = default)
+        => throw new NotImplementedException();
+
+    public Task<OrderAggregate?> GetAtVersionAsync(Guid aggregateId, long version, CancellationToken cancellationToken = default)
+        => throw new NotImplementedException();
+}
+```
+
+`WithIntegrityAnchoring` requires a timestamp authority and always registers a hosted service that runs anchoring.
+Tests that reuse such a registration without reaching the authority can register a stub whose members throw:
+
+```csharp
+using Chaos.Mongo.EventStore.Integrity;
+using System.Security.Cryptography;
+
+sealed class UnusedTimestampAuthority : ITimestampAuthority
+{
+    public string Name => "unused";
+
+    public Task<TimestampToken> TimestampAsync(
+        ReadOnlyMemory<byte> digest,
+        HashAlgorithmName algorithm,
+        CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+
+    public Task<RevocationLists> GetRevocationListsAsync(
+        IReadOnlyList<byte[]> certificateChain,
+        DateTime issuedNotBeforeUtc,
+        CancellationToken cancellationToken)
+        => throw new NotSupportedException();
+}
+```
+
+```csharp
+using Chaos.Mongo;
+using Chaos.Mongo.EventStore;
+
+services.AddMongo(testDatabaseUrl, databaseName)
+        .WithEventStore<OrderAggregate>(eventStore => eventStore
+            .WithEvent<OrderCreatedEvent>("OrderCreated")
+            .WithIntegrityProtection())
+        .WithIntegrityAnchoring(anchoring => anchoring
+            .WithTimestampAuthority(_ => new UnusedTimestampAuthority()));
+```
+
+The authority is called when an anchor waits for a timestamp and when stored tokens are confirmed against
+revocation lists. Use the stub only in tests that never run anchoring, because they do not start the host, or that
+run it against an isolated database with no anchoring candidates (no appends to protected aggregates), pending anchors
+or stored tokens: a pending anchor or a stored token reaches the authority without any new append. Tests that anchor end to end need an authority that
+returns a validated RFC 3161 token; see [Authorities and Timing](tamper-evidence.md#authorities-and-timing).
 
 ## Related documentation
 

@@ -28,9 +28,11 @@ public sealed class JobProcessor(IMongoHelper mongo)
 
 The lock is released when `mongoLock` is disposed, including when the protected operation throws.
 
+`leaseTime` and `retryDelay` are optional. An omitted `leaseTime` uses 5 minutes (`MongoDefaults.LockLeaseTime`), and an omitted `retryDelay` waits 500 milliseconds (`MongoDefaults.LockRetryDelay`) between attempts.
+
 ## Try once
 
-`TryAcquireLockAsync` returns `null` immediately when another holder owns a valid lease:
+`TryAcquireLockAsync` returns `null` immediately when another holder owns a valid lease. It makes a single attempt, and an omitted `leaseTime` also uses 5 minutes:
 
 ```csharp
 public async Task TryProcessJobAsync(CancellationToken cancellationToken = default)
@@ -57,7 +59,7 @@ public async Task TryProcessJobAsync(CancellationToken cancellationToken = defau
 - `IMongoLock.Id` is the lock name supplied to `AcquireLockAsync`/`TryAcquireLockAsync`; it identifies the protected resource and stays the same across acquisitions of that name, so it is not a unique per-acquisition token.
 - `IMongoLock.IsValid` indicates whether the lock is still within its lease according to the last known expiry and the local clock, and is `false` after disposal or once loss was detected. It does not contact the database.
 - `IMongoLock.ValidUntilUtc` is the UTC time the current lease expires.
-- Lock documents are stored in the collection configured by `MongoOptions.LockCollectionName`.
+- Lock documents are stored in the collection configured by `MongoOptions.LockCollectionName`, `_locks` by default.
 - Lease durations shorter than one millisecond are rejected with `ArgumentOutOfRangeException`, because MongoDB stores `DateTime` at millisecond precision. This applies to acquisition, extension, and `MongoOptions.MigrationLockLeaseTime`.
 
 Use `EnsureValid()` to fail fast with a named `InvalidOperationException` instead of continuing with a lock that has already expired or been released:
@@ -82,7 +84,7 @@ if (!await mongoLock.TryExtendAsync(cancellationToken: cancellationToken))
 }
 ```
 
-`ExtendAsync` is the throwing companion and returns the same lock after a successful renewal:
+`ExtendAsync` is the throwing companion and returns the same lock after a successful renewal. It throws `InvalidOperationException` when the lock is no longer held, that is, whenever `TryExtendAsync` would return `false`: the lock was disposed, its loss was already detected, or the server refused the renewal. Like `TryExtendAsync`, it throws `ArgumentOutOfRangeException` for a lease shorter than one millisecond:
 
 ```csharp
 using Chaos.Mongo;
