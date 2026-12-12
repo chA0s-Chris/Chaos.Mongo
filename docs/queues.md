@@ -243,7 +243,7 @@ The prioritizer is shared by registered queues, so provide a deterministic fallb
 subscription, which manages the change-stream monitor and processing loop. The subscription itself is internal to
 the library; application code does not create or replace it. The token of `StopSubscriptionAsync` is a shutdown
 timeout: when it expires while a handler that ignores cancellation is still running, and the stop has acquired the
-queue's internal semaphore, the call returns without error (a token that is already cancelled, or that expires while
+queue's internal semaphore, the call returns without error (a token that is already canceled, or that expires while
 the stop still waits behind another stop or start, makes that wait throw as before), the subscription keeps shutting
 down in the background, and a later `StartSubscriptionAsync` waits for that shutdown
 (bounded by its own token) before it creates a new subscription.
@@ -305,3 +305,10 @@ The instruments are:
 - Use retry limits to prevent poison messages from cycling indefinitely.
 - Monitor queue age, failures, terminal items, and lock recovery.
 - Use separate queues when workloads require distinct capacity or priority policies.
+
+## Related documentation
+
+- [Configuration](configuration.md)
+- [Transactional Outbox](transactional-outbox.md)
+- [Testing](testing.md)
+- [Production Checklist](production-checklist.md)

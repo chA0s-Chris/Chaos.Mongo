@@ -14,7 +14,7 @@ Chaos.Mongo provides MongoDB building blocks for .NET applications: dependency-i
 | --- | --- | --- |
 | [`Chaos.Mongo`](https://www.nuget.org/packages/Chaos.Mongo) | Core connection, configuration, migrations, locking, queues, and transaction helpers | [Package README](src/Chaos.Mongo/README.md) |
 | [`Chaos.Mongo.EventStore`](https://www.nuget.org/packages/Chaos.Mongo.EventStore) | Aggregate-based event sourcing, event persistence, repositories, and checkpoints | [Package README](src/Chaos.Mongo.EventStore/README.md) |
-| [`Chaos.Mongo.Outbox`](https://www.nuget.org/packages/Chaos.Mongo.Outbox) | Transactional outbox with at-least-once background delivery | [Package README](src/Chaos.Mongo.Outbox/README.md) |
+| [`Chaos.Mongo.Outbox`](https://www.nuget.org/packages/Chaos.Mongo.Outbox) | Transactional outbox with background delivery, [at-least-once while attempts remain](docs/transactional-outbox.md#retries-and-backoff) | [Package README](src/Chaos.Mongo.Outbox/README.md) |
 | [`Chaos.Mongo.GridFS`](https://www.nuget.org/packages/Chaos.Mongo.GridFS) | GridFS file storage with typed metadata, generic file IDs, and session and transaction support | [Package README](src/Chaos.Mongo.GridFS/README.md) |
 
 `Chaos.Mongo.EventStore`, `Chaos.Mongo.Outbox` and `Chaos.Mongo.GridFS` are separate packages built on `Chaos.Mongo`; their features are not included in the core package by default.
@@ -76,6 +76,12 @@ Resolve `IMongoHelper` to access the configured database and mapped collections.
 | [Compatibility Policy](docs/compatibility-policy.md) | SemVer, stored-data and platform support guarantees |
 | [Requirements](docs/requirements.md) | Supported .NET and MongoDB server versions |
 | [Production Checklist](docs/production-checklist.md) | Indexes, retention and metrics to settle before going to production |
+
+## Project
+
+- [Changelog](CHANGELOG.md)
+- [Contributing](CONTRIBUTING.md)
+- [Security policy](SECURITY.md)
 
 ## License
 

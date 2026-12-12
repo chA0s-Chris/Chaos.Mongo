@@ -87,3 +87,9 @@ await collection.Indexes.DropOneIfExistsAsync(
 ```
 
 Overloads accept a `DropIndexOptions` and a `IClientSessionHandle`, matching the driver's own `DropOneAsync` overloads. Any other error, such as an invalid index name, still throws `MongoCommandException`.
+
+## Related Documentation
+
+- [Database Configurators](configurators.md)
+- [Database Migrations](migrations.md)
+- [GridFS](gridfs.md)

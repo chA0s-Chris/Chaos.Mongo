@@ -110,6 +110,7 @@ registration, configurators and transaction helpers.
 - [Complete GridFS documentation](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/gridfs.md): bucket
   settings, sessions and transactions, indexes, clean-up, replace, and the deviations from the driver and the GridFS
   specification
+- [Production Checklist](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/production-checklist.md)
 - [Transactions](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/transactions.md)
 - [Getting Started with Chaos.Mongo](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/getting-started.md)
 - [Testing](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/testing.md)

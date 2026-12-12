@@ -387,11 +387,11 @@ same `Id`, naming the duplicate ID(s), instead of silently applying only one of 
 During hosted startup, migrations now run before configurators instead of after, so a configurator cannot create an
 index before a migration that cleans up the data it depends on.
 
-## Distributed Locking: per-acquisition token
+## Distributed locking: per-acquisition token
 
 Lock documents gain an internal per-acquisition token; release and extension now key off it instead of the
 last-known lease expiry. This also fixes a renewal that reached the server but whose response the caller never
-observed (including a cancelled renewal on shutdown) from leaving the lock held past disposal, or from refusing a
+observed (including a canceled renewal on shutdown) from leaving the lock held past disposal, or from refusing a
 legitimate retry. A lock already held when upgrading, or taken over by an older instance after its lease expired,
 lacks the token but still expires and can be acquired normally. This change adds no public API (`MongoLock` and
 `MongoLockDocument` are [now internal](#public-api-trim-chaosmongo)), so there is nothing for consumers to change

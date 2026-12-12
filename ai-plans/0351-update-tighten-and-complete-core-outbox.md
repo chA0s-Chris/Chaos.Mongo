@@ -63,15 +63,15 @@ The work stays one issue because it is one documentation pass for 1.0 over the s
 
 ### Layer 4: Navigation, metrics policy and consistency
 
-- [ ] `docs/distributed-locking.md`, `docs/index-management.md`, `docs/migrations.md`, `docs/queues.md`, `docs/transactions.md` and `docs/transactional-outbox.md` end with a related-documentation footer.
-- [ ] `docs/getting-started.md#next-steps` links every other page in `docs/` except `tamper-evidence-specification.md`. The related-documentation footers of `configuration.md`, `configurators.md`, `distributed-locking.md`, `gridfs.md`, `index-management.md`, `migrations.md`, `production-checklist.md`, `queues.md`, `testing.md`, `transactions.md` and `transactional-outbox.md` each link at least every other `docs/` page their own page's body links to.
-- [ ] The `## Documentation` sections of `src/Chaos.Mongo/README.md`, `src/Chaos.Mongo.Outbox/README.md` and `src/Chaos.Mongo.GridFS/README.md` link the Production Checklist, and all four package READMEs use `## Package relationships`.
-- [ ] `docs/compatibility-policy.md#metrics` presents the Outbox, Queues and Event Store Integrity meters in the same form and states that GridFS exposes no meter.
-- [ ] The tables of contents of `docs/gridfs.md` and `docs/transactional-outbox.md` list every `##` heading of their page except `## Table of Contents`, including the related-documentation footer, and every `###` heading outside Quick Start.
-- [ ] Root `README.md` links `CHANGELOG.md`, `CONTRIBUTING.md` and `SECURITY.md`, and its Outbox package row (`:17`) qualifies "at-least-once" with a link to `docs/transactional-outbox.md#retries-and-backoff`.
-- [ ] Every Markdown file outside `ai-plans/` changed by this stack, except `CHANGELOG.md`, repo-baseline managed blocks and the three pages owned by #350, uses one capitalization style for its `##` and `###` headings, and prose in `docs/` (except those three pages) and the package READMEs contains no `cancelled`, `cancelling`, `behaviour` or `labelled` outside inline code, code blocks and identifiers. Identifiers and string literals in code are unchanged.
-- [ ] The cumulative diff of the stack still satisfies the constructor and implementation-fidelity criteria of layers 1-3, and `src/Chaos.Mongo.Outbox/README.md` still has no more than 109 lines.
-- [ ] The link check reports zero broken relative links, heading anchors and GitHub URLs in the package READMEs over the whole stack.
+- [x] `docs/distributed-locking.md`, `docs/index-management.md`, `docs/migrations.md`, `docs/queues.md`, `docs/transactions.md` and `docs/transactional-outbox.md` end with a related-documentation footer.
+- [x] `docs/getting-started.md#next-steps` links every other page in `docs/` except `tamper-evidence-specification.md`. The related-documentation footers of `configuration.md`, `configurators.md`, `distributed-locking.md`, `gridfs.md`, `index-management.md`, `migrations.md`, `production-checklist.md`, `queues.md`, `testing.md`, `transactions.md` and `transactional-outbox.md` each link at least every other `docs/` page their own page's body links to.
+- [x] The `## Documentation` sections of `src/Chaos.Mongo/README.md`, `src/Chaos.Mongo.Outbox/README.md` and `src/Chaos.Mongo.GridFS/README.md` link the Production Checklist, and all four package READMEs use `## Package relationships`.
+- [x] `docs/compatibility-policy.md#metrics` presents the Outbox, Queues and Event Store Integrity meters in the same form and states that GridFS exposes no meter.
+- [x] The tables of contents of `docs/gridfs.md` and `docs/transactional-outbox.md` list every `##` heading of their page except `## Table of Contents`, including the related-documentation footer, and every `###` heading outside Quick Start.
+- [x] Root `README.md` links `CHANGELOG.md`, `CONTRIBUTING.md` and `SECURITY.md`, and its Outbox package row (`:17`) qualifies "at-least-once" with a link to `docs/transactional-outbox.md#retries-and-backoff`.
+- [x] Every Markdown file outside `ai-plans/` changed by this stack, except `CHANGELOG.md`, repo-baseline managed blocks and the three pages owned by #350, uses one capitalization style for its `##` and `###` headings, and prose in `docs/` (except those three pages) and the package READMEs contains no `cancelled`, `cancelling`, `behaviour` or `labelled` outside inline code, code blocks and identifiers. Identifiers and string literals in code are unchanged.
+- [x] The cumulative diff of the stack still satisfies the constructor and implementation-fidelity criteria of layers 1-3, and `src/Chaos.Mongo.Outbox/README.md` still has no more than 109 lines.
+- [x] The link check reports zero broken relative links, heading anchors and GitHub URLs in the package READMEs over the whole stack.
 
 ## Technical Details
 

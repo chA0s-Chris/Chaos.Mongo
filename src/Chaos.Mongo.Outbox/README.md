@@ -97,6 +97,7 @@ This package references [`Chaos.Mongo`](https://www.nuget.org/packages/Chaos.Mon
 ## Documentation
 
 - [Complete Transactional Outbox documentation](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/transactional-outbox.md)
+- [Production Checklist](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/production-checklist.md)
 - [Transactions](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/transactions.md)
 - [Getting Started with Chaos.Mongo](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/getting-started.md)
 - [Testing](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/testing.md)

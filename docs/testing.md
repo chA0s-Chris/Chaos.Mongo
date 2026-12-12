@@ -292,10 +292,13 @@ or stored tokens: a pending anchor or a stored token reaches the authority witho
 end to end need an authority that returns a validated RFC 3161 token; see
 [Authorities and Timing](tamper-evidence.md#authorities-and-timing).
 
-## Related documentation
+## Related Documentation
 
 - [Getting Started](getting-started.md)
-- [Database migrations](migrations.md)
-- [Distributed locking](distributed-locking.md)
-- [Message queues](queues.md)
+- [Database Migrations](migrations.md)
+- [Distributed Locking](distributed-locking.md)
+- [Message Queues](queues.md)
+- [Event Store](event-store.md)
+- [Tamper Evidence](tamper-evidence.md)
+- [Transactional Outbox](transactional-outbox.md)
 - [GridFS](gridfs.md)

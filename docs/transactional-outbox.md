@@ -35,6 +35,7 @@ Transactional outbox support for MongoDB, built on top of `Chaos.Mongo`.
   - [Suggested Alerts](#suggested-alerts)
 - [Event Store Integration](#event-store-integration)
 - [Best Practices](#best-practices)
+- [Related Documentation](#related-documentation)
 
 ## Installation
 
@@ -763,3 +764,10 @@ This keeps event persistence and outbox persistence atomic without inserting out
 - Keep `RunConfiguratorsOnStartup` or `WithAutoStartProcessor()` enabled in production so indexes are not forgotten;
   see [Processor Startup](#processor-startup).
 - Alert on `publish.terminal_failed` and on delivery lag; see [Suggested Alerts](#suggested-alerts).
+
+## Related Documentation
+
+- [Transactions](transactions.md)
+- [Event Store](event-store.md)
+- [Testing](testing.md)
+- [Production Checklist](production-checklist.md)

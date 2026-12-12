@@ -34,7 +34,7 @@ GridFS for MongoDB with typed metadata, generic file IDs and full session and tr
 - [Guid File IDs](#guid-file-ids)
 - [Differences from the MongoDB Driver](#differences-from-the-mongodb-driver)
 - [Deviations from the GridFS Specification](#deviations-from-the-gridfs-specification)
-- [Related documentation](#related-documentation)
+- [Related Documentation](#related-documentation)
 
 ## Installation
 
@@ -318,7 +318,7 @@ reads and cleanup.
 Chunks without a files document remain when an upload fails in a way that prevents its clean-up: a crashed process,
 a [faulted stream](#clean-up-and-cancellation), a clean-up failure, an abort without a confirmed unique chunks index,
 or a change of the session's transaction while the upload was open. A delete outside a transaction can also leave
-chunks if it fails or is cancelled after removing the files document. If you know the file ID, use
+chunks if it fails or is canceled after removing the files document. If you know the file ID, use
 `DeleteOrphanedChunksAsync(id)` under the same concurrency restrictions:
 
 - It checks for a files document with that ID: on the primary outside a transaction, and through the transaction's
@@ -454,7 +454,7 @@ It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` 
 ### Indexes and Transactions
 
 - **New collections.** If the check creates the collections after the caller's transaction has started, a write or
-  the commit may fail with an error labelled `TransientTransactionError`, such as `WriteConflict`.
+  the commit may fail with an error labeled `TransientTransactionError`, such as `WriteConflict`.
   `ExecuteInTransactionAsync` retries it.
 - **The 5-second limit.** The index check runs outside the caller's session. If the caller's transaction has already
   touched an existing files collection, index creation outside the session waits for that transaction to end. When
@@ -500,7 +500,7 @@ An upload stream stops accepting writes when `CompleteAsync` starts. It closes w
 in one of two ways:
 
 - **Faulted.** Any failed driver call faults the stream, including a call that received the cancellation token and
-  was cancelled while in flight. A faulted stream raises the original error without clean-up, accepts no further
+  was canceled while in flight. A faulted stream raises the original error without clean-up, accepts no further
   writes, and does nothing on dispose. Its chunks may remain as orphans.
 - **Aborted.** A stream that is not faulted is aborted by `AbortAsync`, by `DisposeAsync` before completion, by a
   cancellation the package sees before a driver call, by an error from the source stream, or by a clock or result
@@ -511,7 +511,7 @@ chunks index is confirmed unique and not partial, or this upload generated the I
 same ID may be removed too, which is harmless. Otherwise the abort deletes nothing and logs a warning that orphans
 remain; remove them with [`DeleteOrphanedChunksAsync`](#orphaned-chunks).
 
-- Outside a transaction, the clean-up uses its own token, so a cancelled upload still cleans up.
+- Outside a transaction, the clean-up uses its own token, so a canceled upload still cleans up.
 - `AbortAsync` raises clean-up failures; `DisposeAsync` only logs them.
 - A clean-up failure is logged and preserves the original error from the source, clock or result deserialization.
 
@@ -567,7 +567,7 @@ representation, and both members always use the same one.
 - **Caller-supplied IDs** require a unique chunks index and no existing files document.
 - **Not supported:** `timeoutMS`, `delete_by_name`, `rename_by_name` and MD5.
 
-## Related documentation
+## Related Documentation
 
 - [Getting Started](getting-started.md)
 - [Transactions](transactions.md)

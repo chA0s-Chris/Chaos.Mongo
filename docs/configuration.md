@@ -71,7 +71,7 @@ services.AddMongo(options =>
 
 The callback is applied to the `MongoClientSettings` created from `Url` before the client is constructed.
 
-## Replacing Connection Construction
+## Replacing connection construction
 
 `AddMongo` builds the connection in two replaceable steps, each behind an interface registered with
 `TryAddSingleton`: `IMongoClientSettingsFactory.CreateMongoClientSettings(MongoUrl)` turns the configured URL into
@@ -220,6 +220,12 @@ between the old and the new name; see
 ## Related documentation
 
 - [Getting Started](getting-started.md)
-- [Database migrations](migrations.md)
-- [Database configurators](configurators.md)
-- [Distributed locking](distributed-locking.md)
+- [Database Migrations](migrations.md)
+- [Database Configurators](configurators.md)
+- [Distributed Locking](distributed-locking.md)
+- [Message Queues](queues.md)
+- [Event Store](event-store.md)
+- [Tamper Evidence](tamper-evidence.md)
+- [Transactional Outbox](transactional-outbox.md)
+- [GridFS](gridfs.md)
+- [Compatibility Policy](compatibility-policy.md)

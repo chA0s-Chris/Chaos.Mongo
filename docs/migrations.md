@@ -227,3 +227,12 @@ public sealed class MigrationService(IMongoMigrationRunner migrationRunner)
 - Test migrations against representative copies of production data.
 
 See [Configuration](configuration.md) for migration collection, lock, lease, and transaction options.
+
+## Related documentation
+
+- [Configuration](configuration.md)
+- [Database Configurators](configurators.md)
+- [Distributed Locking](distributed-locking.md)
+- [Transactions](transactions.md)
+- [Testing](testing.md)
+- [Compatibility Policy](compatibility-policy.md)

@@ -175,3 +175,10 @@ public sealed class ReportProcessor
 The cleanup aborts only while `session.IsInTransaction` is `true`, and it keeps the original exception if the abort fails, so the exception of a failed commit is not replaced by an `InvalidOperationException` from an abort that is no longer allowed.
 
 [GridFS](gridfs.md) operations take the session as an optional parameter and run inside the transaction like any other write, except `DropAsync`, which rejects an active transaction, and `EnsureIndexesAsync`, which takes no session; `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync` require one. Inside a transaction, stream uploads need a seekable source so that a retried callback reads the same content, and large files belong outside it. See [GridFS: Sessions and Transactions](gridfs.md#sessions-and-transactions).
+
+## Related documentation
+
+- [Database Migrations](migrations.md)
+- [Event Store](event-store.md)
+- [Transactional Outbox](transactional-outbox.md)
+- [GridFS](gridfs.md)

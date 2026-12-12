@@ -6,7 +6,7 @@ The lock is a lease without fencing: it coordinates work but does not guarantee 
 
 ## Acquire with retry
 
-`AcquireLockAsync` retries until the lock is acquired or the operation is cancelled:
+`AcquireLockAsync` retries until the lock is acquired or the operation is canceled:
 
 ```csharp
 using Chaos.Mongo;
@@ -127,3 +127,10 @@ Make writes that must not happen twice correct even when two holders overlap:
 - Do not treat the lock as mutual exclusion; make writes safe to repeat or conditioned on the data, as described in [Guarding writes](#guarding-writes).
 
 See [Configuration](configuration.md) for lock collection and holder settings.
+
+## Related documentation
+
+- [Configuration](configuration.md)
+- [Database Migrations](migrations.md)
+- [Transactional Outbox](transactional-outbox.md)
+- [Testing](testing.md)
