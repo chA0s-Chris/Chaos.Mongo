@@ -64,12 +64,12 @@ Metric names, tags and units are part of the stored-data contract above. The out
 The value of `outbox.destination` is the outbox's collection name. See
 [Metrics](transactional-outbox.md#metrics) for what each instrument measures. The queue meter
 (`Chaos.Mongo.Queues`) is listed in [Queues: Diagnostics](queues.md#diagnostics) and the anchoring meter
-(`Chaos.Mongo.EventStore.Integrity`) in [Event Store: Anchoring](event-store.md#anchoring); their names, tags and units
+(`Chaos.Mongo.EventStore.Integrity`) in [Tamper Evidence: Anchoring](tamper-evidence.md#anchoring); their names, tags and units
 are contract in the same way.
 
 ## Tamper-evidence format
 
-The tamper-evidence format (see [Tamper Evidence](event-store.md#tamper-evidence) and its
+The tamper-evidence format (see [Tamper Evidence](tamper-evidence.md) and its
 [specification](tamper-evidence-specification.md)) is versioned separately from the packages:
 
 - Format v1 stays verifiable by every future package version, including future majors.

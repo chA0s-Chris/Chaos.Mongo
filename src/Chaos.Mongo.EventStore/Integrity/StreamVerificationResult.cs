@@ -16,17 +16,17 @@ namespace Chaos.Mongo.EventStore.Integrity;
 public sealed record StreamVerificationResult
 {
     /// <summary>
-    /// Gets a value indicating whether the stream was compared with its leaves in completed anchors and the sealing
-    /// anchors were looked up; <c>false</c> when anchors are not configured.
+    /// Gets a value indicating whether an anchor verifier was configured for this stream check.
+    /// When <c>true</c>, <see cref="ComparedLeafCount"/> can still be zero.
     /// </summary>
     public Boolean AnchorCoverageChecked { get; init; }
 
     /// <summary>
-    /// Gets the number of completed anchors' leaves actually compared with the verified chain, counted after leaves
-    /// at or beyond an already-broken prefix are excluded. Together with <see cref="AnchorCoverageChecked"/>, this
-    /// lets a caller tell "anchors are configured, and every leaf available to compare matched" (a positive count)
-    /// apart from "anchors are configured, but there was nothing yet to compare" (zero, for example a brand-new
-    /// stream not yet anchored, or one whose anchors could not be found under the current aggregate type name).
+    /// Gets the number of completed anchor leaves whose comparison was attempted. The verifier excludes leaves at
+    /// or beyond the first broken version found during the event-chain scan. A positive count can accompany
+    /// <see cref="StreamVerificationFailure.AnchoredLeafInvalid"/>, <see cref="StreamVerificationFailure.AnchoredVersionMissing"/>
+    /// or <see cref="StreamVerificationFailure.AnchoredHashMismatch"/>. Check <see cref="IsIntact"/> for the verdict.
+    /// With <see cref="AnchorCoverageChecked"/> set, zero means no comparison was attempted.
     /// </summary>
     public Int32 ComparedLeafCount { get; init; }
 

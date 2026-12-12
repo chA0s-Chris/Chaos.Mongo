@@ -3,7 +3,7 @@
 This page lists every breaking change merged since the v0.9.0 release and what to do about it when upgrading to
 1.0: every public type or member of the v0.9.0 packages that was removed, made non-public, renamed or changed, and
 every behavior change that needs attention. Features new in 1.0, such as
-[tamper evidence](event-store.md#tamper-evidence) for event streams, are additions and are not listed here. Pair this
+[tamper evidence](tamper-evidence.md) for event streams, are additions and are not listed here. Pair this
 page with the [compatibility policy](compatibility-policy.md), which 1.0 starts honoring, and
 [requirements](requirements.md) for the platform and MongoDB server versions 1.0 needs.
 

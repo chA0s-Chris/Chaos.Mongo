@@ -624,10 +624,10 @@ def has_readable_names(document):
 
 
 def compare_with_leaves(events, leaves, first_unreadable, broken_version):
-    """Compares the verified events with the stream's leaves below a break, if any: the lowest version at which a leaf
-    cannot be read, does not prove its inclusion, names a missing version or a different hash, the first leaf's on a
-    tie, or None. Also returns the number of leaves actually compared, after leaves at or beyond the break are
-    excluded, so it reports zero when a break precedes every anchored leaf even if some were otherwise readable."""
+    """Returns the comparison count and the finding at the lowest broken version, or None for no finding.
+    An unreadable leaf or committed anchor takes precedence over a readable leaf's finding at the same version.
+    Among readable leaves, the first finding in anchor sequence order wins. Only leaves below an existing
+    break in the event chain are eligible. The count includes failed comparisons of readable leaves."""
     lowest, compared = None, 0
     if first_unreadable is not None and (broken_version is None or first_unreadable < broken_version):
         lowest = (first_unreadable, "AnchoredLeafInvalid")
@@ -653,9 +653,9 @@ def verify_stream(documents, aggregate_id, leaves=None, first_unreadable=None, o
     versions. Leaves are (version, hash, proves inclusion) triples of completed anchors in anchor sequence order, and
     first_unreadable is the lowest version of a stream leaf that cannot be read; both judge the verified events. A
     broken stream reports the events verified before the break, with their seal-mode transitions and personal data.
-    A stream with no events is always reported as EmptyStream, because neither this function nor an operator can
+    An empty stream reports EmptyStream unless an earlier anchor failure takes precedence. No operator can
     tell "this aggregate never existed" apart from "every event of this stream, and its anchored leaves, were
-    deleted." When the stream has events but no completed leaf could be compared against it (comparedLeafCount is
+    deleted." For an otherwise intact nonempty stream, if no leaf could be compared (comparedLeafCount is
     zero) and other_type_leaf_exists is set by the caller's own presence query, it is reported as
     AggregateTypeMismatch instead of an intact, fully covered stream."""
     ordered = sorted(documents, key=version_sort_key)

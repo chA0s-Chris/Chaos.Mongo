@@ -167,7 +167,7 @@ lives:
 |---|---|---|
 | Collections of `IMongoHelper.GetCollection<T>()` | The type name, while `UseDefaultCollectionNames` is `true` | `MongoOptions.AddMapping<T>(name)` or `CollectionTypeMap` |
 | [Event store](event-store.md#collections-created) | Prefix = aggregate type name: `{prefix}`, `{prefix}_Events`, `{prefix}_Checkpoints`, `{prefix}_IntegrityState` | `MongoEventStoreBuilder<TAggregate>.WithCollectionPrefix(prefix)` |
-| [Tamper-evidence anchors](event-store.md#anchoring) | Prefix `Integrity`: `IntegrityAnchors`, `IntegrityAnchorLeaves` and so on | `WithCollectionPrefix(prefix)` on both `IntegrityAnchoringBuilder` and `IntegrityVerificationBuilder`, with the same value |
+| [Tamper-evidence anchors](tamper-evidence.md#anchoring) | Prefix `Integrity`: `IntegrityAnchors`, `IntegrityAnchorLeaves` and so on | `WithCollectionPrefix(prefix)` on both `IntegrityAnchoringBuilder` and `IntegrityVerificationBuilder`, with the same value |
 | [Queues](queues.md) | `_Queue.` followed by a name derived from the payload type | `MongoQueueBuilder<TPayload>.WithCollectionName(name)` |
 | [Outboxes](transactional-outbox.md) | `Outbox` | `OutboxBuilder.WithCollectionName(name)`, distinct for every outbox |
 | [GridFS buckets](gridfs.md#registration) | No default: `{bucketName}.files` and `{bucketName}.chunks` for the name you pass | `GridFSBuilder.WithBucket<TMetadata>(bucketName, ...)` or `IGridFSBucketProvider.GetBucket<TMetadata>(bucketName)` |
@@ -213,7 +213,7 @@ to find historical evidence. After a rename, `VerifyEventAnchorAsync` can return
 anchored event, and `VerifyStreamAsync` can report `AggregateTypeMismatch` even with the original prefix. That name
 is always the current CLR type name and cannot be configured, so the anchor coverage of a renamed aggregate splits
 between the old and the new name; see
-[Threat Model, Guarantees and Limitations](event-store.md#threat-model-guarantees-and-limitations).
+[Threat Model, Guarantees and Limitations](tamper-evidence.md#threat-model-guarantees-and-limitations).
 
 ## Related documentation
 

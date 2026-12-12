@@ -25,8 +25,8 @@ The minimum supported server line is **MongoDB 7.0**. Some features need a newer
 | Feature | Minimum server version |
 | --- | --- |
 | EventStore `WithBulkWriteOptimization()` | MongoDB 8.0 |
-| Tamper-evidence anchoring's change-stream recovery scan | MongoDB 5.1 (already satisfied by the baseline above) |
-| `IEventStoreIntegrity<TAggregate>.VerifyDerivedDataAsync`'s snapshot session | MongoDB 5.0 (already satisfied by the baseline above) |
+| [Tamper-evidence anchoring](tamper-evidence.md#anchoring)'s change-stream recovery scan | MongoDB 5.1 (already satisfied by the baseline above) |
+| [`IEventStoreIntegrity<TAggregate>.VerifyDerivedDataAsync`](tamper-evidence.md#verifying)'s snapshot session | MongoDB 5.0 (already satisfied by the baseline above) |
 
 ## MongoDB.Driver
 
