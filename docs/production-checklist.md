@@ -96,7 +96,7 @@ for either feature. With anchoring enabled, also alert on increases in `chaos.mo
 | Data | Kept | Configure with |
 |---|---|---|
 | `Processed` messages | Indefinitely, unless a retention period is configured | `OutboxBuilder.WithRetentionPeriod(...)` |
-| `Failed` messages | Indefinitely, even with a retention period | `WithExpireFailedMessages()` together with `WithRetentionPeriod(...)` |
+| `Failed` messages | Indefinitely by default; they expire after the retention period only when `WithExpireFailedMessages()` is also enabled | `WithExpireFailedMessages()` together with `WithRetentionPeriod(...)` |
 
 A message only reaches `Failed` with a finite `WithMaxRetries(...)`; by default, delivery is retried indefinitely. See
 [Retention and Cleanup](transactional-outbox.md#retention-and-cleanup).

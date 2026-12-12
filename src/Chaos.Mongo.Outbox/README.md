@@ -6,7 +6,7 @@
 [![GitHub last commit](https://img.shields.io/github/last-commit/chA0s-Chris/Chaos.Mongo?style=for-the-badge)](https://github.com/chA0s-Chris/Chaos.Mongo/commits/)
 [![GitHub Actions Workflow Status](https://img.shields.io/github/actions/workflow/status/chA0s-Chris/Chaos.Mongo/ci.yml?style=for-the-badge)](https://github.com/chA0s-Chris/Chaos.Mongo/actions/workflows/ci.yml)
 
-A transactional outbox for MongoDB with typed payloads, at-least-once background delivery, retries, stale-lock recovery, and optional retention cleanup.
+A transactional outbox for MongoDB with typed payloads, background delivery with retries, stale-lock recovery, and optional retention cleanup.
 
 ## Installation
 
@@ -72,96 +72,23 @@ await mongo.ExecuteInTransactionAsync(async (helper, session, cancellationToken)
 });
 ```
 
-MongoDB transaction support is required for atomic business and outbox writes. The processor must be started automatically or through `IOutboxProcessor` for messages to be delivered.
+MongoDB transaction support is required for atomic business and outbox writes. The processor must be started automatically or through `IOutboxProcessor` for messages to be delivered. Delivery is at-least-once while attempts remain: a message can be published more than once, and with a finite `WithMaxRetries(...)` budget the attempts can run out before the publisher runs. See [Retries and Backoff](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/transactional-outbox.md#retries-and-backoff).
 
 ## Multiple destinations
 
-Register marker-type outboxes with distinct collections, then inject their typed
-writer and processor interfaces:
+Register one outbox per destination with an empty marker type and a distinct collection name, then inject `IOutbox<TOutbox>` and `IOutboxProcessor<TOutbox>`. Each destination has its own messages, publisher, policies, indexes and processor, and can coexist with the default outbox. Passing one transaction's session to several writers enqueues to all of them atomically. See [Multiple Typed Outboxes](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/transactional-outbox.md#multiple-typed-outboxes) for publisher lifetimes, startup and naming rules.
 
 ```csharp
-using Chaos.Mongo;
-using Chaos.Mongo.Outbox;
-using Microsoft.Extensions.DependencyInjection;
-
 services.AddMongo("mongodb://localhost:27017", "myDatabase")
     .WithOutbox<NotificationsOutbox>(o => o
         .WithCollectionName("Notifications")
         .WithMessage<OrderPlaced>("OrderNotification")
-        .WithPublisher<NotificationsPublisher>(ServiceLifetime.Scoped)
-        .WithAutoStartProcessor())
+        .WithPublisher<NotificationsPublisher>())
     .WithOutbox<AuditOutbox>(o => o
         .WithCollectionName("Audit")
         .WithMessage<OrderPlaced>("OrderAudit")
-        .WithPublisher<AuditPublisher>(ServiceLifetime.Singleton));
-
-public sealed class NotificationsOutbox { }
-public sealed class AuditOutbox { }
+        .WithPublisher<AuditPublisher>());
 ```
-
-Inject `IOutbox<NotificationsOutbox>` or `IOutbox<AuditOutbox>` to choose where to
-write. Each destination has its own message registry, publisher, indexes, retry and
-retention policies, filter, and processing loop. Marker types are never instantiated.
-The same payload type may use different message discriminators in different outboxes.
-
-The original `WithOutbox(...)`, `IOutbox`, and `IOutboxProcessor` remain available for
-a default outbox alongside typed registrations. Duplicate markers and shared
-collection names are rejected across the service collection, including conflicts
-with the default outbox. Collection comparison is ordinal and case-sensitive;
-all builders still default to `"Outbox"`, so configure distinct names explicitly.
-
-Publishers implement `IOutboxPublisher` and resolve once per nonempty batch in a
-fresh scope. Transient is the default lifetime; scoped publishers live for the batch,
-and singleton publishers live for their destination's service provider lifetime.
-The same implementation type registered for two outboxes still has independent
-instances and lifetimes. Singleton publishers must not depend on scoped services.
-
-When a publisher needs container services or settings, register a factory instead
-of a type. It works for default and typed outboxes:
-
-```csharp
-using Chaos.Mongo;
-using Chaos.Mongo.Outbox;
-using Microsoft.Extensions.DependencyInjection;
-
-services.AddMongo("mongodb://localhost:27017", "myDatabase")
-    .WithOutbox(o => o
-        .WithMessage<OrderPlaced>("OrderPlaced")
-        .WithPublisher(
-            sp => new BrokerPublisher(sp.GetRequiredService<IBrokerClient>()),
-            ServiceLifetime.Scoped));
-```
-
-The factory runs when the processor resolves the publisher. Transient (the default)
-and scoped factories receive the per-batch scope's provider and can resolve scoped
-services. A singleton factory runs once with the root provider and must not resolve
-scoped services. The last `WithPublisher` call wins, whether it passes a type or a
-factory.
-
-Automatic startup initializes and starts every enabled processor. Successful index
-initialization is shared with general MongoDB startup and cached for the
-configurator's lifetime; failed or canceled attempts can be retried. For manual
-outboxes, call `IOutboxConfiguratorRunner.RunConfiguratorsAsync()` to initialize **all** outboxes
-(or enable `MongoOptions.RunConfiguratorsOnStartup`), then control the destination
-with `IOutboxProcessor<AuditOutbox>.StartAsync()` and `StopAsync()`. Manual processors
-remain the caller's responsibility. Host shutdown signals all automatic processors
-before waiting, bounded by the shutdown token. Shutdown cancels only an in-flight
-publish; a message whose publish already succeeded is still marked as processed, with
-a short grace period once the stop was requested. Logs carry the marker type name (or
-`Default`) and collection.
-
-Pass the same compatible, active MongoDB transaction session to both writers:
-
-```csharp
-await notifications.AddMessageAsync(session, orderPlaced, cancellationToken: cancellationToken);
-await audit.AddMessageAsync(session, orderPlaced, cancellationToken: cancellationToken);
-await session.CommitTransactionAsync(cancellationToken);
-```
-
-The caller starts and owns this transaction; aborting rolls back both writes.
-Destinations share the configured `IMongoHelper` database and publish independently
-after commit, with at-least-once delivery and no cross-outbox ordering guarantee.
-
 
 ## Package relationships
 
