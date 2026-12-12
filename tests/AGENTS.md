@@ -12,4 +12,4 @@
 - Name every database an integration test creates through `TestDatabases.NewName` (or `TestDatabases.Register`), so it is dropped after the test; a database left on the shared server fails the run.
 - Fixtures of `Chaos.Mongo.EventStore.Tests`, `Chaos.Mongo.GridFS.Tests` and `Chaos.Mongo.Outbox.Tests` run in parallel. Keep fixtures independent of process-wide or server-wide state, and mark a fixture that cannot be isolated `[NonParallelizable]` with a comment naming the shared state.
 - In End-to-End (E2E) Tests, I/O calls must not be replaced with Test Doubles or Fakes.
-- Maintain at least 95% merged line coverage. Measure coverage through the repository's existing Coverlet/XPlat Code Coverage pipeline.
+- Maintain at least 95% merged line coverage and at least 90% line coverage for each package. Measure coverage through the repository's existing Coverlet/XPlat Code Coverage pipeline.

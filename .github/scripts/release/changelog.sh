@@ -38,8 +38,10 @@ else
     header="$(mktemp)"
     changes="$(mktemp)"
 
-    # Keep the header lines until the first '## ' heading.
-    sed -n '/^## /q; p' CHANGELOG.md >"$header"
+    # Keep the header lines until the first '## ' heading, without trailing blank lines, so exactly one blank line
+    # separates the header from the inserted heading. Blank lines inside the header are kept.
+    awk '/^## / { exit } /^[[:space:]]*$/ { blank = blank $0 "\n"; next } { printf "%s%s\n", blank, $0; blank = "" }' \
+        CHANGELOG.md >"$header"
     sed -n '/^## /,$p' CHANGELOG.md >"$changes"
 
     {

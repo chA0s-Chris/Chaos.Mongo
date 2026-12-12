@@ -14,8 +14,9 @@ The [Event Store](event-store.md) and the [Transactional Outbox](transactional-o
 `ExecuteInTransactionAsync` or a transaction started directly, need a replica set or a sharded cluster (a
 single-node replica set suffices), because [transactions](transactions.md) require one. [Queues](queues.md)' real-time
 change-stream notifications also need a replica set or sharded cluster; a standalone server still
-works through polling alone, bounded by `WithLockLeaseTime(...)`/the lease recovery interval, without real-time
-notification of newly published items. Other features, including migrations and the optional
+works through polling alone, without real-time notification of newly published items. An idle subscription waits at
+most `min(LockLeaseTime, 1 second)` before polling again, so a lease above one second does not slow polling on a
+standalone server. Other features, including migrations and the optional
 `TryStartTransactionAsync`/`TryStartSessionAsync` fallback, run against a standalone server too. [GridFS](gridfs.md)
 operations inside a transaction, including every replace, need a replica set or sharded cluster; GridFS operations
 without a transaction also work on a standalone server.
@@ -40,4 +41,5 @@ line, with Chaos.Mongo compiled against that driver instead of the minimum the p
 
 ## Tested server versions
 
-The test and benchmark suites run against the MongoDB 7.0.x, 8.0.x and 9.0.x lines; CI covers all three.
+CI runs the test suite against the MongoDB 7.0.x, 8.0.x and 9.0.x lines. The benchmarks target the 8.0.x line and
+do not run in CI.

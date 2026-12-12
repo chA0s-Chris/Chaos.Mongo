@@ -22,7 +22,6 @@ Register GridFS and a bucket:
 ```csharp
 using Chaos.Mongo;
 using Chaos.Mongo.GridFS;
-using MongoDB.Bson;
 
 services.AddMongo("mongodb://localhost:27017", "shop")
         .WithGridFS(gridFS => gridFS.WithBucket<InvoiceAttachment>("invoiceAttachments"));
@@ -36,11 +35,21 @@ public sealed class InvoiceAttachment
 Upload and download a file:
 
 ```csharp
-public sealed class InvoiceArchive(IGridFSBucket<InvoiceAttachment> attachments)
+using Chaos.Mongo.GridFS;
+using MongoDB.Bson;
+
+public sealed class InvoiceArchive
 {
+    private readonly IGridFSBucket<InvoiceAttachment> _attachments;
+
+    public InvoiceArchive(IGridFSBucket<InvoiceAttachment> attachments)
+    {
+        _attachments = attachments;
+    }
+
     public async Task<ObjectId> StoreAsync(byte[] pdf, string invoiceNumber, CancellationToken cancellationToken)
     {
-        var file = await attachments.UploadFromBytesAsync(
+        var file = await _attachments.UploadFromBytesAsync(
             "invoice.pdf",
             pdf,
             new GridFSUploadOptions<InvoiceAttachment> { Metadata = new InvoiceAttachment { InvoiceNumber = invoiceNumber } },
@@ -50,7 +59,7 @@ public sealed class InvoiceArchive(IGridFSBucket<InvoiceAttachment> attachments)
     }
 
     public Task<byte[]> LoadAsync(ObjectId id, CancellationToken cancellationToken)
-        => attachments.DownloadAsBytesAsync(id, cancellationToken: cancellationToken);
+        => _attachments.DownloadAsBytesAsync(id, cancellationToken: cancellationToken);
 }
 ```
 

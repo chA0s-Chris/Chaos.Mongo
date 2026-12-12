@@ -217,13 +217,15 @@ The prioritizer is shared by registered queues, so provide a deterministic fallb
   expires; the next reclaim then finds the existing count `2 > 1` and transitions the item straight to terminal.
 - Successful items are retained for one hour by default and removed by a TTL index on `ClosedUtc`.
 - Terminal items remain queryable for inspection and dead-letter workflows.
-- `chaos.mongo.queue.lock.recovered` reflects only a lock actually abandoned by a crash, not an ordinary, already
-  retried and already-logged failure: a resolved failure records that it deferred the item's retry, so the next
-  reacquisition recognizes it and skips the recovery metric and warning for it.
+- For when `chaos.mongo.queue.lock.recovered` is recorded, see the [Diagnostics](#diagnostics) table.
+- An idle subscription waits at most `min(LockLeaseTime, 1 second)` before it polls for available items again, on
+  every deployment, so a lease above one second does not slow polling. On a replica set or sharded cluster,
+  change-stream notifications only wake it earlier. Handler and database time come on top of that wait, and an
+  error in the processing loop adds a separate 2-second wait before the next poll.
 - Change-stream notifications require a replica set or sharded cluster. On a standalone server, the subscription
-  logs one clear message identifying that cause and relies on polling alone for the lifetime of that subscription,
-  bounded by `WithLockLeaseTime(...)`/the lease recovery interval; it does not get real-time notification of newly
-  published items. Any other change-stream failure retries with increasing backoff instead of failing the queue.
+  logs one clear message identifying that cause and relies on polling alone for the lifetime of that subscription;
+  it does not get real-time notification of newly published items. Any other change-stream failure retries with
+  increasing backoff instead of failing the queue.
 
 `IMongoQueue<TPayload>.IsRunning`, `StartSubscriptionAsync` and `StopSubscriptionAsync` control the queue's
 subscription, which manages the change-stream monitor and processing loop. The subscription itself is internal to
@@ -242,7 +244,7 @@ Runtime metrics use `MongoQueueMetrics.MeterName`. Instrument and tag names are 
 
 | Instrument | Type | Measures |
 |---|---|---|
-| `chaos.mongo.queue.lock.recovered` | Counter | Expired or malformed queue item locks recovered. |
+| `chaos.mongo.queue.lock.recovered` | Counter | Acquisitions that recovered an expired or malformed lock, granted another attempt and found no deferred-retry marker. Usually the previous attempt was abandoned (a crash, or a handler that outlived its lease); a failed follow-up write of an attempt also leads to an increment: the deferred-retry marker of a handled failure, the completion of a successful handler (which then runs again), or the lock release after a shutdown-caused cancellation. |
 | `chaos.mongo.queue.lock.recovery_age` | Histogram (s) | Age of recovered queue item locks. |
 | `chaos.mongo.queue.processing.duration` | Histogram (s) | Queue item processing duration. |
 | `chaos.mongo.queue.processing.failed` | Counter | Failed queue item processing attempts. |

@@ -50,10 +50,11 @@ apply.
 
 ## Release 1.0
 
-1. Release `1.0.0-rc.2` once the code issues of the 1.0 milestone are closed. Fold the public API again
-   first if any `PublicAPI.Unshipped.txt` has gained entries.
-2. Fix what rc.2 turns up. New or removed API goes into `PublicAPI.Unshipped.txt` as usual; fold it again before
-   1.0.0.
-3. Release `1.0.0`.
+1. Fix what the published `v1.0.0-rc.3` turns up. New or removed API goes into `PublicAPI.Unshipped.txt` as usual.
+2. Fold the public API before `1.0.0`; see [Ship the public API](#ship-the-public-api).
+   `src/Chaos.Mongo.GridFS/PublicAPI.Unshipped.txt` still holds the whole GridFS API, so the fold is required even if
+   no other package gains entries.
+3. Release `1.0.0`. When it ships, update the supported-versions table in `SECURITY.md`: remove the prerelease row
+   and the "once 1.0 is released" qualifier of the 1.x row, so that the 1.x row replaces it.
 4. Set `PackageValidationBaselineVersion` to `1.0.0`, tracked in
    [#307](https://github.com/chA0s-Chris/Chaos.Mongo/issues/307).

@@ -149,6 +149,8 @@ var imports = provider.GetBucket<ImportMetadata, string>("imports");
   `InvalidOperationException`.
 - Unregistered names can be used with any type arguments, and use the default chunk size and the database's read
   preference, read concern and write concern.
+- `BucketName` returns the name a bucket was registered or resolved with, which prefixes its `{bucketName}.files` and
+  `{bucketName}.chunks` collections.
 
 ## Uploading Files
 
@@ -196,6 +198,15 @@ Disposing the stream before `CompleteAsync` discards the upload; see
 [Differences from the MongoDB Driver](#differences-from-the-mongodb-driver). `AbortAsync` discards it explicitly.
 After `CompleteAsync`, `AbortAsync` or `DisposeAsync`, both `WriteAsync` and a second `CompleteAsync` throw:
 `InvalidOperationException`, or `ObjectDisposedException` after dispose.
+
+`AbortAsync` depends on the state of the stream:
+
+| State | `AbortAsync` |
+|---|---|
+| Open | Throws `InvalidOperationException` if the session's transaction state changed. Otherwise marks the upload aborted and deletes the chunks it wrote, but only when the ID was generated or a non-partial unique `{ files_id: 1, n: 1 }` chunks index is confirmed; otherwise it logs a warning that names the orphaned chunks and points to [`DeleteOrphanedChunksAsync`](#orphaned-chunks) |
+| [Faulted](#clean-up-and-cancellation), after a failed driver call | Returns without clean-up, but still throws `InvalidOperationException` if the session's transaction state changed |
+| Completing, aborted or completed | Throws `InvalidOperationException` |
+| Disposed | Throws `ObjectDisposedException` |
 
 ### Caller-Supplied IDs
 
@@ -445,11 +456,14 @@ It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` 
 - **New collections.** If the check creates the collections after the caller's transaction has started, a write or
   the commit may fail with an error labelled `TransientTransactionError`, such as `WriteConflict`.
   `ExecuteInTransactionAsync` retries it.
-- **The 5-second limit.** If the caller's transaction has already touched an existing files collection, index
-  creation outside the session waits for that transaction to end. Index creation inside a transaction therefore
-  sends `maxTimeMS: 5000`; when it expires, the upload throws `InvalidOperationException` saying that the bucket's
-  indexes must exist before a transaction uses it. Building the indexes of a bucket that already holds many chunks can
-  also take longer than that. Create them with a configurator or `EnsureIndexesAsync` first.
+- **The 5-second limit.** The index check runs outside the caller's session. If the caller's transaction has already
+  touched an existing files collection, index creation outside the session waits for that transaction to end. When
+  the caller is in a transaction, the check therefore sends `maxTimeMS: 5000` with its index creation. An upload or
+  replace inside a transaction throws `InvalidOperationException`, saying that the bucket's indexes must exist before
+  a transaction uses it, in two cases: when it waits more than 5 seconds for another caller's index check of the same
+  bucket, and when MongoDB stops an index creation command at its `maxTimeMS`. A replace throws before it stages any
+  chunk. Building the indexes of a bucket that already holds many chunks can also take longer than that. Create them
+  with a configurator or `EnsureIndexesAsync` first.
 
 ### Permissions
 
@@ -535,7 +549,10 @@ representation, and both members always use the same one.
   using DriverGridFS = MongoDB.Driver.GridFS;
   ```
 
-- **Sessions as a parameter.** The session is an optional trailing parameter instead of a separate overload.
+- **Sessions as a parameter.** The session is a parameter instead of a separate overload. It is an optional
+  `IClientSessionHandle? session = null` just before `cancellationToken` on every operation member except these:
+  `DropAsync` takes it as an optional first parameter, `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync` require it
+  as their first parameter, and `EnsureIndexesAsync` takes none.
 
 ## Deviations from the GridFS Specification
 

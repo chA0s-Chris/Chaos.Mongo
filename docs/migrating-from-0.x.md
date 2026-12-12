@@ -3,7 +3,8 @@
 This page lists every breaking change merged since the v0.9.0 release and what to do about it when upgrading to
 1.0: every public type or member of the v0.9.0 packages that was removed, made non-public, renamed or changed, and
 every behavior change that needs attention. Features new in 1.0, such as
-[tamper evidence](tamper-evidence.md) for event streams, are additions and are not listed here. Pair this
+[tamper evidence](tamper-evidence.md) for event streams and the new [`Chaos.Mongo.GridFS`](gridfs.md) package, are
+additions and are not listed here. Pair this
 page with the [compatibility policy](compatibility-policy.md), which 1.0 starts honoring, and
 [requirements](requirements.md) for the platform and MongoDB server versions 1.0 needs.
 
@@ -240,17 +241,20 @@ The [stream position and revision](#event-store-stream-position-and-aggregate-re
 
 ## Queue and outbox option renames
 
-Queues and the outbox configured the same concepts under different names; both builders now use the same names:
+Queues and the outbox configured the same concepts under different names; both builders now use the same method
+names:
 
-| Concept | Queue (before) | Outbox (before) | Both (after) |
-| --- | --- | --- | --- |
-| Lock lease | `WithLockLeaseTime` / `LockLeaseTime` | `WithLockTimeout` / `LockTimeout` | `WithLockLeaseTime` / `LockLeaseTime` |
-| Items read per poll | `WithQueryLimit` / `QueryLimit` | `WithBatchSize` / `BatchSize` | `WithBatchSize` / `BatchSize` |
-| Retention of finished items | `WithClosedItemRetention` / `ClosedItemRetention` | `WithRetentionPeriod` / `RetentionPeriod` | `WithRetentionPeriod` / `RetentionPeriod` |
+| Concept | Queue (before) | Outbox (before) | Queue (after) | Outbox (after) |
+| --- | --- | --- | --- | --- |
+| Lock lease | `WithLockLeaseTime` / `LockLeaseTime` | `WithLockTimeout` / `LockTimeout` | `WithLockLeaseTime` / `LockLeaseTime` | `WithLockLeaseTime` |
+| Items read per poll | `WithQueryLimit` / `QueryLimit` | `WithBatchSize` / `BatchSize` | `WithBatchSize` / `BatchSize` | `WithBatchSize` |
+| Retention of finished items | `WithClosedItemRetention` / `ClosedItemRetention` | `WithRetentionPeriod` / `RetentionPeriod` | `WithRetentionPeriod` / `RetentionPeriod` | `WithRetentionPeriod` |
 
-The queue keeps `WithImmediateDelete`, which the outbox does not have. The matching `MongoDefaults` members are
-renamed too; see the [`MongoDefaults` table](#public-api-trim-chaosmongo). Stored document shapes are unchanged;
-rename call sites to the new builder methods, properties and defaults.
+The renamed properties of `MongoQueueDefinition` and the matching `MongoDefaults` members exist for queues only; see
+the [`MongoDefaults` table](#public-api-trim-chaosmongo). An outbox is configured only through the
+`OutboxBuilder.With*` methods, because its options type is [no longer public](#public-api-trim-chaosmongooutbox).
+The queue keeps `WithImmediateDelete`, which the outbox does not have. Stored document shapes are unchanged; rename
+call sites to the new builder methods, and for queues to the new properties and defaults.
 
 ## Queue and outbox: `RetryCount` renamed to `AttemptCount`, and `MaxRetries` now means the same thing on both
 
@@ -295,10 +299,10 @@ old member name.
 An unconfigured outbox (no `WithMaxRetries(...)` call) previously gave up on a message permanently after 5 total
 delivery attempts (`MaxRetries` defaulted to `5`), which the default exponential backoff reaches after roughly
 75 to 95 seconds. A broker outage that outlasted that short window silently lost the message to `Failed`, with no
-API to requeue it — in conflict with the outbox's at-least-once delivery purpose. `MaxRetries` is now nullable and
-defaults to `null`, meaning unlimited attempts: a message keeps retrying indefinitely, with the existing
-exponential backoff still capped at `RetryBackoffMaxDelay`, and it is never marked `Failed` purely for exhausting
-an attempt budget.
+API to requeue it — in conflict with the outbox's at-least-once delivery purpose. An outbox configured without
+`WithMaxRetries(...)` now allows unlimited attempts: a message keeps retrying indefinitely, with the existing
+exponential backoff still capped at the `maxDelay` argument of `WithRetryBackoff(initialDelay, maxDelay)`, and it is
+never marked `Failed` purely for exhausting an attempt budget.
 
 Separately, if `WithRetentionPeriod(...)` was configured, the outbox also created a TTL index on `FailedUtc`
 unconditionally, so a message that did reach `Failed` was deleted after the retention period, leaving only a log
@@ -361,8 +365,8 @@ behavior, or to `null` to wait indefinitely.
 
 `MongoMigrationResult.Skipped` is `true` only when the lock could not be acquired within that wait; it replaces the
 previous silent skip. Callers that invoke `RunMigrationsAsync` directly must check `Skipped` themselves and decide
-how to react. `MongoHostedService` fails hosted startup instead when migrations are enabled and the run is skipped,
-unless `MigrationLockWaitTimeout` is `TimeSpan.Zero`.
+how to react. When migrations run at startup, hosted startup instead throws `InvalidOperationException` when the run
+is skipped under a non-zero `MigrationLockWaitTimeout`; with `TimeSpan.Zero`, a skipped run does not fail startup.
 
 The lock's lease is now renewed automatically while migrations run, so a migration (or a batch of migrations) that
 runs longer than `MigrationLockLeaseTime` no longer loses the lock on its own; a renewal that is refused or fails
@@ -373,11 +377,12 @@ forcibly interrupted, and any non-transactional effects it already performed can
 
 One exception to the renewal: while a migration transaction is open, the transaction holds the lock document for a
 server-side ownership check, so the lease is not renewed until the transaction ends. See
-[Migrations](migrations.md#behavior) for what that means for `MigrationLockLeaseTime` and for the outcome of a
+[Migrations](migrations.md#transactions) for what that means for `MigrationLockLeaseTime` and for the outcome of a
 commit already in flight.
 
-The `MongoMigrationRunner` constructor now throws `ArgumentException` when two or more registered migrations share
-the same `Id`, naming the duplicate ID(s), instead of silently applying only one of them.
+Resolving `IMongoMigrationRunner` now throws `ArgumentException` when two or more registered migrations share the
+same `Id`, naming the duplicate ID(s), instead of silently applying only one of them. See
+[Migrations](migrations.md#ordering-and-history) for when the runner is resolved.
 
 During hosted startup, migrations now run before configurators instead of after, so a configurator cannot create an
 index before a migration that cleans up the data it depends on.
