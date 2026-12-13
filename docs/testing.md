@@ -84,9 +84,10 @@ await container.StartAsync();
 var testDatabaseUrl = new MongoUrl(container.GetConnectionString());
 ```
 
-The connection string the container returns supports transactions. Start the container once per test run, for
-example in a one-time setup, and dispose it when the run ends; the `await using` above does that at the end of its
-scope.
+The connection string the container returns supports transactions. Start the container once per test run: in a
+test fixture, keep it in a field, start it in a one-time setup and dispose it in a one-time teardown. The
+`await using` above suits a scope that contains all the database work, because it disposes the container when that
+scope ends.
 
 ## Overriding the Clock
 
