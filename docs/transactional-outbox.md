@@ -475,7 +475,9 @@ public class OutboxAdminService
     public async Task StartAsync(CancellationToken cancellationToken = default)
     {
         await _configuratorRunner.RunConfiguratorsAsync(cancellationToken);
-        await _processor.StartAsync(cancellationToken);
+
+        // The token passed to StartAsync bounds the whole run; stop the processor through StopAsync instead.
+        await _processor.StartAsync(CancellationToken.None);
     }
 
     public Task StopAsync(CancellationToken cancellationToken = default)
@@ -507,9 +509,11 @@ shutdown or by a manual `StopAsync` call:
   what happens next: the message is published again only if another attempt is granted (see
   [Retries and Backoff](#retries-and-backoff)).
 - A publish that already succeeded is not discarded. Marking it `Processed` is not bound by cancellation while the
-  processor is still running; once a stop is requested, that write gets a short grace period (3 seconds) to finish.
-  If it does not finish in time, the processor attempts to release the lock, with the same consequences as for a
-  canceled publish.
+  processor's token is active; once that token is canceled, by a stop or by canceling the token passed to
+  `StartAsync`, the write gets a short grace period (3 seconds) to finish. If the grace period expires, the processor
+  attempts to release the lock, with the same consequences as for a canceled publish. Any other error of that write
+  is handled like a failed publish and can mark the message `Failed` although it was published (see
+  [Retries and Backoff](#retries-and-backoff)).
 - Failure bookkeeping (`Error`, the retry backoff) is written without a cancellation token at all, so a publish that
   fails during shutdown still attempts to record its retry or final failure. Like every state change after a claim,
   that write applies only while the claim still owns the message, and it can fail; `publish.failed` is counted
@@ -609,8 +613,8 @@ message (its `LockId` still matches):
   either way.
 - When `PublishAsync` succeeds, the message is marked `Processed`. If that update throws, the error is handled like a
   failed publish.
-- When that update times out during shutdown, the processor attempts to release the lock (see
-  [Processor Startup](#processor-startup)).
+- When that update exceeds its grace period after the processor's token was canceled, the processor attempts to
+  release the lock (see [Processor Startup](#processor-startup)).
 
 In that last case, and whenever the claim lost its lock or was abandoned without a result, another processor may
 already have reclaimed the message. If the message is still `Pending` after its last granted attempt, the next
