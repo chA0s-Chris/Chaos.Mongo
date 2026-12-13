@@ -9,7 +9,7 @@ MongoDB transactions require a replica set or sharded deployment. They are not a
 
 ## Execute in a transaction
 
-`ExecuteInTransactionAsync` starts a session, runs the callback in a transaction, commits when the callback returns, and aborts when it throws:
+`ExecuteInTransactionAsync` starts a session, runs the callback in a transaction, commits when the callback returns with the transaction still active, and aborts when it throws:
 
 ```csharp
 using Chaos.Mongo;
@@ -52,8 +52,8 @@ Every operation that must be atomic needs to receive the callback's `session`.
 The callback must therefore be safe to run again:
 
 - Writes that receive the callback's `session` are rolled back with an aborted attempt.
-- Effects outside the transaction, such as sending a message, calling another service or writing without the `session`, are not rolled back. Defer them until `ExecuteInTransactionAsync` has completed, or make them idempotent.
-- Do not catch and swallow `MongoException` in the callback. The driver decides whether to run the callback again from the exception that leaves it, so a swallowed error prevents that retry.
+- Effects outside the transaction, such as sending a message, calling another service or writing without the `session`, are not rolled back. Defer them until the transaction has committed, or make them idempotent. `ExecuteInTransactionAsync` also completes normally when the callback aborts the transaction itself and returns, so its completion confirms a commit only when the callback did not abort.
+- Do not catch and swallow `MongoException` in the callback. A swallowed error hides the original failure: when it aborted the transaction on the server, the commit fails or the driver runs the callback again without that error being visible, and when it did not, the work before it commits without the failed operation.
 
 ### Transaction options and callbacks without a result
 

@@ -286,8 +286,9 @@ services.AddMongo(testDatabaseUrl, databaseName)
 The authority is called when an anchor waits for a timestamp and when stored tokens are confirmed against
 revocation lists. Use the stub only in tests that never run anchoring, because they do not start the host, or that
 run it against an isolated database with no anchoring candidates (no appends to protected aggregates), pending anchors
-or stored tokens: a pending anchor or a stored token reaches the authority without any new append. Tests that anchor end to end need an authority that
-returns a validated RFC 3161 token; see [Authorities and Timing](tamper-evidence.md#authorities-and-timing).
+or stored tokens: a pending anchor or a stored token reaches the authority without any new append. Tests that anchor
+end to end need an authority that returns a validated RFC 3161 token; see
+[Authorities and Timing](tamper-evidence.md#authorities-and-timing).
 
 ## Related documentation
 

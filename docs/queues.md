@@ -257,7 +257,7 @@ Each queue item is stored as a `MongoQueueItem<TPayload>` document, which derive
 
 Two services shape the queues and can be replaced:
 
-- `MongoQueueCollectionNameGenerator` is the default `IMongoQueueCollectionNameGenerator`. It produces `_Queue.<hash>.<Name>`, where `<hash>` is a hexadecimal hash of the payload type's full name and `<Name>` is the type's name. Because the name follows the payload type, pin it with `WithCollectionName(...)`; see [Collection names](configuration.md#collection-names).
+- `MongoQueueCollectionNameGenerator` is the default `IMongoQueueCollectionNameGenerator`. It produces `_Queue.<hash>.<Name>`, where `<hash>` is a hexadecimal hash of the payload type's full name and `<Name>` is the type's name. For a closed generic payload type, the hash covers a name that includes the type arguments but no assembly identity, so updating the assembly of a type argument does not change the collection name. Because the name follows the payload type, pin it with `WithCollectionName(...)`; see [Collection names](configuration.md#collection-names).
 - `MongoQueuePayloadPrioritizer` is the default `IMongoQueuePayloadPrioritizer`. It orders items by `Id` ascending, which is roughly the order in which they were published. See [Custom payload priority](#custom-payload-priority).
 
 Both are registered with `TryAddSingleton`, so an application can register its own implementation before `AddMongo`, or after it with `AddSingleton`.
