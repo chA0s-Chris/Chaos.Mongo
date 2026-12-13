@@ -6,7 +6,7 @@ The lock is a lease without fencing: it coordinates work but does not guarantee 
 
 ## Acquire with retry
 
-`AcquireLockAsync` retries until the lock is acquired or the operation is cancelled:
+`AcquireLockAsync` retries until the lock is acquired or the operation is canceled:
 
 ```csharp
 using Chaos.Mongo;
@@ -28,9 +28,11 @@ public sealed class JobProcessor(IMongoHelper mongo)
 
 The lock is released when `mongoLock` is disposed, including when the protected operation throws.
 
+`leaseTime` and `retryDelay` are optional. An omitted `leaseTime` uses 5 minutes (`MongoDefaults.LockLeaseTime`), and an omitted `retryDelay` waits 500 milliseconds (`MongoDefaults.LockRetryDelay`) between attempts.
+
 ## Try once
 
-`TryAcquireLockAsync` returns `null` immediately when another holder owns a valid lease:
+`TryAcquireLockAsync` returns `null` immediately when another holder owns a valid lease. It makes a single attempt, and an omitted `leaseTime` also uses 5 minutes:
 
 ```csharp
 public async Task TryProcessJobAsync(CancellationToken cancellationToken = default)
@@ -57,7 +59,7 @@ public async Task TryProcessJobAsync(CancellationToken cancellationToken = defau
 - `IMongoLock.Id` is the lock name supplied to `AcquireLockAsync`/`TryAcquireLockAsync`; it identifies the protected resource and stays the same across acquisitions of that name, so it is not a unique per-acquisition token.
 - `IMongoLock.IsValid` indicates whether the lock is still within its lease according to the last known expiry and the local clock, and is `false` after disposal or once loss was detected. It does not contact the database.
 - `IMongoLock.ValidUntilUtc` is the UTC time the current lease expires.
-- Lock documents are stored in the collection configured by `MongoOptions.LockCollectionName`.
+- Lock documents are stored in the collection configured by `MongoOptions.LockCollectionName`, `_locks` by default.
 - Lease durations shorter than one millisecond are rejected with `ArgumentOutOfRangeException`, because MongoDB stores `DateTime` at millisecond precision. This applies to acquisition, extension, and `MongoOptions.MigrationLockLeaseTime`.
 
 Use `EnsureValid()` to fail fast with a named `InvalidOperationException` instead of continuing with a lock that has already expired or been released:
@@ -82,7 +84,7 @@ if (!await mongoLock.TryExtendAsync(cancellationToken: cancellationToken))
 }
 ```
 
-`ExtendAsync` is the throwing companion and returns the same lock after a successful renewal:
+`ExtendAsync` is the throwing companion and returns the same lock after a successful renewal. It throws `InvalidOperationException` when the lock is no longer held, that is, whenever `TryExtendAsync` would return `false`: the lock was disposed, its loss was already detected, or the server refused the renewal. Like `TryExtendAsync`, it throws `ArgumentOutOfRangeException` for a lease shorter than one millisecond:
 
 ```csharp
 using Chaos.Mongo;
@@ -112,7 +114,7 @@ Make writes that must not happen twice correct even when two holders overlap:
 
 1. **Writes that are safe to repeat.** Design the write so that running it twice gives the same result and a stale copy running after a newer one cannot undo it. An insert keyed by an immutable operation ID, where a duplicate key means the same operation already completed, qualifies. An upsert or `$set` on a natural key does not by itself: a holder with older input can resume and overwrite the newer holder's value. When older values must be rejected, condition the update on a version or timestamp stored with the data.
 2. **Writes conditioned on a token stored with the data.** Generate a token in the application each time work on a record is claimed, store it on the record, and condition the later write on it. Both steps are needed: every claim or reclaim replaces the stored token, so an old holder's token no longer matches, and the later update is a filter-based, non-upsert update on the record's id and the claim's token that treats an update matching nothing as lost ownership (for example `MatchedCount == 0`). Without the first step, a stale holder whose token is still on the record would match after another instance took over. The [transactional outbox](transactional-outbox.md#locking-and-stale-lock-recovery) uses this predicate with its `LockId`: claiming sets it, and the completion and failure updates filter on the message ID and `LockId`. The guard protects only that conditioned update: a late publish in the outbox can still happen twice, so it does not make side effects exactly-once.
-3. **An ownership check inside a transaction.** This guard is specific to migrations and was introduced by [#317](https://github.com/chA0s-Chris/Chaos.Mongo/issues/317). It lives in the migration runner and is not a public API; `IMongoLock` is unchanged. For a transactional migration, the runner writes to the lock document inside the migration transaction, filtered on the acquisition's token and an unexpired lease, before the migration runs, so MongoDB orders any takeover against the transaction. It protects only effects that use the migration's session: runs without a transaction, custom `IMongoLock` implementations and writes outside the session keep the overlap window. Reading the lock, or checking `IsValid`, inside a transaction does not close the race and is not such a guard; only a write to the lock document that is part of the transaction does. See [Database Migrations](migrations.md#behavior).
+3. **An ownership check inside a transaction.** This guard is specific to migrations. It lives in the migration runner and is not a public API; `IMongoLock` is unchanged. For a transactional migration, the runner writes to the lock document inside the migration transaction, filtered on the acquisition's token and an unexpired lease, before the migration runs, so MongoDB orders any takeover against the transaction. It protects only effects that use the migration's session: runs without a transaction, custom `IMongoLock` implementations and writes outside the session keep the overlap window. Reading the lock, or checking `IsValid`, inside a transaction does not close the race and is not such a guard; only a write to the lock document that is part of the transaction does. See [Database Migrations](migrations.md#transactions).
 
 ## Recommendations
 
@@ -125,3 +127,10 @@ Make writes that must not happen twice correct even when two holders overlap:
 - Do not treat the lock as mutual exclusion; make writes safe to repeat or conditioned on the data, as described in [Guarding writes](#guarding-writes).
 
 See [Configuration](configuration.md) for lock collection and holder settings.
+
+## Related documentation
+
+- [Configuration](configuration.md)
+- [Database Migrations](migrations.md)
+- [Transactional Outbox](transactional-outbox.md)
+- [Testing](testing.md)

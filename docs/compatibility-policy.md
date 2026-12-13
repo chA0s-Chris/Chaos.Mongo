@@ -51,21 +51,17 @@ API: a breaking change to a public type or member ships only in a major release.
 
 ## Metrics
 
-Metric names, tags and units are part of the stored-data contract above. The outbox meter is:
+Metric names, tags and units are part of the stored-data contract above. Each package that records metrics uses one
+meter, and the linked section lists its instruments with their tags and units:
 
-| Meter | Instrument | Type | Tag |
+| Meter | Constant | Package | Instruments, tags and units |
 |---|---|---|---|
-| `Chaos.Mongo.Outbox` | `chaos.mongo.outbox.published` | Counter | `outbox.destination` |
-| `Chaos.Mongo.Outbox` | `chaos.mongo.outbox.publish.failed` | Counter | `outbox.destination` |
-| `Chaos.Mongo.Outbox` | `chaos.mongo.outbox.publish.terminal_failed` | Counter | `outbox.destination` |
-| `Chaos.Mongo.Outbox` | `chaos.mongo.outbox.publish.duration` | Histogram (s) | `outbox.destination` |
-| `Chaos.Mongo.Outbox` | `chaos.mongo.outbox.message.age` | Histogram (s) | `outbox.destination` |
+| `Chaos.Mongo.Queues` | `MongoQueueMetrics.MeterName` | `Chaos.Mongo` | [Message Queues: Diagnostics](queues.md#diagnostics) |
+| `Chaos.Mongo.Outbox` | `OutboxMetrics.MeterName` | `Chaos.Mongo.Outbox` | [Transactional Outbox: Metrics](transactional-outbox.md#metrics) |
+| `Chaos.Mongo.EventStore.Integrity` | `IntegrityMetrics.MeterName` | `Chaos.Mongo.EventStore` | [Tamper Evidence: Metrics](tamper-evidence.md#metrics) |
 
-The value of `outbox.destination` is the outbox's collection name. See
-[Metrics](transactional-outbox.md#metrics) for what each instrument measures. The queue meter
-(`Chaos.Mongo.Queues`) is listed in [Queues: Diagnostics](queues.md#diagnostics) and the anchoring meter
-(`Chaos.Mongo.EventStore.Integrity`) in [Tamper Evidence: Anchoring](tamper-evidence.md#anchoring); their names, tags and units
-are contract in the same way.
+`Chaos.Mongo.EventStore.Integrity` is the Event Store integrity meter: integrity anchoring and the sealing sweep both
+record into it. `Chaos.Mongo.GridFS` exposes no meter.
 
 ## Tamper-evidence format
 

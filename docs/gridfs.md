@@ -34,7 +34,7 @@ GridFS for MongoDB with typed metadata, generic file IDs and full session and tr
 - [Guid File IDs](#guid-file-ids)
 - [Differences from the MongoDB Driver](#differences-from-the-mongodb-driver)
 - [Deviations from the GridFS Specification](#deviations-from-the-gridfs-specification)
-- [Related documentation](#related-documentation)
+- [Related Documentation](#related-documentation)
 
 ## Installation
 
@@ -149,6 +149,8 @@ var imports = provider.GetBucket<ImportMetadata, string>("imports");
   `InvalidOperationException`.
 - Unregistered names can be used with any type arguments, and use the default chunk size and the database's read
   preference, read concern and write concern.
+- `BucketName` returns the name a bucket was registered or resolved with, which prefixes its `{bucketName}.files` and
+  `{bucketName}.chunks` collections.
 
 ## Uploading Files
 
@@ -196,6 +198,15 @@ Disposing the stream before `CompleteAsync` discards the upload; see
 [Differences from the MongoDB Driver](#differences-from-the-mongodb-driver). `AbortAsync` discards it explicitly.
 After `CompleteAsync`, `AbortAsync` or `DisposeAsync`, both `WriteAsync` and a second `CompleteAsync` throw:
 `InvalidOperationException`, or `ObjectDisposedException` after dispose.
+
+`AbortAsync` depends on the state of the stream:
+
+| State | `AbortAsync` |
+|---|---|
+| Open | Throws `InvalidOperationException` if the session's transaction state changed. Otherwise marks the upload aborted and, if it inserted a chunk, deletes every chunk with the upload's file ID, but only when the ID was generated or a non-partial unique `{ files_id: 1, n: 1 }` chunks index is confirmed; otherwise it logs a warning that names the orphaned chunks and points to [`DeleteOrphanedChunksAsync`](#orphaned-chunks) |
+| [Faulted](#clean-up-and-cancellation), after a failed driver call | Returns without clean-up, but still throws `InvalidOperationException` if the session's transaction state changed |
+| Completing, aborted or completed | Throws `InvalidOperationException` |
+| Disposed | Throws `ObjectDisposedException` |
 
 ### Caller-Supplied IDs
 
@@ -307,7 +318,7 @@ reads and cleanup.
 Chunks without a files document remain when an upload fails in a way that prevents its clean-up: a crashed process,
 a [faulted stream](#clean-up-and-cancellation), a clean-up failure, an abort without a confirmed unique chunks index,
 or a change of the session's transaction while the upload was open. A delete outside a transaction can also leave
-chunks if it fails or is cancelled after removing the files document. If you know the file ID, use
+chunks if it fails or is canceled after removing the files document. If you know the file ID, use
 `DeleteOrphanedChunksAsync(id)` under the same concurrency restrictions:
 
 - It checks for a files document with that ID: on the primary outside a transaction, and through the transaction's
@@ -443,13 +454,16 @@ It also covers registered buckets when `MongoOptions.RunConfiguratorsOnStartup` 
 ### Indexes and Transactions
 
 - **New collections.** If the check creates the collections after the caller's transaction has started, a write or
-  the commit may fail with an error labelled `TransientTransactionError`, such as `WriteConflict`.
+  the commit may fail with an error labeled `TransientTransactionError`, such as `WriteConflict`.
   `ExecuteInTransactionAsync` retries it.
-- **The 5-second limit.** If the caller's transaction has already touched an existing files collection, index
-  creation outside the session waits for that transaction to end. Index creation inside a transaction therefore
-  sends `maxTimeMS: 5000`; when it expires, the upload throws `InvalidOperationException` saying that the bucket's
-  indexes must exist before a transaction uses it. Building the indexes of a bucket that already holds many chunks can
-  also take longer than that. Create them with a configurator or `EnsureIndexesAsync` first.
+- **The 5-second limit.** The index check runs outside the caller's session. If the caller's transaction has already
+  touched an existing files collection, index creation outside the session waits for that transaction to end. When
+  the caller is in a transaction, the check therefore sends `maxTimeMS: 5000` with its index creation. An upload or
+  replace inside a transaction throws `InvalidOperationException`, saying that the bucket's indexes must exist before
+  a transaction uses it, in two cases: when it waits more than 5 seconds for another caller's index check of the same
+  bucket, and when MongoDB stops an index creation command at its `maxTimeMS`. A replace throws before it stages any
+  chunk. Building the indexes of a bucket that already holds many chunks can also take longer than that. Create them
+  with a configurator or `EnsureIndexesAsync` first.
 
 ### Permissions
 
@@ -486,7 +500,7 @@ An upload stream stops accepting writes when `CompleteAsync` starts. It closes w
 in one of two ways:
 
 - **Faulted.** Any failed driver call faults the stream, including a call that received the cancellation token and
-  was cancelled while in flight. A faulted stream raises the original error without clean-up, accepts no further
+  was canceled while in flight. A faulted stream raises the original error without clean-up, accepts no further
   writes, and does nothing on dispose. Its chunks may remain as orphans.
 - **Aborted.** A stream that is not faulted is aborted by `AbortAsync`, by `DisposeAsync` before completion, by a
   cancellation the package sees before a driver call, by an error from the source stream, or by a clock or result
@@ -497,7 +511,7 @@ chunks index is confirmed unique and not partial, or this upload generated the I
 same ID may be removed too, which is harmless. Otherwise the abort deletes nothing and logs a warning that orphans
 remain; remove them with [`DeleteOrphanedChunksAsync`](#orphaned-chunks).
 
-- Outside a transaction, the clean-up uses its own token, so a cancelled upload still cleans up.
+- Outside a transaction, the clean-up uses its own token, so a canceled upload still cleans up.
 - `AbortAsync` raises clean-up failures; `DisposeAsync` only logs them.
 - A clean-up failure is logged and preserves the original error from the source, clock or result deserialization.
 
@@ -535,7 +549,10 @@ representation, and both members always use the same one.
   using DriverGridFS = MongoDB.Driver.GridFS;
   ```
 
-- **Sessions as a parameter.** The session is an optional trailing parameter instead of a separate overload.
+- **Sessions as a parameter.** The session is a parameter instead of a separate overload. It is an optional
+  `IClientSessionHandle? session = null` just before `cancellationToken` on every operation member except these:
+  `DropAsync` takes it as an optional first parameter, `ReplaceFromBytesAsync` and `ReplaceFromStreamAsync` require it
+  as their first parameter, and `EnsureIndexesAsync` takes none.
 
 ## Deviations from the GridFS Specification
 
@@ -550,7 +567,7 @@ representation, and both members always use the same one.
 - **Caller-supplied IDs** require a unique chunks index and no existing files document.
 - **Not supported:** `timeoutMS`, `delete_by_name`, `rename_by_name` and MD5.
 
-## Related documentation
+## Related Documentation
 
 - [Getting Started](getting-started.md)
 - [Transactions](transactions.md)

@@ -1,6 +1,8 @@
 # Message Queues
 
-Chaos.Mongo provides typed, MongoDB-backed queues for asynchronous processing. Queue items are leased while a handler runs, allowing another subscriber to recover abandoned work and providing at-least-once processing.
+Chaos.Mongo provides typed, MongoDB-backed queues for asynchronous processing. Queue items are leased while a handler runs, allowing another subscriber to recover abandoned work.
+
+Processing is at-least-once while attempts remain: the handler can run more than once for the same item, for example after a failure or an expired lease. With a finite retry budget, the budget can also run out before the handler runs at all, because a granted lock acquisition consumes an attempt before the payload is deserialized and the handler is resolved. An acquisition abandoned by a crash, a payload that cannot be deserialized or a handler that cannot be resolved therefore uses up an attempt; see [Recovery and retention](#recovery-and-retention).
 
 ## Define a payload and handler
 
@@ -67,23 +69,33 @@ services.AddMongo("mongodb://localhost:27017", "myDatabase")
 
 If no collection name is specified, `IMongoQueueCollectionNameGenerator` derives one from the payload type. A queue is registered as `IMongoQueue<TPayload>` and as the non-generic `IMongoQueue`.
 
+`WithQueue` throws `ArgumentNullException` when `configure` is `null`, and `InvalidOperationException` when a queue for the same payload type is already registered, or when the configured queue has neither a handler type nor a handler factory, or both. Exceptions that builder methods throw inside `configure` propagate from `WithQueue`.
+
 `IMongoQueue<TPayload>.QueueDefinition` exposes the resolved configuration as a `MongoQueueDefinition`:
 `AutoStartSubscription`, `BatchSize`, `CollectionName`, `LockLeaseTime`, `MaxRetries`, `PayloadType` and
 `RetentionPeriod`. Use it to introspect a queue's effective settings at runtime, for example in
 diagnostics or health checks.
 
-### Processing options
+### Builder options
 
-- `WithAutoStartSubscription()` starts processing with the hosted application; manual startup is the default.
-- `WithBatchSize(...)` controls the maximum items fetched in each query.
-- `WithLockLeaseTime(...)` determines when work abandoned by another subscriber becomes eligible for recovery.
-- `WithMaxRetries(...)` sets the number of retries allowed after the first delivery attempt, so a configured
-  value of `N` allows `N + 1` total delivery attempts before an item becomes terminal. A granted lock acquisition
-  — not only a thrown handler exception — counts as a delivery attempt. `WithNoRetry()` allows exactly one
-  attempt: the item becomes terminal only if that attempt fails or is abandoned, not merely by being acquired.
-  This is the same meaning as the transactional outbox's `WithMaxRetries`.
-- `WithRetentionPeriod(...)` retains successful items for MongoDB TTL cleanup.
-- `WithImmediateDelete()` removes successful items immediately.
+| Method | Default | Validation and effect |
+|---|---|---|
+| `WithPayloadHandler<THandler>()` | None; a handler type or a factory is required | `THandler` must be a class implementing `IMongoQueuePayloadHandler<TPayload>`, enforced at compile time. Registers `THandler` as the transient handler. |
+| `WithPayloadHandler(Type)` | None | Throws `ArgumentNullException` for `null`, and `InvalidOperationException` immediately unless the type is a non-abstract class implementing `IMongoQueuePayloadHandler<TPayload>`. Registers the type as the transient handler. |
+| `WithPayloadHandler(Func<IServiceProvider, IMongoQueuePayloadHandler<TPayload>>)` | None | Throws `ArgumentNullException` for `null`. Creates the handler from the item's scoped `IServiceProvider`. |
+| `WithAutoStartSubscription()` | Off | Starts the subscription with the hosted application. |
+| `WithoutAutoStartSubscription()` | Off | Restores the default: the application starts the subscription itself; see [Manual subscription control](#manual-subscription-control). |
+| `WithBatchSize(int)` | 1 | Must be greater than 0, otherwise `ArgumentOutOfRangeException`. Sets the maximum number of items fetched in each query. |
+| `WithCollectionName(string)` | Generated from the payload type | Throws `ArgumentNullException` for `null` and `ArgumentException` for an empty or blank name. |
+| `WithLockLeaseTime(TimeSpan)` | 5 minutes | Must be greater than zero, otherwise `ArgumentOutOfRangeException`. Determines when work abandoned by another subscriber becomes eligible for recovery. |
+| `WithMaxRetries(int)` | Unlimited | Must be greater than 0, otherwise `ArgumentOutOfRangeException`. Sets the number of retries after the first delivery attempt. |
+| `WithNoRetry()` | Off | Disables retries: the item gets exactly one delivery attempt. |
+| `WithRetentionPeriod(TimeSpan)` | 1 hour | Must be greater than zero, otherwise `ArgumentOutOfRangeException`. Retains successful items for MongoDB TTL cleanup. |
+| `WithImmediateDelete()` | Off | Deletes successful items immediately instead of retaining them. |
+
+A later call overrides an earlier one: `WithAutoStartSubscription()` and `WithoutAutoStartSubscription()` set the same switch, `WithMaxRetries(...)` and `WithNoRetry()` the same retry budget, and `WithRetentionPeriod(...)` and `WithImmediateDelete()` the same cleanup mode.
+
+A configured `WithMaxRetries` value of `N` allows `N + 1` total delivery attempts before an item becomes terminal. A granted lock acquisition, not only a thrown handler exception, counts as a delivery attempt. `WithNoRetry()` allows exactly one attempt: the item becomes terminal only if that attempt fails or is abandoned, not merely by being acquired. A queue counts attempts like the transactional outbox's `WithMaxRetries`, but unlike the outbox it does not accept `0`: `WithMaxRetries(0)` throws `ArgumentOutOfRangeException`, and `WithNoRetry()` is the way to disable retries. In the outbox, `WithMaxRetries(0)` is valid and grants one attempt; see [Retries and Backoff](transactional-outbox.md#retries-and-backoff).
 
 Terminal failed items are excluded from TTL cleanup so they remain available for dead-letter handling.
 
@@ -217,38 +229,74 @@ The prioritizer is shared by registered queues, so provide a deterministic fallb
   expires; the next reclaim then finds the existing count `2 > 1` and transitions the item straight to terminal.
 - Successful items are retained for one hour by default and removed by a TTL index on `ClosedUtc`.
 - Terminal items remain queryable for inspection and dead-letter workflows.
-- `chaos.mongo.queue.lock.recovered` reflects only a lock actually abandoned by a crash, not an ordinary, already
-  retried and already-logged failure: a resolved failure records that it deferred the item's retry, so the next
-  reacquisition recognizes it and skips the recovery metric and warning for it.
+- For when `chaos.mongo.queue.lock.recovered` is recorded, see the [Diagnostics](#diagnostics) table.
+- An idle subscription waits at most `min(LockLeaseTime, 1 second)` before it polls for available items again, on
+  every deployment, so a lease above one second does not slow polling. On a replica set or sharded cluster,
+  change-stream notifications only wake it earlier. Handler and database time come on top of that wait, and an
+  error in the processing loop adds a separate 2-second wait before the next poll.
 - Change-stream notifications require a replica set or sharded cluster. On a standalone server, the subscription
-  logs one clear message identifying that cause and relies on polling alone for the lifetime of that subscription,
-  bounded by `WithLockLeaseTime(...)`/the lease recovery interval; it does not get real-time notification of newly
-  published items. Any other change-stream failure retries with increasing backoff instead of failing the queue.
+  logs one clear message identifying that cause and relies on polling alone for the lifetime of that subscription;
+  it does not get real-time notification of newly published items. Any other change-stream failure retries with
+  increasing backoff instead of failing the queue.
 
 `IMongoQueue<TPayload>.IsRunning`, `StartSubscriptionAsync` and `StopSubscriptionAsync` control the queue's
 subscription, which manages the change-stream monitor and processing loop. The subscription itself is internal to
 the library; application code does not create or replace it. The token of `StopSubscriptionAsync` is a shutdown
 timeout: when it expires while a handler that ignores cancellation is still running, and the stop has acquired the
-queue's internal semaphore, the call returns without error (a token that is already cancelled, or that expires while
+queue's internal semaphore, the call returns without error (a token that is already canceled, or that expires while
 the stop still waits behind another stop or start, makes that wait throw as before), the subscription keeps shutting
 down in the background, and a later `StartSubscriptionAsync` waits for that shutdown
 (bounded by its own token) before it creates a new subscription.
+
+## Queue items, services and indexes
+
+Each queue item is stored as a `MongoQueueItem<TPayload>` document, which derives from the non-generic `MongoQueueItem`. The library writes these documents; application code reads them, for example to inspect terminal items for dead-letter handling, from the collection named by `IMongoQueue<TPayload>.QueueDefinition.CollectionName`:
+
+- `MongoQueueItem` holds the processing state: `Id` (an `ObjectId`), `CreatedUtc`, `AttemptCount`, `IsLocked` and `LockedUtc`, `DeferredUtc` (set when a failed attempt was deferred for a retry), `IsClosed` and `ClosedUtc`, and `IsTerminal`.
+- `MongoQueueItem<TPayload>` adds `Payload` and `PayloadType`, the full name of the payload type.
+
+To inspect terminal items, read them as the non-generic `MongoQueueItem`. It ignores the payload, so it also reads items whose payload cannot be deserialized, which are among the items that become terminal.
+
+Two services shape the queues and can be replaced:
+
+- `MongoQueueCollectionNameGenerator` is the default `IMongoQueueCollectionNameGenerator`. It produces `_Queue.<hash>.<Name>`, where `<hash>` is a hexadecimal hash of the payload type's full name and `<Name>` is the type's name. For a closed generic payload type, the hash covers a name that includes the type arguments but no assembly identity, so updating the assembly of a type argument does not change the collection name. Because the name follows the payload type, pin it with `WithCollectionName(...)`; see [Collection names](configuration.md#collection-names).
+- `MongoQueuePayloadPrioritizer` is the default `IMongoQueuePayloadPrioritizer`. It orders items by `Id` ascending, which is roughly the order in which they were published. See [Custom payload priority](#custom-payload-priority).
+
+Both are registered with `TryAddSingleton`, so an application can register its own implementation before `AddMongo`, or after it with `AddSingleton`.
+
+The subscription manages two indexes on the queue collection:
+
+| Index | Keys | Exists |
+|---|---|---|
+| `IX_Queue_Processing` | `{ IsClosed: 1, IsLocked: 1, LockedUtc: 1, IsTerminal: 1, _id: 1 }` | Always |
+| `IX_Queue_ClosedUtc_TTL` | `{ ClosedUtc: 1 }`, expiring after the retention period, with a partial filter for closed, non-terminal items | While a retention period is set; `WithImmediateDelete()` drops it |
+
+The subscription creates or updates these indexes when it starts, not through a configurator. `RunConfiguratorsOnStartup` and `IMongoConfiguratorRunner` therefore do not create them, and an application that only publishes to a queue never starts a subscription that would.
 
 ## Diagnostics
 
 Queues emit structured logs for lock recovery, retry and terminal transitions, cleanup mode, and successful processing.
 
-Runtime metrics use `MongoQueueMetrics.MeterName`. Instrument and tag names are available through `MongoQueueMetrics.Instruments` and `MongoQueueMetrics.Tags`, whose instruments are:
+Runtime metrics use the meter `Chaos.Mongo.Queues` (`MongoQueueMetrics.MeterName`). Instrument and tag names are available as constants through `MongoQueueMetrics.Instruments` and `MongoQueueMetrics.Tags`. Every instrument carries the tags `queue.collection` and `queue.payload_type`; some add one more:
 
-| Instrument | Type | Measures |
+| Tag | Constant | Value |
 |---|---|---|
-| `chaos.mongo.queue.lock.recovered` | Counter | Expired or malformed queue item locks recovered. |
-| `chaos.mongo.queue.lock.recovery_age` | Histogram (s) | Age of recovered queue item locks. |
-| `chaos.mongo.queue.processing.duration` | Histogram (s) | Queue item processing duration. |
-| `chaos.mongo.queue.processing.failed` | Counter | Failed queue item processing attempts. |
-| `chaos.mongo.queue.processing.queue_age` | Histogram (s) | Time from queue item creation to lock acquisition. |
-| `chaos.mongo.queue.processing.succeeded` | Counter | Successfully completed queue items. |
-| `chaos.mongo.queue.published` | Counter | Queue items published. |
+| `queue.collection` | `MongoQueueMetrics.Tags.QueueCollection` | The queue's collection name. |
+| `queue.payload_type` | `MongoQueueMetrics.Tags.PayloadType` | The full name of the payload type. |
+| `queue.cleanup_mode` | `MongoQueueMetrics.Tags.CleanupMode` | `ttl-retention` while a retention period is set, `immediate-delete` with `WithImmediateDelete()`. |
+| `queue.result` | `MongoQueueMetrics.Tags.Result` | `retry` or `terminal`. |
+
+The instruments are:
+
+| Instrument | Type | Additional tags | Measures |
+|---|---|---|---|
+| `chaos.mongo.queue.lock.recovered` | Counter | None | Acquisitions that recovered an expired or malformed lock, granted another attempt and found no deferred-retry marker. Usually the previous attempt was abandoned (a crash, or a handler that outlived its lease); a failed follow-up write of an attempt also leads to an increment if a later acquisition grants another attempt: the deferred-retry marker of a handled failure, the completion of a successful handler (which can then run again), or the lock release after a shutdown-caused cancellation. With no attempt left, that acquisition marks the item terminal instead. |
+| `chaos.mongo.queue.lock.recovery_age` | Histogram (s) | None | Age of the recovered lock, measured from `LockedUtc`, or from `CreatedUtc` when `LockedUtc` is missing. Recorded with every `chaos.mongo.queue.lock.recovered` increment. |
+| `chaos.mongo.queue.processing.duration` | Histogram (s) | `queue.cleanup_mode` | Time from the start of the successful attempt's lock acquisition until its item was closed or deleted. Recorded only for successful items. |
+| `chaos.mongo.queue.processing.failed` | Counter | `queue.result` | Failed processing. `retry`: a granted attempt failed in the handler, while resolving the handler or while reading the payload, and attempts remain. `terminal`: the item was marked terminal, either after its last allowed attempt failed or when a lock acquisition found its attempts exhausted; the latter records no lock recovery. |
+| `chaos.mongo.queue.processing.queue_age` | Histogram (s) | `queue.cleanup_mode` | Time from the item's creation to the lock acquisition of its successful attempt. Recorded only for successful items, so it does not cover waiting, failed or terminal items. |
+| `chaos.mongo.queue.processing.succeeded` | Counter | `queue.cleanup_mode` | Items whose handler succeeded and that were then closed for retention or deleted. Not recorded when that completion write fails or the lock has changed hands. |
+| `chaos.mongo.queue.published` | Counter | None | Items inserted by `PublishAsync`. |
 
 ## Recommendations
 
@@ -257,3 +305,10 @@ Runtime metrics use `MongoQueueMetrics.MeterName`. Instrument and tag names are 
 - Use retry limits to prevent poison messages from cycling indefinitely.
 - Monitor queue age, failures, terminal items, and lock recovery.
 - Use separate queues when workloads require distinct capacity or priority policies.
+
+## Related documentation
+
+- [Configuration](configuration.md)
+- [Transactional Outbox](transactional-outbox.md)
+- [Testing](testing.md)
+- [Production Checklist](production-checklist.md)

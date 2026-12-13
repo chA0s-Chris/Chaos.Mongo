@@ -55,13 +55,7 @@ dotnet test Chaos.Mongo.slnx
 
 Release builds treat warnings as errors, so the build must have no warnings. Don't use `dotnet format`, because it can contradict the repository's code style.
 
-The merged line coverage must stay at 95% or above. To measure it, first remove earlier results, so they aren't merged in:
-
-```bash
-rm -rf artifacts/test-coverage
-```
-
-Then run the pipeline, which writes `artifacts/test-coverage/coverage.cobertura.merged.xml`:
+The merged line coverage must stay at 95% or above, and the line coverage of each package at 90% or above. To measure it, run the pipeline, which removes earlier results and writes `artifacts/test-coverage/coverage.cobertura.merged.xml`:
 
 ```bash
 bash ./build.sh Test
@@ -81,6 +75,7 @@ These documents hold the full rules:
 - [`CODESTYLE.md`](CODESTYLE.md): code style.
 - [`src/AGENTS.md`](src/AGENTS.md): production code.
 - [`tests/AGENTS.md`](tests/AGENTS.md): tests.
+- [`benchmarks/AGENTS.md`](benchmarks/AGENTS.md): benchmarks.
 
 For pull requests, these matter most:
 

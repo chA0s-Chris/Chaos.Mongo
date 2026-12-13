@@ -44,8 +44,16 @@ index when immediate deletion is configured.
 
 **Metrics:** the meter `MongoQueueMetrics.MeterName` (`Chaos.Mongo.Queues`); see [Diagnostics](queues.md#diagnostics).
 Alert on a sustained rate of `chaos.mongo.queue.processing.failed`, on any increase of
-`chaos.mongo.queue.lock.recovered` (a handler crashed or outlived its lease), and on a high percentile of
-`chaos.mongo.queue.processing.queue_age`. Check for terminal items as well; no instrument counts them.
+`chaos.mongo.queue.lock.recovered`, and on a high percentile of `chaos.mongo.queue.processing.queue_age`, which
+only successfully processed items record.
+`chaos.mongo.queue.lock.recovered` increases when an acquisition recovers an expired or malformed lock, grants
+another attempt and finds no deferred-retry marker. Usually the previous attempt was abandoned: the process crashed,
+or a handler outlived its lease. A failed follow-up write of an attempt also leads to an increment if a later
+acquisition grants another attempt: the deferred-retry marker of a handled failure, the completion of a successful
+handler (which can then run again), or the lock release after a shutdown-caused cancellation. With no attempt left,
+that acquisition marks the item terminal instead. Each transition of an item to terminal increments
+`chaos.mongo.queue.processing.failed` with `queue.result` = `terminal`, but no instrument reports how many terminal
+documents have accumulated; check for them in the queue collection as well.
 
 ## Chaos.Mongo.EventStore
 
@@ -53,8 +61,8 @@ Alert on a sustained rate of `chaos.mongo.queue.processing.failed`, on any incre
 
 | Collection | Index | Created |
 |---|---|---|
-| `{prefix}_Events` | The unique `(AggregateId, Version)` index, which optimistic concurrency relies on | By configurators, and verified (or created) by the first append on each connection unless `WithoutConcurrencyIndexVerification()` is set; see [Builder Options](event-store.md#builder-options) |
-| `{prefix}_Checkpoints` | `(_id.AggregateId, _id.Version)` and `(_id.AggregateId, Revision)` | By configurators when checkpoints are enabled with `WithCheckpoints(...)` |
+| `{prefix}_Events` | `AggregateId_with_Version_Unique`, unique, on `{ AggregateId: 1, Version: 1 }` (the default element names; a class map can rename them, see [MongoDB Roles](event-store.md#mongodb-roles)), which optimistic concurrency relies on | By configurators, and verified (or created) by the first append on each connection unless `WithoutConcurrencyIndexVerification()` is set; see [Builder Options](event-store.md#builder-options) |
+| `{prefix}_Checkpoints` | `Checkpoint_AggregateId_with_Version` on `{ _id.AggregateId: 1, _id.Version: -1 }` and `Checkpoint_AggregateId_with_Revision` on `{ _id.AggregateId: 1, Revision: -1 }` | By configurators when checkpoints are enabled with `WithCheckpoints(...)` |
 | `{prefix}` (read model) | None beyond `_id` | Create the indexes that your queries through `IAggregateRepository<TAggregate>.Collection` need |
 | Anchors, with [integrity anchoring](tamper-evidence.md#anchoring) | `Sequence_Unique` for assigned sequence numbers, `Status`, and the partial indexes `Unnotified_Sequence` and `Unconfirmed_Sequence` | By the anchoring configurator |
 | Anchor leaves | `AggregateType_with_AggregateId_with_AnchorSequence_with_Version`, `AnchorId_with_Index_Unique`, and `AggregateId_with_AggregateType` | By the anchoring configurator |
@@ -88,7 +96,7 @@ for either feature. With anchoring enabled, also alert on increases in `chaos.mo
 | Data | Kept | Configure with |
 |---|---|---|
 | `Processed` messages | Indefinitely, unless a retention period is configured | `OutboxBuilder.WithRetentionPeriod(...)` |
-| `Failed` messages | Indefinitely, even with a retention period | `WithExpireFailedMessages()` together with `WithRetentionPeriod(...)` |
+| `Failed` messages | Indefinitely by default; they expire after the retention period only when `WithExpireFailedMessages()` is also enabled | `WithExpireFailedMessages()` together with `WithRetentionPeriod(...)` |
 
 A message only reaches `Failed` with a finite `WithMaxRetries(...)`; by default, delivery is retried indefinitely. See
 [Retention and Cleanup](transactional-outbox.md#retention-and-cleanup).
@@ -112,8 +120,10 @@ Automatic index preparation on unregistered buckets and uploads with caller-supp
 files collection. Caller-supplied IDs require that access even when automatic index creation is off.
 See [GridFS index permissions](gridfs.md#permissions). Creating indexes needs `createIndex`. With a role that lacks
 it, create the indexes before deployment and turn automatic index creation off. Create the indexes before a
-transaction first uses a bucket: index creation inside a transaction gives up after 5 seconds when that transaction
-already touched the files collection. See [Indexes and Transactions](gridfs.md#indexes-and-transactions).
+transaction first uses a bucket: the lazy index check runs outside the caller's session, and an upload or replace
+inside a transaction throws when it waits more than 5 seconds for another caller's index check, or when MongoDB stops
+the check's index creation at its 5-second `maxTimeMS`, for example because the transaction already touched the
+files collection. See [Indexes and Transactions](gridfs.md#indexes-and-transactions).
 
 **Retention.** Files are kept until deleted. Uploads that fail without clean-up, for example after a crash, leave
 orphaned chunks; remove them with [`DeleteOrphanedChunksAsync`](gridfs.md#orphaned-chunks).
@@ -123,5 +133,12 @@ orphaned chunks; remove them with [`DeleteOrphanedChunksAsync`](gridfs.md#orphan
 ## Related documentation
 
 - [Configuration](configuration.md)
+- [Database Configurators](configurators.md)
+- [Index Management](index-management.md)
+- [Message Queues](queues.md)
+- [Event Store](event-store.md)
+- [Tamper Evidence](tamper-evidence.md)
+- [Transactional Outbox](transactional-outbox.md)
+- [GridFS](gridfs.md)
 - [Compatibility Policy](compatibility-policy.md)
 - [Requirements](requirements.md)

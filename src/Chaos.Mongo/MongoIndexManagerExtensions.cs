@@ -24,13 +24,16 @@ public static class MongoIndexManagerExtensions
 
     /// <summary>
     /// Creates an index, or updates it if the index already exists with different options or specifications.
-    /// If the index exists with conflicting options or key specifications, it will be dropped and recreated.
-    /// The existing index is located by its key specification and options, not by the name the server reports
-    /// in the conflict, so renaming an index that keeps the same key specification is handled correctly. A
-    /// concurrent caller resolving the same conflict is tolerated. When <c>model.Options.Hidden</c> is set
-    /// explicitly, the created index's actual <c>Hidden</c> value is also verified: some MongoDB server versions
-    /// accept a same-name request that only changes <c>Hidden</c> without raising a conflict, leaving the index
-    /// unchanged.
+    /// If an existing index conflicts with the requested options or key specification, the index the order below
+    /// identifies, if any, is dropped and the requested index is created again.
+    /// After a conflict, the existing indexes are checked in this order: none is dropped when an index with the
+    /// requested name already satisfies the request; otherwise the index with the requested name is dropped, even
+    /// if its keys differ; otherwise the only index whose key specification and identity options match the request
+    /// is dropped, so renaming an index that keeps the same key specification is handled correctly. When no index
+    /// or more than one index matches, the existing indexes are left in place. A concurrent caller resolving the
+    /// same conflict is tolerated. When <c>model.Options.Hidden</c> is set explicitly, the created index's actual
+    /// <c>Hidden</c> value is also verified: some MongoDB server versions accept a same-name request that only
+    /// changes <c>Hidden</c> without raising a conflict, leaving the index unchanged.
     /// </summary>
     /// <typeparam name="TDocument">The type of the document.</typeparam>
     /// <param name="indexManager">The index manager.</param>
@@ -39,11 +42,12 @@ public static class MongoIndexManagerExtensions
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The name of the index that was created or updated.</returns>
     /// <exception cref="MongoCommandException">
-    /// Thrown when an error occurs that is not related to index conflicts, when the
-    /// conflicting index cannot be identified, or when resolving the conflict requires
-    /// resolving the model's effective <c>Collation</c> via a temporary probe index
-    /// and the target collection is already at MongoDB's 64-index limit: that probe needs one spare
-    /// index slot, so at capacity the original index conflict is thrown instead of silently succeeding.
+    /// Thrown when MongoDB reports an error that is not an index conflict; when a conflict's failed command
+    /// carries an empty index name; with the original conflict, when a conflict-resolution loop runs out of its
+    /// three creation attempts or no listed index satisfies the request after a repeated conflict; or with the
+    /// original conflict, when resolving the model's effective <c>Collation</c> requires a temporary probe index
+    /// and creating it fails with <c>CannotCreateIndex</c>, for example because the collection is already at
+    /// MongoDB's 64-index limit.
     /// </exception>
     public static async Task<String?> CreateOneOrUpdateAsync<TDocument>(this IMongoIndexManager<TDocument> indexManager,
                                                                         CreateIndexModel<TDocument> model,
@@ -86,13 +90,16 @@ public static class MongoIndexManagerExtensions
 
     /// <summary>
     /// Creates an index within a session, or updates it if the index already exists with different options or specifications.
-    /// If the index exists with conflicting options or key specifications, it will be dropped and recreated.
-    /// The existing index is located by its key specification and options, not by the name the server reports
-    /// in the conflict, so renaming an index that keeps the same key specification is handled correctly. A
-    /// concurrent caller resolving the same conflict is tolerated. When <c>model.Options.Hidden</c> is set
-    /// explicitly, the created index's actual <c>Hidden</c> value is also verified: some MongoDB server versions
-    /// accept a same-name request that only changes <c>Hidden</c> without raising a conflict, leaving the index
-    /// unchanged.
+    /// If an existing index conflicts with the requested options or key specification, the index the order below
+    /// identifies, if any, is dropped and the requested index is created again.
+    /// After a conflict, the existing indexes are checked in this order: none is dropped when an index with the
+    /// requested name already satisfies the request; otherwise the index with the requested name is dropped, even
+    /// if its keys differ; otherwise the only index whose key specification and identity options match the request
+    /// is dropped, so renaming an index that keeps the same key specification is handled correctly. When no index
+    /// or more than one index matches, the existing indexes are left in place. A concurrent caller resolving the
+    /// same conflict is tolerated. When <c>model.Options.Hidden</c> is set explicitly, the created index's actual
+    /// <c>Hidden</c> value is also verified: some MongoDB server versions accept a same-name request that only
+    /// changes <c>Hidden</c> without raising a conflict, leaving the index unchanged.
     /// </summary>
     /// <typeparam name="TDocument">The type of the document.</typeparam>
     /// <param name="indexManager">The index manager.</param>
@@ -102,11 +109,12 @@ public static class MongoIndexManagerExtensions
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <returns>The name of the index that was created or updated.</returns>
     /// <exception cref="MongoCommandException">
-    /// Thrown when an error occurs that is not related to index conflicts, when the
-    /// conflicting index cannot be identified, or when resolving the conflict requires
-    /// resolving the model's effective <c>Collation</c> via a temporary probe index
-    /// and the target collection is already at MongoDB's 64-index limit: that probe needs one spare
-    /// index slot, so at capacity the original index conflict is thrown instead of silently succeeding.
+    /// Thrown when MongoDB reports an error that is not an index conflict; when a conflict's failed command
+    /// carries an empty index name; with the original conflict, when a conflict-resolution loop runs out of its
+    /// three creation attempts or no listed index satisfies the request after a repeated conflict; or with the
+    /// original conflict, when resolving the model's effective <c>Collation</c> requires a temporary probe index
+    /// and creating it fails with <c>CannotCreateIndex</c>, for example because the collection is already at
+    /// MongoDB's 64-index limit.
     /// </exception>
     public static async Task<String?> CreateOneOrUpdateAsync<TDocument>(this IMongoIndexManager<TDocument> indexManager,
                                                                         IClientSessionHandle session,

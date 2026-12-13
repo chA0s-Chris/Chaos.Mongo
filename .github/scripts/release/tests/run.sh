@@ -62,7 +62,7 @@ setup() {
         >src/Chaos.Mongo.EventStore/Chaos.Mongo.EventStore.csproj
     # Without PackageId, the package ID is the project name.
     printf '<Project Sdk="Microsoft.NET.Sdk">\n</Project>\n' >src/Chaos.Mongo.Outbox/Chaos.Mongo.Outbox.csproj
-    printf '# Changelog\nAll notable changes to this project will be documented in this file.\n\n\n## v1.2.2 (2026-01-01)\n\n### Features\n\n- Older change (#1) by @someone\n' \
+    printf '# Changelog\nAll notable changes to this project will be documented in this file.\n\nThe header has a second paragraph.\n\n\n## v1.2.2 (2026-01-01)\n\n### Features\n\n- Older change (#1) by @someone\n' \
         >CHANGELOG.md
     commit_all "Previous commit"
     PREVIOUS_COMMIT="$(git_real rev-parse HEAD)"
@@ -523,7 +523,7 @@ $DRAFTED_BODY"
     assert_equals "$changelog" "# Changelog
 All notable changes to this project will be documented in this file.
 
-
+The header has a second paragraph.
 
 ## v1.2.3 ($date)
 
