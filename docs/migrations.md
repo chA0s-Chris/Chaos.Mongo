@@ -207,10 +207,7 @@ public sealed class MigrationService(IMongoMigrationRunner migrationRunner)
 - DDL outside the session must not target a collection the migration's transaction has already accessed, by reads as
   well as writes. The index build waits for that transaction, which cannot commit until `ApplyAsync` returns, so the
   build can block until the migration's token is canceled or the server's transaction lifetime limit aborts the
-  transaction. Create such indexes before the transaction accesses that collection, or in a separate migration. DDL
-  that takes a database-wide lock, such as `renameCollection`, can also wait behind a transaction on another
-  collection of the same database, including the runner's own write to the lock document; run it before the migration
-  transaction starts, for example in a deployment step, or in a run without a transaction.
+  transaction. Create such indexes before the transaction accesses that collection, or in a separate migration.
 - Older library versions do not run the ownership check; see the [compatibility policy](compatibility-policy.md).
 
 ### Deployment topology
