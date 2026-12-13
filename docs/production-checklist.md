@@ -50,7 +50,7 @@ only successfully processed items record.
 another attempt and finds no deferred-retry marker. Usually the previous attempt was abandoned: the process crashed,
 or a handler outlived its lease. A failed follow-up write of an attempt also leads to an increment if a later
 acquisition grants another attempt: the deferred-retry marker of a handled failure, the completion of a successful
-handler (which then runs again), or the lock release after a shutdown-caused cancellation. With no attempt left,
+handler (which can then run again), or the lock release after a shutdown-caused cancellation. With no attempt left,
 that acquisition marks the item terminal instead. Each transition of an item to terminal increments
 `chaos.mongo.queue.processing.failed` with `queue.result` = `terminal`, but no instrument reports how many terminal
 documents have accumulated; check for them in the queue collection as well.
