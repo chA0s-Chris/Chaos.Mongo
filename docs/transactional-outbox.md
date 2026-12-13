@@ -344,8 +344,8 @@ differences:
   generic type selects the destination. Typed registrations do not register `IOutbox` or `IOutboxProcessor`.
 - The publisher is a keyed service whose key belongs to this registration, so only this destination's processor
   uses it. The unkeyed `IOutboxPublisher` is the default outbox's publisher.
-- The outbox's configurator joins the shared `IOutboxConfiguratorRunner`, and with `WithAutoStartProcessor()` its
-  processor joins the shared hosted service.
+- The outbox's configurator joins the shared `IOutboxConfiguratorRunner`. For automatic startup, see
+  [Processor Startup](#processor-startup).
 
 Resolve `IOutbox<NotificationsOutbox>` and `IOutbox<AuditOutbox>` through constructor injection or the service
 provider. Each destination owns its collection, message registry, publisher, processor, batch size, polling
@@ -594,7 +594,9 @@ message (its `LockId` still matches):
 
 - When `PublishAsync` throws, `Error` is set to the exception message. If `AttemptCount` still allows a retry,
   `NextAttemptUtc` is set using the backoff below and the message remains `Pending`; otherwise the message is marked
-  `Failed` and `FailedUtc` is set.
+  `Failed` and `FailedUtc` is set. An `OperationCanceledException` thrown after a stop canceled the processor's token
+  is the exception: the processor writes no failure and attempts to release the lock instead (see
+  [Processor Startup](#processor-startup)). The claim's attempt is consumed either way.
 - When `PublishAsync` succeeds, the message is marked `Processed`. If that update throws, the error is handled like a
   failed publish.
 - When that update times out during shutdown, the processor attempts to release the lock (see
