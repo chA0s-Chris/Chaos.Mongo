@@ -2,7 +2,7 @@
 
 Chaos.Mongo provides typed, MongoDB-backed queues for asynchronous processing. Queue items are leased while a handler runs, allowing another subscriber to recover abandoned work.
 
-Processing is at-least-once: the handler can run more than once for the same item, for example after a failure or an expired lease. With a finite retry budget, the budget can also run out before the handler runs at all, because a granted lock acquisition consumes an attempt before the payload is deserialized and the handler is resolved. An acquisition abandoned by a crash, a payload that cannot be deserialized or a handler that cannot be resolved therefore uses up an attempt; see [Recovery and retention](#recovery-and-retention).
+Processing is at-least-once while attempts remain: the handler can run more than once for the same item, for example after a failure or an expired lease. With a finite retry budget, the budget can also run out before the handler runs at all, because a granted lock acquisition consumes an attempt before the payload is deserialized and the handler is resolved. An acquisition abandoned by a crash, a payload that cannot be deserialized or a handler that cannot be resolved therefore uses up an attempt; see [Recovery and retention](#recovery-and-retention).
 
 ## Define a payload and handler
 
@@ -254,6 +254,8 @@ Each queue item is stored as a `MongoQueueItem<TPayload>` document, which derive
 
 - `MongoQueueItem` holds the processing state: `Id` (an `ObjectId`), `CreatedUtc`, `AttemptCount`, `IsLocked` and `LockedUtc`, `DeferredUtc` (set when a failed attempt was deferred for a retry), `IsClosed` and `ClosedUtc`, and `IsTerminal`.
 - `MongoQueueItem<TPayload>` adds `Payload` and `PayloadType`, the full name of the payload type.
+
+To inspect terminal items, read them as the non-generic `MongoQueueItem`. It ignores the payload, so it also reads items whose payload cannot be deserialized, which are among the items that become terminal.
 
 Two services shape the queues and can be replaced:
 

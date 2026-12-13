@@ -53,7 +53,7 @@ The callback must therefore be safe to run again:
 
 - Writes that receive the callback's `session` are rolled back with an aborted attempt.
 - Effects outside the transaction, such as sending a message, calling another service or writing without the `session`, are not rolled back. Defer them until the transaction has committed, or make them idempotent. `ExecuteInTransactionAsync` also completes normally when the callback aborts the transaction itself and returns, so its completion confirms a commit only when the callback did not abort.
-- Do not catch and swallow `MongoException` in the callback. A swallowed error hides the original failure: when it aborted the transaction on the server, the commit fails or the driver runs the callback again without that error being visible, and when it did not, the work before it commits without the failed operation.
+- Do not catch and swallow `MongoException` in the callback, or an exception from a call that aborts the transaction through the session, as a failed GridFS replace does. A swallowed error hides the original failure: when the call aborted the transaction through the session, `ExecuteInTransactionAsync` completes without a commit; when the server aborted it, the commit fails or the driver runs the callback again without that error being visible; otherwise the work before it commits without the failed operation.
 
 ### Transaction options and callbacks without a result
 
