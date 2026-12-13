@@ -66,7 +66,8 @@ collections, indexes or locks.
 ### A Replica Set with Testcontainers
 
 Transactions, change streams and everything built on them, such as the outbox, the event store and GridFS inside a
-transaction, need a replica set. The `Testcontainers.MongoDb` package starts a single-node replica set:
+transaction, need a replica set or a sharded cluster. For integration tests, the `Testcontainers.MongoDb` package
+starts a single-node replica set:
 
 ```csharp
 using MongoDB.Driver;
