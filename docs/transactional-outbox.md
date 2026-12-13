@@ -245,8 +245,9 @@ initialized and stopped, automatically or manually, is described under [Processo
 
 ## Configuration
 
-The snippets in this section call `WithOutbox` on `mongoBuilder`, the `MongoBuilder` that `AddMongo` returns in
-[Register the Outbox](#3-register-the-outbox).
+The snippets in this section call `WithOutbox` on `mongoBuilder`, the `MongoBuilder` that `AddMongo` returns. Each
+replaces the `WithOutbox` call in [Register the Outbox](#3-register-the-outbox) rather than adding to it: registering
+the same outbox twice throws `InvalidOperationException`.
 
 ### Registering the Outbox
 
@@ -259,8 +260,7 @@ The snippets in this section call `WithOutbox` on `mongoBuilder`, the `MongoBuil
   configurator, `MongoOptions.RunConfiguratorsOnStartup` and `IMongoConfiguratorRunner` create the outbox indexes
   along with every other configurator's work
 - `IOutboxConfiguratorRunner`, shared by all outboxes, which runs only the outbox configurators
-- a hosted service when `WithAutoStartProcessor()` is enabled, shared by every auto-started outbox (see
-  [Processor Startup](#processor-startup))
+- a hosted service when `WithAutoStartProcessor()` is enabled; see [Processor Startup](#processor-startup)
 
 `WithOutbox<TOutbox>(...)` registers an additional, independent outbox; see
 [Multiple Typed Outboxes](#multiple-typed-outboxes).
@@ -425,8 +425,8 @@ builder throws. Omitting the call preserves normal eligibility.
 `WithMessage<TPayload>()` registers write-side discriminators and BSON serialization;
 it does not restrict processor selection. `IOutboxPublisher` still handles delivery and
 routing for claimed messages. Returning successfully from a publisher marks a message
-processed, while throwing consumes a retry (see [Retries and Backoff](#retries-and-backoff)), so neither is a way to
-defer excluded messages.
+processed, while throwing records a failed attempt (see [Retries and Backoff](#retries-and-backoff)), so neither is a
+way to defer excluded messages.
 The processing filter is not reapplied to completion, failure, or cancellation cleanup:
 an owned claim can be finalized even if claiming changes a field used by the filter.
 
@@ -571,7 +571,7 @@ message state is updated to `Processed`, and a later claim is granted another at
 `MaxRetries`, the value passed to `WithMaxRetries(int)`, is the number of retries allowed after the first delivery
 attempt: a value of `N` allows `N + 1` total delivery attempts before a message becomes permanently failed. Every
 claim that grants an attempt counts, not only a failed `PublishAsync` call — the same meaning as a queue's
-`MaxRetries`, except that a queue rejects `0`.
+`MaxRetries`, except that a queue's `WithMaxRetries` rejects `0` (use `WithNoRetry()` there).
 
 - **Unlimited (default)**: omit `WithMaxRetries(...)`. Every claim is granted an attempt, failures are retried
   indefinitely with the backoff below, and a message is never marked `Failed`.
@@ -655,16 +655,9 @@ If downstream systems require strict ordering, enforce it outside the outbox.
 
 ### Retention and Cleanup
 
-When `WithRetentionPeriod(...)` is configured, the outbox creates a TTL index on `ProcessedUtc`, allowing MongoDB
-to delete processed messages automatically after the configured retention period.
-
-`Failed` messages are **not** expired by default: a short broker outage should not cost you the only record of a
-permanently failed message. Call `WithExpireFailedMessages()` alongside `WithRetentionPeriod(...)` to also create a
-TTL index on `FailedUtc`, expiring failed messages after the same retention period.
-
-If retention is not configured, messages are kept indefinitely. If retention is configured without
-`WithExpireFailedMessages()`, `Failed` messages are kept indefinitely while `Processed` messages continue to expire
-normally. The index names and when each exists are listed under [Managed Indexes](#managed-indexes).
+Messages are kept indefinitely unless a retention period is set. `Failed` messages are **not** expired by default:
+a short broker outage should not cost you the only record of a permanently failed message. The TTL indexes that
+`WithRetentionPeriod(...)` and `WithExpireFailedMessages()` create are listed under [Managed Indexes](#managed-indexes).
 
 ## Metrics
 
