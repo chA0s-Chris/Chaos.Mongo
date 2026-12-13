@@ -244,7 +244,7 @@ Runtime metrics use `MongoQueueMetrics.MeterName`. Instrument and tag names are 
 
 | Instrument | Type | Measures |
 |---|---|---|
-| `chaos.mongo.queue.lock.recovered` | Counter | Acquisitions that recovered an expired or malformed lock, granted another attempt and found no deferred-retry marker. Usually the previous attempt was abandoned (a crash, or a handler that outlived its lease); a failed follow-up write of an attempt also leads to an increment: the deferred-retry marker of a handled failure, the completion of a successful handler (which then runs again), or the lock release after a shutdown-caused cancellation. |
+| `chaos.mongo.queue.lock.recovered` | Counter | Acquisitions that recovered an expired or malformed lock, granted another attempt and found no deferred-retry marker. Usually the previous attempt was abandoned (a crash, or a handler that outlived its lease); a failed follow-up write of an attempt also leads to an increment if a later acquisition grants another attempt: the deferred-retry marker of a handled failure, the completion of a successful handler (which then runs again), or the lock release after a shutdown-caused cancellation. With no attempt left, that acquisition marks the item terminal instead. |
 | `chaos.mongo.queue.lock.recovery_age` | Histogram (s) | Age of recovered queue item locks. |
 | `chaos.mongo.queue.processing.duration` | Histogram (s) | Queue item processing duration. |
 | `chaos.mongo.queue.processing.failed` | Counter | Failed queue item processing attempts. |

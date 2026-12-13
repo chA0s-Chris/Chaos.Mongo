@@ -203,7 +203,7 @@ After `CompleteAsync`, `AbortAsync` or `DisposeAsync`, both `WriteAsync` and a s
 
 | State | `AbortAsync` |
 |---|---|
-| Open | Throws `InvalidOperationException` if the session's transaction state changed. Otherwise marks the upload aborted and deletes the chunks it wrote, but only when the ID was generated or a non-partial unique `{ files_id: 1, n: 1 }` chunks index is confirmed; otherwise it logs a warning that names the orphaned chunks and points to [`DeleteOrphanedChunksAsync`](#orphaned-chunks) |
+| Open | Throws `InvalidOperationException` if the session's transaction state changed. Otherwise marks the upload aborted and, if it inserted a chunk, deletes every chunk with the upload's file ID, but only when the ID was generated or a non-partial unique `{ files_id: 1, n: 1 }` chunks index is confirmed; otherwise it logs a warning that names the orphaned chunks and points to [`DeleteOrphanedChunksAsync`](#orphaned-chunks) |
 | [Faulted](#clean-up-and-cancellation), after a failed driver call | Returns without clean-up, but still throws `InvalidOperationException` if the session's transaction state changed |
 | Completing, aborted or completed | Throws `InvalidOperationException` |
 | Disposed | Throws `ObjectDisposedException` |

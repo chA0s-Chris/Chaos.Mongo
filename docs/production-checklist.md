@@ -44,12 +44,14 @@ index when immediate deletion is configured.
 
 **Metrics:** the meter `MongoQueueMetrics.MeterName` (`Chaos.Mongo.Queues`); see [Diagnostics](queues.md#diagnostics).
 Alert on a sustained rate of `chaos.mongo.queue.processing.failed`, on any increase of
-`chaos.mongo.queue.lock.recovered`, and on a high percentile of `chaos.mongo.queue.processing.queue_age`.
+`chaos.mongo.queue.lock.recovered`, and on a high percentile of `chaos.mongo.queue.processing.queue_age`, which
+only successfully processed items record.
 `chaos.mongo.queue.lock.recovered` increases when an acquisition recovers an expired or malformed lock, grants
 another attempt and finds no deferred-retry marker. Usually the previous attempt was abandoned: the process crashed,
-or a handler outlived its lease. It also increases when a follow-up write of an attempt failed: the deferred-retry
-marker of a handled failure, the completion of a successful handler (which then runs again), or the lock release
-after a shutdown-caused cancellation. Each transition of an item to terminal increments
+or a handler outlived its lease. A failed follow-up write of an attempt also leads to an increment if a later
+acquisition grants another attempt: the deferred-retry marker of a handled failure, the completion of a successful
+handler (which then runs again), or the lock release after a shutdown-caused cancellation. With no attempt left,
+that acquisition marks the item terminal instead. Each transition of an item to terminal increments
 `chaos.mongo.queue.processing.failed` with `queue.result` = `terminal`, but no instrument reports how many terminal
 documents have accumulated; check for them in the queue collection as well.
 
