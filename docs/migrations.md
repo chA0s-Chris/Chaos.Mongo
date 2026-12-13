@@ -160,7 +160,7 @@ public sealed class MigrationService(IMongoMigrationRunner migrationRunner)
   including the `OperationCanceledException` of a later ownership check, takes precedence, so the renewal error
   reaches the caller only when the migration work produced no exception. Do not assume that
   `OperationCanceledException` is the only outcome of a lost lock. A renewal that fails after the migration work has
-  finished is only logged as a warning, and the lock can stay held until its lease expires.
+  finished is only logged as a warning; the run still releases the lock as described above.
 - Renewal and cancellation alone give no guarantee about work already sent: a stalled runner can pass its last check
   and then still insert the history entry in a run without a transaction, or still commit in a run without the
   server-side check described under [Transactions](#transactions), after another holder took over. Once a commit is
