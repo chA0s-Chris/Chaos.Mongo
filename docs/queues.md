@@ -80,7 +80,7 @@ diagnostics or health checks.
 
 | Method | Default | Validation and effect |
 |---|---|---|
-| `WithPayloadHandler<THandler>()` | None; a handler type or a factory is required | Registers `THandler` as the transient handler. |
+| `WithPayloadHandler<THandler>()` | None; a handler type or a factory is required | `THandler` must be a class implementing `IMongoQueuePayloadHandler<TPayload>`, enforced at compile time. Registers `THandler` as the transient handler. |
 | `WithPayloadHandler(Type)` | None | Throws `ArgumentNullException` for `null`, and `InvalidOperationException` immediately unless the type is a non-abstract class implementing `IMongoQueuePayloadHandler<TPayload>`. Registers the type as the transient handler. |
 | `WithPayloadHandler(Func<IServiceProvider, IMongoQueuePayloadHandler<TPayload>>)` | None | Throws `ArgumentNullException` for `null`. Creates the handler from the item's scoped `IServiceProvider`. |
 | `WithAutoStartSubscription()` | Off | Starts the subscription with the hosted application. |
