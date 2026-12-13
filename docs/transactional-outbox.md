@@ -49,7 +49,7 @@ dotnet add package Chaos.Mongo.Outbox
 - **Atomic persistence**: outbox messages are inserted in the same MongoDB transaction as the business write
 - **At-least-once delivery while attempts remain**: a background processor publishes pending messages to an external
   system, possibly more than once; a finite retry budget can run out before the publisher runs (see
-  [Delivery Semantics](#delivery-semantics))
+  [Delivery Semantics](#delivery-semantics) and [Retries and Backoff](#retries-and-backoff))
 - **Typed payloads**: payloads are stored as `BsonDocument` but written and read as typed .NET classes
 - **Durable retries**: the attempt count and next-attempt scheduling are stored in MongoDB
 - **Crash recovery**: stale message locks can be reclaimed by another processor instance
@@ -430,8 +430,8 @@ builder throws. Omitting the call preserves normal eligibility.
 
 `WithMessage<TPayload>()` registers write-side discriminators and BSON serialization;
 it does not restrict processor selection. `IOutboxPublisher` still handles delivery and
-routing for claimed messages. A claim consumes an attempt whatever the publisher then does
-(see [Retries and Backoff](#retries-and-backoff)), so the publisher is no way to defer excluded messages.
+routing for claimed messages. It cannot defer an excluded message: how a claimed message's attempts count is
+described under [Retries and Backoff](#retries-and-backoff).
 The processing filter is not reapplied to completion, failure, or cancellation cleanup:
 an owned claim can be finalized even if claiming changes a field used by the filter.
 
@@ -511,8 +511,9 @@ shutdown or by a manual `StopAsync` call:
   If it does not finish in time, the processor attempts to release the lock, with the same consequences as for a
   canceled publish.
 - Failure bookkeeping (`Error`, the retry backoff) is written without a cancellation token at all, so a publish that
-  fails during shutdown still records its retry or final failure instead of being silently dropped. The claim has
-  already consumed the attempt; see [Retries and Backoff](#retries-and-backoff).
+  fails during shutdown still attempts to record its retry or final failure. Like every state change after a claim,
+  that write applies only while the claim still owns the message, and it can fail; `publish.failed` is counted
+  before it. For how the attempt counts, see [Retries and Backoff](#retries-and-backoff).
 
 ## Writing Messages
 
@@ -641,8 +642,8 @@ Each message is claimed right before its `IOutboxPublisher.PublishAsync` call, a
 while the publisher runs. **`PublishAsync` must complete well within `WithLockLeaseTime(...)`.** A publish that runs
 past the lease lets another processor reclaim the message and, if that claim is granted an attempt, publish it again
 while the first publish is still in progress. The late first publish then cannot mark the message `Processed`,
-because its `LockId` no longer matches, and a granted reclaim consumes an attempt (see
-[Retries and Backoff](#retries-and-backoff)).
+because its `LockId` no longer matches. How the reclaim counts against the retry budget is described under
+[Retries and Backoff](#retries-and-backoff).
 
 The `CancellationToken` passed to `PublishAsync` signals processor shutdown, not lease expiry. Bound the publish
 yourself, for example with the broker client's own timeout, and choose a lease well above that bound. Downstream
@@ -708,9 +709,10 @@ How the instruments count:
 Translate these conditions into your monitoring backend, per `outbox.destination`:
 
 - **Publish failures**: alert when the rate of `publish.failed` stays above zero for several minutes. This usually
-  means that the publisher or the broker is unavailable, or that a message is rejected repeatedly. A failed attempt
-  is not a lost message while another attempt is granted: it can precede a later success of the same message, and
-  `publish.failed` also counts a finalization failure after a successful publish.
+  means that the publisher or the broker is unavailable, or that a message is rejected repeatedly. A failed attempt is
+  not a lost message while another attempt is granted (see [Retries and Backoff](#retries-and-backoff)): it can
+  precede a later success of the same message, and `publish.failed` also counts a finalization failure after a
+  successful publish.
 - **Terminal failures**: alert on any increase of `publish.terminal_failed`. Those messages are parked in `Failed`,
   are not expired by default (see [Retention and Cleanup](#retention-and-cleanup)) and need operator action.
   Only this instrument counts messages that were given up on.
