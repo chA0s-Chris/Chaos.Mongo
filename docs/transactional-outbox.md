@@ -194,7 +194,9 @@ public interface IOutboxPublisher
 ```
 
 - Throw an exception to signal a failed publish attempt. The processor records the failure and either schedules
-  another attempt or marks the message `Failed`; see [Retries and Backoff](#retries-and-backoff)
+  another attempt or marks the message `Failed`; see [Retries and Backoff](#retries-and-backoff). An
+  `OperationCanceledException` thrown after a stop canceled the processor's token is not recorded as a failure; see
+  [Processor Startup](#processor-startup)
 - The publisher receives the full `OutboxMessage`, including `Type`, `CorrelationId`, and raw `Payload`
 - How long a publisher instance lives is described under [Publisher Factories](#publisher-factories)
 
@@ -248,7 +250,8 @@ initialized and stopped, automatically or manually, is described under [Processo
 The snippets in this section call `WithOutbox` on `mongoBuilder`, the `MongoBuilder` that `AddMongo` returns. A
 snippet that registers the default outbox replaces the `WithOutbox` call in
 [Register the Outbox](#3-register-the-outbox) rather than adding to it: registering the same outbox twice throws
-`InvalidOperationException`. Typed outboxes are registered alongside the default one.
+`InvalidOperationException`. Each snippet shows only the options its section is about; when it replaces that call,
+keep the call's other options, such as `WithMaxRetries(5)`. Typed outboxes are registered alongside the default one.
 
 ### Registering the Outbox
 
@@ -481,7 +484,9 @@ public class OutboxAdminService
 ```
 
 Starting a processor that is already running logs a warning and has no effect. Starting or stopping one processor
-does not affect another. The hosted service stops the processor of every outbox registered with
+does not affect another. The token passed to `StartAsync` also bounds the run: canceling it ends the processing
+loop, but the processor counts as running until `StopAsync` is called, so pass a token that lasts as long as the
+processor should run. The hosted service stops the processor of every outbox registered with
 `WithAutoStartProcessor()`, including one you started yourself; stopping the processor of an outbox registered
 without it is your responsibility.
 
@@ -506,8 +511,8 @@ shutdown or by a manual `StopAsync` call:
   If it does not finish in time, the processor attempts to release the lock, with the same consequences as for a
   canceled publish.
 - Failure bookkeeping (`Error`, the retry backoff) is written without a cancellation token at all, so a publish that
-  fails during shutdown still records its retry or final failure instead of being silently dropped. `AttemptCount`
-  itself was already incremented atomically at claim time, before the publish ever ran.
+  fails during shutdown still records its retry or final failure instead of being silently dropped. The claim has
+  already consumed the attempt; see [Retries and Backoff](#retries-and-backoff).
 
 ## Writing Messages
 
@@ -561,9 +566,8 @@ That means:
 - a committed outbox message eligible for a running processor is claimed again after every failed or interrupted
   attempt, as long as another attempt is granted, until it is `Processed` or `Failed`
 - a message may be published more than once
-- with a finite retry budget, the attempts can run out before the publisher runs: a claim that ends without a result,
-  for example after a crash, consumes an attempt, and a claim after the last granted attempt marks the message
-  `Failed` without calling the publisher (see [Retries and Backoff](#retries-and-backoff))
+- with a finite retry budget, the attempts can run out before the publisher runs, for example after crashes (see
+  [Retries and Backoff](#retries-and-backoff))
 - downstream consumers should be idempotent
 
 A duplicate publish can happen if a processor publishes successfully but crashes or loses ownership before the
