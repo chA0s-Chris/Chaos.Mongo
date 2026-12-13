@@ -245,9 +245,10 @@ initialized and stopped, automatically or manually, is described under [Processo
 
 ## Configuration
 
-The snippets in this section call `WithOutbox` on `mongoBuilder`, the `MongoBuilder` that `AddMongo` returns. Each
-replaces the `WithOutbox` call in [Register the Outbox](#3-register-the-outbox) rather than adding to it: registering
-the same outbox twice throws `InvalidOperationException`.
+The snippets in this section call `WithOutbox` on `mongoBuilder`, the `MongoBuilder` that `AddMongo` returns. A
+snippet that registers the default outbox replaces the `WithOutbox` call in
+[Register the Outbox](#3-register-the-outbox) rather than adding to it: registering the same outbox twice throws
+`InvalidOperationException`. Typed outboxes are registered alongside the default one.
 
 ### Registering the Outbox
 
@@ -297,7 +298,8 @@ mongoBuilder.WithOutbox(o => o
         sp => new BrokerPublisher(
             sp.GetRequiredService<IBrokerClient>(),
             sp.GetRequiredService<IOptions<BrokerOptions>>().Value.Topic),
-        ServiceLifetime.Scoped));
+        ServiceLifetime.Scoped)
+    .WithAutoStartProcessor());
 ```
 
 The processor resolves its outbox's publisher once per nonempty batch, in a fresh DI scope. The lifetime defaults to
@@ -408,7 +410,8 @@ mongoBuilder.WithOutbox(o => o
     .WithMessage<OrderPlacedMessage>("OrderPlaced")
     .WithMessage<OrderCancelledMessage>("OrderCancelled")
     .WithProcessingFilter(Builders<OutboxMessage>.Filter.In(
-        message => message.Type, new[] { "OrderPlaced" })));
+        message => message.Type, new[] { "OrderPlaced" }))
+    .WithAutoStartProcessor());
 ```
 
 The optional filter configured through `WithProcessingFilter` is ANDed with the existing
@@ -424,9 +427,8 @@ builder throws. Omitting the call preserves normal eligibility.
 
 `WithMessage<TPayload>()` registers write-side discriminators and BSON serialization;
 it does not restrict processor selection. `IOutboxPublisher` still handles delivery and
-routing for claimed messages. Returning successfully from a publisher marks a message
-processed, while throwing records a failed attempt (see [Retries and Backoff](#retries-and-backoff)), so neither is a
-way to defer excluded messages.
+routing for claimed messages. A claim consumes an attempt whatever the publisher then does
+(see [Retries and Backoff](#retries-and-backoff)), so the publisher is no way to defer excluded messages.
 The processing filter is not reapplied to completion, failure, or cancellation cleanup:
 an owned claim can be finalized even if claiming changes a field used by the filter.
 
@@ -479,8 +481,9 @@ public class OutboxAdminService
 ```
 
 Starting a processor that is already running logs a warning and has no effect. Starting or stopping one processor
-does not affect another, and a processor you start manually remains your responsibility: the hosted service stops
-only the processors it started.
+does not affect another. The hosted service stops the processor of every outbox registered with
+`WithAutoStartProcessor()`, including one you started yourself; stopping the processor of an outbox registered
+without it is your responsibility.
 
 `StopAsync` cancels polling and waits for the processing loop to stop. Concurrent calls share one stop; a caller
 whose token is canceled first returns without error while the stop continues, and `StartAsync` treats the processor
@@ -587,7 +590,8 @@ this claim a new attempt or to terminalize the message directly:
   message cycle forever.
 - **Terminal, without granting a lock**: only possible with a finite `MaxRetries`. When the existing `AttemptCount`
   already exceeds it, the message transitions straight to `Failed` without calling `PublishAsync`. This happens
-  only for a message whose last granted attempt ended without a result.
+  for a message whose last granted attempt ended without a result, and for one whose `AttemptCount` already exceeds
+  a `MaxRetries` that was lowered or introduced after its earlier attempts.
 
 Every state change after a granted claim is a separate update that applies only while that claim still owns the
 message (its `LockId` still matches):
