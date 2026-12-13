@@ -195,8 +195,8 @@ public interface IOutboxPublisher
 
 - Throw an exception to signal a failed publish attempt. The processor records the failure and either schedules
   another attempt or marks the message `Failed`; see [Retries and Backoff](#retries-and-backoff). An
-  `OperationCanceledException` thrown after a stop canceled the processor's token is not recorded as a failure; see
-  [Processor Startup](#processor-startup)
+  `OperationCanceledException` thrown once the processor's token is canceled, by a stop or by canceling the token
+  passed to `StartAsync`, is not recorded as a failure; see [Processor Startup](#processor-startup)
 - The publisher receives the full `OutboxMessage`, including `Type`, `CorrelationId`, and raw `Payload`
 - How long a publisher instance lives is described under [Publisher Factories](#publisher-factories)
 
@@ -602,9 +602,10 @@ message (its `LockId` still matches):
 
 - When `PublishAsync` throws, `Error` is set to the exception message. If `AttemptCount` still allows a retry,
   `NextAttemptUtc` is set using the backoff below and the message remains `Pending`; otherwise the message is marked
-  `Failed` and `FailedUtc` is set. An `OperationCanceledException` thrown after a stop canceled the processor's token
-  is the exception: the processor writes no failure and attempts to release the lock instead (see
-  [Processor Startup](#processor-startup)). The claim's attempt is consumed either way.
+  `Failed` and `FailedUtc` is set. An `OperationCanceledException` thrown once the processor's token is canceled, by a
+  stop or by canceling the token passed to `StartAsync`, is the exception: the processor writes no failure and
+  attempts to release the lock instead (see [Processor Startup](#processor-startup)). The claim's attempt is consumed
+  either way.
 - When `PublishAsync` succeeds, the message is marked `Processed`. If that update throws, the error is handled like a
   failed publish.
 - When that update times out during shutdown, the processor attempts to release the lock (see
@@ -690,9 +691,10 @@ How the instruments count:
 
 - `published`, `publish.duration` and `message.age` are recorded together, once per message, when the state update to
   `Processed` succeeds. Their counts are therefore equal. A publish whose finalization failed, timed out or lost the
-  lock is not counted; if another attempt is granted, the redelivery that completes the message records it later.
-  `publish.duration` covers the `PublishAsync` call of that delivery only, not earlier attempts. A message creation
-  time in the future (clock skew of the writer) is recorded as an age of zero.
+  lock is not counted; if another attempt is granted (see [Retries and Backoff](#retries-and-backoff)), the redelivery
+  that completes the message records it later. `publish.duration` covers the `PublishAsync` call of that delivery
+  only, not earlier attempts. A message creation time in the future (clock skew of the writer) is recorded as an age
+  of zero.
 - `publish.failed` counts every attempt that is resolved as a failure: a `PublishAsync` call that throws, and a
   publish whose finalization failed with an error. It does not count a processor shutdown that releases the lock, a
   finalization that timed out, or a finalization that lost the lock to another processor.
