@@ -24,7 +24,8 @@ public static class MongoIndexManagerExtensions
 
     /// <summary>
     /// Creates an index, or updates it if the index already exists with different options or specifications.
-    /// If the index exists with conflicting options or key specifications, it will be dropped and recreated.
+    /// If an existing index conflicts with the requested options or key specification, the index the order below
+    /// identifies, if any, is dropped and the requested index is created again.
     /// After a conflict, the existing indexes are checked in this order: none is dropped when an index with the
     /// requested name already satisfies the request; otherwise the index with the requested name is dropped, even
     /// if its keys differ; otherwise the only index whose key specification and identity options match the request
@@ -89,7 +90,8 @@ public static class MongoIndexManagerExtensions
 
     /// <summary>
     /// Creates an index within a session, or updates it if the index already exists with different options or specifications.
-    /// If the index exists with conflicting options or key specifications, it will be dropped and recreated.
+    /// If an existing index conflicts with the requested options or key specification, the index the order below
+    /// identifies, if any, is dropped and the requested index is created again.
     /// After a conflict, the existing indexes are checked in this order: none is dropped when an index with the
     /// requested name already satisfies the request; otherwise the index with the requested name is dropped, even
     /// if its keys differ; otherwise the only index whose key specification and identity options match the request
