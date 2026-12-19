@@ -5,7 +5,50 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 
 ## v1.0.0 (2026-12-19)
 
-### 💥 Breaking Changes
+**Chaos.Mongo has reached its first stable release.**
+
+With 1.0.0, Chaos.Mongo leaves the initial development phase defined by Semantic Versioning. From this release onward, breaking changes to the public API require a new major version.
+
+Our compatibility guarantees extend beyond the public API to persisted data, collection and index names, metrics and the tamper-evidence format.
+
+### Highlights
+
+- **Event sourcing** — Track stream position separately from aggregate revision, append observational events without changing the revision and detect conflicting writes with optimistic concurrency. Opt in to tamper evidence with independently verifiable timestamps.
+- **Transactional outbox** — Retry delivery indefinitely by default, configure retention and monitor delivery failures and message age.
+- **Message queues** — Count every delivery attempt, resolve handlers in a separate dependency injection scope for each item and retain failed items for dead-letter handling when retries run out.
+- **Database migrations** — Renew the migration lock automatically and check ownership on the server inside each migration transaction.
+- **GridFS** — Store files with typed metadata, choose the file ID type and include file operations in transactions.
+
+### Available packages
+
+| Package | Purpose |
+| --- | --- |
+| [Chaos.Mongo](https://www.nuget.org/packages/Chaos.Mongo/1.0.0) | Core infrastructure, migrations, distributed locking, queues and transactions |
+| [Chaos.Mongo.EventStore](https://www.nuget.org/packages/Chaos.Mongo.EventStore/1.0.0) | Event sourcing and tamper evidence |
+| [Chaos.Mongo.Outbox](https://www.nuget.org/packages/Chaos.Mongo.Outbox/1.0.0) | Transactional outbox and background delivery |
+| [Chaos.Mongo.GridFS](https://www.nuget.org/packages/Chaos.Mongo.GridFS/1.0.0) | GridFS file storage with typed metadata |
+
+### Requirements
+
+- .NET 10 or .NET 11
+- MongoDB 7.0 or later
+- MongoDB.Driver 3.9.0 or later
+
+Some features require a replica set, a sharded cluster or a newer MongoDB server version. See the [requirements](https://github.com/chA0s-Chris/Chaos.Mongo/blob/v1.0.0/docs/requirements.md) for details.
+
+### Upgrading from 0.x
+
+**This release contains breaking changes.** Review the [migration guide](https://github.com/chA0s-Chris/Chaos.Mongo/blob/v1.0.0/docs/migrating-from-0.x.md) before upgrading, especially if you plan a rolling deployment. It covers changes to public APIs, default collection names, retry semantics, event store concurrency and metric units.
+
+### Documentation
+
+- [Getting started](https://github.com/chA0s-Chris/Chaos.Mongo/blob/v1.0.0/docs/getting-started.md)
+- [Compatibility policy](https://github.com/chA0s-Chris/Chaos.Mongo/blob/v1.0.0/docs/compatibility-policy.md)
+- [Production checklist](https://github.com/chA0s-Chris/Chaos.Mongo/blob/v1.0.0/docs/production-checklist.md)
+
+### Changes since 0.9.0
+
+#### 💥 Breaking Changes
 
 - Trim and rename the remaining public API before 1.0, allow record payloads and reject duplicate outbox discriminators (#305) by @chA0s-Chris
 - Retry outbox messages indefinitely instead of dropping them after a short outage (#279) by @chA0s-Chris
@@ -21,18 +64,17 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Trim the EventStore public API and reshape the integrity types (#226) by @chA0s-Chris
 - Trim the public API of Chaos.Mongo (#225) by @chA0s-Chris
 - Trim the Outbox public API (#224) by @chA0s-Chris
-- Target net10.0 only and lower dependency minimums (#222) by @chA0s-Chris
+- Target .NET 10 and .NET 11, dropping support for .NET 8 and .NET 9 (#222, #291) by @chA0s-Chris
 - Add IServiceProvider-aware AddMongo overloads and MongoBuilder.ConfigureOptions (#195) by @chA0s-Chris
 - Fix event store dropping members inherited from intermediate base classes (#187) by @chA0s-Chris
 - Separate stream position from aggregate revision with store-assigned versions, revision-based concurrency, GetAtRevisionAsync and observational events (#166) by @chA0s-Chris
 
-### ✨ Features
+#### ✨ Features
 
 - Add typed GridFS buckets and index configuration (#339) by @chA0s-Chris
 - Check migration lock ownership on the server inside transactional migrations (#324) by @chA0s-Chris
 - Enforce the certificate policy on every timestamp chain link and refuse to seal events of unregistered types (#302) by @chA0s-Chris
 - Add outbox metrics for published, failed and terminally failed messages, publish duration and message age (#292) by @chA0s-Chris
-- Add net11.0 as a target framework alongside net10.0 (#291) by @chA0s-Chris
 - Name the outbox in processor warning messages (#284) by @chA0s-Chris
 - Resolve queue payload handlers in a per-item DI scope (#229) by @chA0s-Chris
 - Add tamper-evidence verification to the event store with a stable, independently verifiable format (#200) by @chA0s-Chris
@@ -45,7 +87,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Track changed event streams for tamper-evidence anchoring (#170) by @chA0s-Chris
 - Add tamper-evident per-stream hash chains to the event store (#161) by @chA0s-Chris
 
-### 🐛 Bug Fixes
+#### 🐛 Bug Fixes
 
 - Make overlapping stops safe for outbox, queue, sealing and anchoring components (#319) by @chA0s-Chris
 - Keep the first notification time when several instances notify the same integrity anchor (#316) by @chA0s-Chris
@@ -62,7 +104,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Fix ObjectDisposedException when MongoQueue is disposed more than once (#259) by @chA0s-Chris
 - Fix published outbox messages staying pending when the processor stops (#178) by @chA0s-Chris
 
-### 📚 Documentation
+#### 📚 Documentation
 
 - Correct and complete the Core, Outbox, GridFS, queue and migration documentation (#354) by @chA0s-Chris
 - Add a dedicated Tamper Evidence guide and complete the Event Store reference (#353) by @chA0s-Chris
@@ -71,7 +113,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 - Correct the 0.x migration guide and document event evolution, collection names and a production checklist (#306) by @chA0s-Chris
 - Complete the 1.0 reference documentation and add a testing guide (#233) by @chA0s-Chris
 - Add 1.0 upgrade guide, compatibility policy and requirements (#232) by @chA0s-Chris
-
 
 ## v0.9.0 (2026-09-06)
 
