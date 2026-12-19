@@ -10,8 +10,7 @@ Include the affected package and version, steps to reproduce the problem, and wh
 
 | Version | Supported |
 | --- | --- |
-| Latest 1.x minor release, once 1.0 is released | Yes |
-| Latest prerelease, until 1.0 is released | Yes |
+| Latest 1.x minor release | Yes |
 | Anything older | No |
 
 Fixes ship in a new release and are not backported to older versions.
