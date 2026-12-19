@@ -14,6 +14,7 @@
     <!-- Projects append their own tags. -->
     <PackageTags>MongoDB</PackageTags>
     <EnablePackageValidation>true</EnablePackageValidation>
+    <PackageValidationBaselineVersion>1.0.0</PackageValidationBaselineVersion>
     <!-- Undeclared public API (RS0016) and declared API that no longer exists (RS0017) fail every
          build, not only Release builds. -->
     <WarningsAsErrors>$(WarningsAsErrors);RS0016;RS0017</WarningsAsErrors>

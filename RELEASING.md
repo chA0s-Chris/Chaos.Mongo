@@ -35,11 +35,9 @@ before that and the commit needs a fix, merge the fix and dispatch the version a
 
 ## Update the package validation baseline
 
-With `PackageValidationBaselineVersion` set in `src/Directory.Build.props`, package validation compares each package
-with that version. The property is not set before 1.0.0;
-[#307](https://github.com/chA0s-Chris/Chaos.Mongo/issues/307) adds it. After every stable release is published to
-nuget.org, set it to that version, so the next release is checked against it. Package validation downloads the baseline
-package, so the version must be on nuget.org first.
+After each stable release, wait until all packages are available on nuget.org. Set
+`PackageValidationBaselineVersion` in `src/Directory.Build.props` to the published version and run
+`bash build.sh PackCheck` to verify that each package is compatible with its new baseline.
 
 Package validation then fails `Pack` and `PackCheck` on any breaking change against the baseline. When a new major
 version breaks API on purpose, record those breaks in the project's `CompatibilitySuppressions.xml`, which
@@ -47,14 +45,3 @@ version breaks API on purpose, record those breaks in the project's `Compatibili
 file can also record an assembly version lower than the baseline's, and `Pack` then fails on that unnecessary entry.
 When the baseline moves to that major version, delete the file or generate it again, because its entries no longer
 apply.
-
-## Release 1.0
-
-1. Fix what the published `v1.0.0-rc.3` turns up. New or removed API goes into `PublicAPI.Unshipped.txt` as usual.
-2. Fold the public API before `1.0.0`; see [Ship the public API](#ship-the-public-api).
-   `src/Chaos.Mongo.GridFS/PublicAPI.Unshipped.txt` still holds the whole GridFS API, so the fold is required even if
-   no other package gains entries.
-3. Release `1.0.0`. When it ships, update the supported-versions table in `SECURITY.md`: remove the prerelease row
-   and the "once 1.0 is released" qualifier of the 1.x row, so that the 1.x row replaces it.
-4. Set `PackageValidationBaselineVersion` to `1.0.0`, tracked in
-   [#307](https://github.com/chA0s-Chris/Chaos.Mongo/issues/307).
