@@ -67,7 +67,8 @@ internal sealed class LedgerStoreContext : IAsyncDisposable
                                                              Boolean anchorCandidates = false,
                                                              String? applicationName = null,
                                                              Action<MongoBuilder>? configureMongo = null,
-                                                             Boolean personalData = false)
+                                                             Boolean personalData = false,
+                                                             Boolean runConfigurators = true)
     {
         if (bulkWrite && !MongoDbTestImages.SupportsBulkWriteOptimization)
         {
@@ -128,7 +129,7 @@ internal sealed class LedgerStoreContext : IAsyncDisposable
         var serviceProvider = mongoBuilder.Services.BuildServiceProvider();
 
         var context = new LedgerStoreContext(serviceProvider);
-        foreach (var configurator in serviceProvider.GetServices<IMongoConfigurator>())
+        foreach (var configurator in runConfigurators ? serviceProvider.GetServices<IMongoConfigurator>() : [])
         {
             await configurator.ConfigureAsync(context.MongoHelper);
         }

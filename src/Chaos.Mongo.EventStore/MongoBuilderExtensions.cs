@@ -5,6 +5,7 @@ namespace Chaos.Mongo.EventStore;
 using Chaos.Mongo.Configuration;
 using Chaos.Mongo.EventStore.Integrity;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Logging;
 using Microsoft.Extensions.Logging.Abstractions;
 
@@ -95,6 +96,9 @@ public static class MongoBuilderExtensions
 
         // Register IEventStore<TAggregate>
         builder.Services.AddScoped<IEventStore<TAggregate>, MongoEventStore<TAggregate>>();
+
+        // Register IMultiEventStreamAppender once for all event stores
+        builder.Services.TryAddScoped<IMultiEventStreamAppender, MultiEventStreamAppender>();
 
         // Register IAggregateRepository<TAggregate>
         builder.Services.AddScoped<IAggregateRepository<TAggregate>, MongoAggregateRepository<TAggregate>>();

@@ -2,6 +2,7 @@
 // This file is licensed under the MIT license. See LICENSE in the project root for more information.
 namespace Chaos.Mongo.EventStore;
 
+using Chaos.Mongo.EventStore.Errors;
 using Chaos.Mongo.EventStore.Integrity;
 
 /// <summary>
@@ -59,6 +60,10 @@ public abstract class Event<TAggregate> where TAggregate : class, IAggregate, ne
     /// <summary>
     /// Applies this event's changes to the given aggregate instance.
     /// </summary>
+    /// <remarks>
+    /// Throw a <see cref="MongoEventValidationException"/> when the aggregate's state does not permit the event. Create a
+    /// new instance each time, because the event store records the affected stream on it.
+    /// </remarks>
     /// <param name="aggregate">The aggregate to modify.</param>
     public abstract void Execute(TAggregate aggregate);
 }

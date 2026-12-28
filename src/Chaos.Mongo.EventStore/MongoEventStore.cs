@@ -44,11 +44,15 @@ internal sealed class MongoEventStore<TAggregate> : IEventStore<TAggregate>
         Func<IClientSessionHandle, TAggregate, IMongoHelper, CancellationToken, Task>? onBeforeCommit = null,
         CancellationToken cancellationToken = default)
     {
-        ArgumentNullException.ThrowIfNull(events);
+        if (events is null)
+        {
+            throw new ArgumentNullException(nameof(events), $"The events for aggregate type '{typeof(TAggregate)}' must not be null.");
+        }
+
         var eventList = events.ToList();
 
         if (eventList.Count == 0)
-            throw new ArgumentException("At least one event is required.", nameof(events));
+            throw new ArgumentException($"At least one event is required for aggregate type '{typeof(TAggregate)}'.", nameof(events));
 
         // Callers without nullable annotations can still supply null. The engine validates the events, so reading the ID must not throw first.
         IReadOnlyList<Event<TAggregate>?> uncheckedEvents = eventList;

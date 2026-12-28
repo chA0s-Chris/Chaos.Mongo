@@ -14,9 +14,30 @@ using MongoDB.Driver;
 internal abstract class EventStreamAppend
 {
     /// <summary>
+    /// Gets or sets a callback invoked between reading the stream head and reading the read model, which
+    /// lets tests commit a competing event deterministically at that point.
+    /// </summary>
+    public Func<CancellationToken, Task>? AfterStreamHeadRead { get; set; }
+
+    /// <summary>
+    /// Gets the aggregate with the events of the current attempt applied.
+    /// </summary>
+    public abstract IAggregate Aggregate { get; }
+
+    /// <summary>
     /// Gets the identifier of the aggregate the stream belongs to.
     /// </summary>
     public abstract Guid AggregateId { get; }
+
+    /// <summary>
+    /// Gets the type of the aggregate the stream belongs to.
+    /// </summary>
+    public abstract Type AggregateType { get; }
+
+    /// <summary>
+    /// Gets or sets the name of the caller's parameter that supplied the events, for argument exceptions.
+    /// </summary>
+    public String EventsParameterName { get; set; } = "events";
 
     /// <summary>
     /// Gets how often the store allows an append to be retried after a conflict.

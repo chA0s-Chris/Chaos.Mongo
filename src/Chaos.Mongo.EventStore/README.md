@@ -74,6 +74,9 @@ var order = await eventStore.AppendEventsAsync(
 ]);
 ```
 
+To change several aggregates atomically, also across event stores, append through `IMultiEventStreamAppender`; see
+[Appending to Several Streams](https://github.com/chA0s-Chris/Chaos.Mongo/blob/main/docs/event-store.md#appending-to-several-streams).
+
 ## Package relationships
 
 This package references [`Chaos.Mongo`](https://www.nuget.org/packages/Chaos.Mongo), which supplies the connection, dependency-injection, transaction, and configuration infrastructure. [`Chaos.Mongo.Outbox`](https://www.nuget.org/packages/Chaos.Mongo.Outbox) is optional and can be combined with event-store transactional callbacks when event changes must publish external messages reliably.

@@ -68,6 +68,14 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     ///     <para>
     ///     Changes made to the returned object after the append affect only that in-memory object.
     ///     </para>
+    ///     <para>
+    ///     A <see cref="MongoEventStoreException"/> caused by the stream names it in
+    ///     <see cref="MongoEventStoreException.AggregateType"/> and <see cref="MongoEventStoreException.AggregateId"/>.
+    ///     A <see cref="MongoConcurrencyIndexMissingException"/> names only the type. Exceptions from
+    ///     <paramref name="onBeforeCommit"/> propagate unchanged.
+    ///     To append to several streams in one transaction, use <see cref="IMultiEventStreamAppender"/>. A nested append
+    ///     in <paramref name="onBeforeCommit"/> opens its own transaction and is not atomic with this one.
+    ///     </para>
     /// </remarks>
     /// <param name="events">
     /// The events to append. Must all target the same aggregate, with either unset or sequential versions.
@@ -90,7 +98,7 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     /// </returns>
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="events"/> is <c>null</c>.</exception>
     /// <exception cref="ArgumentException">
-    /// Thrown when <paramref name="events"/> is empty, contains events for different aggregates,
+    /// Thrown when <paramref name="events"/> is empty, contains <c>null</c>, contains events for different aggregates,
     /// mixes unset and explicit versions, starts at a version below one, leaves a gap above the stream's
     /// highest version, or continues with non-sequential versions. Also thrown for a
     /// <see cref="Integrity.PersonalDataErased{TAggregate}"/> event, which only the personal data eraser appends,
