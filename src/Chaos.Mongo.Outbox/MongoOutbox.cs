@@ -3,6 +3,7 @@
 namespace Chaos.Mongo.Outbox;
 
 using MongoDB.Bson;
+using MongoDB.Bson.IO;
 using MongoDB.Bson.Serialization;
 using MongoDB.Driver;
 
@@ -12,6 +13,11 @@ using MongoDB.Driver;
 /// </summary>
 internal sealed class MongoOutbox : IOutbox
 {
+    /// <summary>
+    /// The maximum size of a document in MongoDB. The driver checks it only while it encodes a write command.
+    /// </summary>
+    private const Int32 MaxDocumentSize = 16 * 1024 * 1024;
+
     private readonly IMongoHelper _mongoHelper;
     private readonly OutboxOptions _options;
     private readonly TimeProvider _timeProvider;
@@ -32,19 +38,46 @@ internal sealed class MongoOutbox : IOutbox
         _timeProvider = timeProvider;
     }
 
-    private static OutboxMessage CreateMessage<TPayload>(TPayload payload, String discriminator, String? correlationId, DateTime createdUtc)
-        where TPayload : class
-    {
-        var payloadType = typeof(TPayload);
-
-        return new OutboxMessage
+    private static OutboxMessage CreateMessage(BsonDocument payload, String discriminator, String? correlationId, DateTime createdUtc)
+        => new()
         {
             Type = discriminator,
-            Payload = payload.ToBsonDocument(payloadType, BsonSerializer.LookupSerializer(payloadType)),
+            Payload = payload,
             CreatedUtc = createdUtc,
             CorrelationId = correlationId,
             State = OutboxMessageState.Pending
         };
+
+    private static BsonDocument SerializePayload<TPayload>(TPayload payload)
+        where TPayload : class
+    {
+        var payloadType = typeof(TPayload);
+        return payload.ToBsonDocument(payloadType, BsonSerializer.LookupSerializer(payloadType));
+    }
+
+    /// <summary>
+    /// Encodes the messages like the driver does for the insert and throws if that fails for one of them.
+    /// </summary>
+    /// <remarks>
+    /// The driver splits a large insert into several commands and encodes each one just before it is sent. Without this
+    /// check, a message that cannot be encoded, for example because of its size or an invalid string, could fail after
+    /// earlier commands have already inserted messages into a transaction that the caller can still commit.
+    /// </remarks>
+    private static void ThrowIfNotEncodable(IMongoCollection<OutboxMessage> collection, IEnumerable<OutboxMessage> messages)
+    {
+        var writerSettings = new BsonBinaryWriterSettings
+        {
+            MaxDocumentSize = MaxDocumentSize
+        };
+        if (collection.Settings.WriteEncoding is { } writeEncoding)
+        {
+            writerSettings.Encoding = writeEncoding;
+        }
+
+        foreach (var message in messages)
+        {
+            _ = message.ToBson(collection.DocumentSerializer, writerSettings);
+        }
     }
 
     private static void ThrowIfNotInTransaction(IClientSessionHandle session)
@@ -86,7 +119,8 @@ internal sealed class MongoOutbox : IOutbox
         ThrowIfNotInTransaction(session);
 
         var discriminator = GetDiscriminator<TPayload>();
-        var message = CreateMessage(payload, discriminator, correlationId, _timeProvider.GetUtcNow().UtcDateTime);
+        var bsonPayload = SerializePayload(payload);
+        var message = CreateMessage(bsonPayload, discriminator, correlationId, _timeProvider.GetUtcNow().UtcDateTime);
 
         await GetCollection().InsertOneAsync(session, message, cancellationToken: cancellationToken);
     }
@@ -110,9 +144,13 @@ internal sealed class MongoOutbox : IOutbox
         if (validatedPayloads.Count == 0)
             return;
 
+        var bsonPayloads = validatedPayloads.Select(SerializePayload).ToList();
         var createdUtc = _timeProvider.GetUtcNow().UtcDateTime;
-        var messages = validatedPayloads.Select(payload => CreateMessage(payload, discriminator, correlationId, createdUtc)).ToList();
+        var messages = bsonPayloads.Select(payload => CreateMessage(payload, discriminator, correlationId, createdUtc)).ToList();
 
-        await GetCollection().InsertManyAsync(session, messages, cancellationToken: cancellationToken);
+        var collection = GetCollection();
+        ThrowIfNotEncodable(collection, messages);
+
+        await collection.InsertManyAsync(session, messages, cancellationToken: cancellationToken);
     }
 }

@@ -9,6 +9,7 @@ using Microsoft.Extensions.Time.Testing;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using NUnit.Framework;
+using System.Text;
 
 /// <summary>
 /// Tests <see cref="IOutbox.AddMessagesAsync{TPayload}"/> of the built-in outboxes. The fixture runs once for the default
@@ -38,28 +39,15 @@ public class OutboxAddMessagesIntegrationTests
     [SetUp]
     public async Task Setup()
     {
-        var connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
         _recorder = new CommandRecorder();
         _timeProvider = new FakeTimeProvider(Now)
         {
             AutoAdvanceAmount = TimeSpan.FromSeconds(1)
         };
 
-        var services = new ServiceCollection();
-        services.AddLogging();
-        services.AddSingleton<TimeProvider>(_timeProvider);
-        var builder = services.AddMongo(connectionString, TestDatabases.NewName("OutboxAddMessages"), options =>
-        {
-            options.RunConfiguratorsOnStartup = false;
-            options.ConfigureClientSettings = _recorder.Attach;
-        });
-        _ = _useTypedOutbox ? builder.WithOutbox<Destination>(ConfigureOutbox) : builder.WithOutbox(ConfigureOutbox);
-
-        _serviceProvider = services.BuildServiceProvider();
+        _serviceProvider = await CreateServiceProviderAsync(_recorder.Attach);
         _mongoHelper = _serviceProvider.GetRequiredService<IMongoHelper>();
-        _outbox = _useTypedOutbox
-            ? _serviceProvider.GetRequiredService<IOutbox<Destination>>()
-            : _serviceProvider.GetRequiredService<IOutbox>();
+        _outbox = GetOutbox(_serviceProvider);
         _session = await _mongoHelper.Client.StartSessionAsync();
     }
 
@@ -68,6 +56,17 @@ public class OutboxAddMessagesIntegrationTests
     {
         _session.Dispose();
         await _serviceProvider.DisposeAsync();
+    }
+
+    [Test]
+    public async Task AddMessageAsync_PayloadFailsToSerialize_ThrowsWithoutReadingTheClock()
+    {
+        _session.StartTransaction();
+
+        var act = () => _outbox.AddMessageAsync(_session, new UnreadablePayload(isUnreadable: true));
+
+        await act.Should().ThrowAsync<BsonSerializationException>();
+        _timeProvider.GetUtcNow().Should().Be(Now);
     }
 
     [Test]
@@ -146,6 +145,29 @@ public class OutboxAddMessagesIntegrationTests
     }
 
     [Test]
+    public async Task AddMessagesAsync_LenientWriteEncodingOfClient_StoresPayloadWithInvalidString()
+    {
+        var lenientEncoding = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false, throwOnInvalidBytes: false);
+        await using var serviceProvider = await CreateServiceProviderAsync(settings => settings.WriteEncoding = lenientEncoding);
+        var mongoHelper = serviceProvider.GetRequiredService<IMongoHelper>();
+        using var session = await mongoHelper.Client.StartSessionAsync();
+        session.StartTransaction();
+
+        await GetOutbox(serviceProvider).AddMessagesAsync(session, [
+            new BinaryPayload
+            {
+                Name = "\uD800"
+            }
+        ]);
+
+        await session.CommitTransactionAsync();
+        var document = await mongoHelper.Database.GetCollection<BsonDocument>(CollectionName)
+                                        .Find(FilterDefinition<BsonDocument>.Empty)
+                                        .SingleAsync();
+        document["Payload"]["Name"].AsString.Should().Be("\uFFFD");
+    }
+
+    [Test]
     public async Task AddMessagesAsync_NullPayloadAfterValidOne_ThrowsWithoutInsert()
     {
         _session.StartTransaction();
@@ -173,6 +195,37 @@ public class OutboxAddMessagesIntegrationTests
         var act = () => _outbox.AddMessagesAsync(null!, CreatePayloads(2));
 
         await act.Should().ThrowAsync<ArgumentNullException>().WithParameterName("session");
+        GetInserts().Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task AddMessagesAsync_PayloadCannotBeEncodedInSecondCommand_ThrowsWithoutInsert()
+    {
+        // An unpaired surrogate fits into a BsonDocument, but cannot be encoded as UTF-8.
+        var payloads = CreatePayloadsFillingOneCommand().Append(new BinaryPayload
+        {
+            Name = "\uD800"
+        });
+        _session.StartTransaction();
+
+        var act = () => _outbox.AddMessagesAsync(_session, payloads);
+
+        await act.Should().ThrowAsync<BsonSerializationException>();
+        GetInserts().Should().BeEmpty();
+    }
+
+    [Test]
+    public async Task AddMessagesAsync_PayloadExceedsDocumentSizeInSecondCommand_ThrowsWithoutInsert()
+    {
+        var payloads = CreatePayloadsFillingOneCommand().Append(new BinaryPayload
+        {
+            Data = new Byte[17 * 1024 * 1024]
+        });
+        _session.StartTransaction();
+
+        var act = () => _outbox.AddMessagesAsync(_session, payloads);
+
+        await act.Should().ThrowAsync<BsonSerializationException>();
         GetInserts().Should().BeEmpty();
     }
 
@@ -282,7 +335,8 @@ public class OutboxAddMessagesIntegrationTests
         => builder.WithCollectionName(CollectionName)
                   .WithPublisher<TestOutboxPublisher>(ServiceLifetime.Singleton)
                   .WithMessage<TestPayload>("TestPayload")
-                  .WithMessage<UnreadablePayload>("UnreadablePayload");
+                  .WithMessage<UnreadablePayload>("UnreadablePayload")
+                  .WithMessage<BinaryPayload>("BinaryPayload");
 
     private static TestPayload[] CreatePayloads(Int32 count)
         => Enumerable.Range(1, count)
@@ -293,7 +347,38 @@ public class OutboxAddMessagesIntegrationTests
                      })
                      .ToArray();
 
+    /// <summary>
+    /// Creates payloads that together exceed the 48 MB of one write command, so that the driver sends a payload following
+    /// them in a second command.
+    /// </summary>
+    private static IEnumerable<BinaryPayload> CreatePayloadsFillingOneCommand()
+        => Enumerable.Repeat(new BinaryPayload
+        {
+            Data = new Byte[15 * 1024 * 1024]
+        }, 4);
+
+    private async Task<ServiceProvider> CreateServiceProviderAsync(Action<MongoClientSettings> configureClientSettings)
+    {
+        var connectionString = await MongoDbTestContainer.GetConnectionStringAsync();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddSingleton<TimeProvider>(_timeProvider);
+        var builder = services.AddMongo(connectionString, TestDatabases.NewName("OutboxAddMessages"), options =>
+        {
+            options.RunConfiguratorsOnStartup = false;
+            options.ConfigureClientSettings = configureClientSettings;
+        });
+        _ = _useTypedOutbox ? builder.WithOutbox<Destination>(ConfigureOutbox) : builder.WithOutbox(ConfigureOutbox);
+
+        return services.BuildServiceProvider();
+    }
+
     private IReadOnlyList<RecordedCommand> GetInserts() => _recorder.For("insert", CollectionName);
+
+    private IOutbox GetOutbox(IServiceProvider serviceProvider)
+        => _useTypedOutbox
+            ? serviceProvider.GetRequiredService<IOutbox<Destination>>()
+            : serviceProvider.GetRequiredService<IOutbox>();
 
     /// <summary>
     /// Reads the committed messages in the order of their IDs.
@@ -305,6 +390,13 @@ public class OutboxAddMessagesIntegrationTests
                        .ToListAsync();
 
     private abstract class Destination;
+
+    public sealed class BinaryPayload
+    {
+        public Byte[] Data { get; set; } = [];
+
+        public String Name { get; set; } = String.Empty;
+    }
 
     /// <summary>
     /// A payload whose serialization fails on demand.

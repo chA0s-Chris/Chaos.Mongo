@@ -368,7 +368,7 @@ Resolve `IOutbox<NotificationsOutbox>` and `IOutbox<AuditOutbox>` through constr
 provider. Each destination owns its collection, message registry, publisher, processor, batch size, polling
 interval, lock lease time, processing filter, retry policy, and retention indexes. Sharing a payload type is
 supported; its discriminator can differ between destinations without changing the stored payload format.
-`AddMessageAsync` checks the payload type against the destination's own registry.
+`AddMessageAsync` and `AddMessagesAsync` check the payload type against the destination's own registry.
 
 The default outbox registered with `WithOutbox(...)` can coexist with typed registrations. Registering the same
 marker twice, or the default outbox twice, fails, even across different `MongoBuilder` instances sharing one
@@ -583,8 +583,9 @@ await _outbox.AddMessagesAsync(
   per correlation ID or use `AddMessageAsync`.
 - An empty collection is accepted and inserts nothing. The transaction and the registration of the payload type are
   still checked.
-- The payloads are enumerated at most once. All of them are serialized before the insert, so a payload that is null or
-  cannot be serialized throws before anything is inserted.
+- The payloads are enumerated at most once. All of them are serialized and encoded before the insert, so a payload that
+  is null or cannot be serialized, or whose message exceeds MongoDB's document size limit of 16 MiB, throws before
+  anything is inserted.
 - The outbox passes all messages to the driver in one operation. The driver splits it only when it exceeds the server's
   limits for a write command, and your transaction keeps it atomic in that case too.
 
