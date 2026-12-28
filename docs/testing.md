@@ -225,6 +225,57 @@ sealed class RecordingOrderEventStore : IEventStore<OrderAggregate>
 }
 ```
 
+A double of `IMultiEventStreamAppender` works the same way. It can read the submitted streams from the batch, and it
+creates its result with the public constructor of `MultiEventStreamAppendResult`:
+
+```csharp
+using Chaos.Mongo;
+using Chaos.Mongo.EventStore;
+using MongoDB.Driver;
+
+sealed class RecordingAppender : IMultiEventStreamAppender
+{
+    public List<MultiEventStreamAppendBatch> Batches { get; } = [];
+
+    public Exception? Failure { get; set; }
+
+    public MultiEventStreamAppendResult Result { get; set; } = new([]);
+
+    public Task<MultiEventStreamAppendResult> AppendAsync(
+        MultiEventStreamAppendBatch batch,
+        Func<IClientSessionHandle, MultiEventStreamAppendResult, IMongoHelper, CancellationToken, Task>? onBeforeCommit = null,
+        CancellationToken cancellationToken = default)
+    {
+        Batches.Add(batch);
+        return Failure is null
+            ? Task.FromResult(Result)
+            : Task.FromException<MultiEventStreamAppendResult>(Failure);
+    }
+}
+```
+
+The constructor identifies each aggregate by its runtime type. Pass instances of exactly the type that your code
+requests, such as `new OrderAggregate { Id = orderId }`. `Get<OrderAggregate>(orderId)` does not find an instance of a
+subclass, such as a hand-written fake or a generated mock, and throws `KeyNotFoundException`.
+
+Each entry exposes `AggregateType`, `AggregateId` and `ExpectedRevision`. Filter by the typed entry to read the events.
+To test error handling, let the double throw an event store exception that names a stream:
+
+```csharp
+using Chaos.Mongo.EventStore.Errors;
+
+var orderEntry = appender.Batches.Single().Entries
+                         .OfType<MultiEventStreamAppendEntry<OrderAggregate>>()
+                         .Single();
+// Assert orderEntry.Events and orderEntry.ExpectedRevision.
+
+appender.Failure = new MongoConcurrencyException("conflict")
+{
+    AggregateType = typeof(OrderAggregate),
+    AggregateId = orderId
+};
+```
+
 A repository double must also provide `Collection`; like other unused members, it can throw:
 
 ```csharp

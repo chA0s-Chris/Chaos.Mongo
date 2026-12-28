@@ -28,4 +28,11 @@
     <PackageReference Include="SemanticVersioning" />
   </ItemGroup>
 
+  <!-- Not used by the build itself. Fallout.Common brings in YamlDotNet 16.3.0, which GHSA-r5w3-c3gf-w53h
+       affects (< 18.1.2), and Fallout 11.0.18 still does. Remove this reference once Fallout depends on a
+       patched version. -->
+  <ItemGroup>
+    <PackageReference Include="YamlDotNet" />
+  </ItemGroup>
+
 </Project>

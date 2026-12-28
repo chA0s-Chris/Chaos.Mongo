@@ -36,7 +36,8 @@ public abstract class ObservationalEvent<TAggregate> : Event<TAggregate>
     /// </summary>
     /// <param name="aggregate">The observed aggregate.</param>
     /// <exception cref="MongoEventValidationException">
-    /// Thrown by implementations when the aggregate's state does not permit the event.
+    /// Thrown by implementations when the aggregate's state does not permit the event. Create a new instance each
+    /// time, because the event store records the affected stream on it.
     /// </exception>
     protected virtual void Validate(TAggregate aggregate) { }
 }
