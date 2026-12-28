@@ -3,6 +3,7 @@
 namespace Chaos.Mongo.Queues;
 
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 
 /// <summary>
 /// Provides a fluent builder for configuring and registering MongoDB queues.
@@ -315,6 +316,14 @@ public sealed class MongoQueueBuilder<TPayload>
 
         _services.AddSingleton<IMongoQueue>(serviceProvider =>
                                                 serviceProvider.GetRequiredService<IMongoQueue<TPayload>>());
+
+        // The queue resolves its collection name itself, so take the final definition from it.
+        _services.AddSingleton<IMongoQueueDeadLetters<TPayload>>(serviceProvider => new MongoQueueDeadLetters<TPayload>(
+                                                                     serviceProvider.GetRequiredService<IMongoHelper>(),
+                                                                     serviceProvider.GetRequiredService<IMongoQueue<TPayload>>().QueueDefinition,
+                                                                     serviceProvider.GetRequiredService<ILogger<MongoQueueDeadLetters<TPayload>>>()));
+        _services.AddSingleton<IMongoQueueDeadLetters>(serviceProvider =>
+                                                           serviceProvider.GetRequiredService<IMongoQueueDeadLetters<TPayload>>());
 
         _isRegistered = true;
     }

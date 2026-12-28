@@ -41,7 +41,7 @@ public class TypedOutboxLifecycleTests
 
         await initialize.WaitAsync(TimeSpan.FromSeconds(5));
         await host.Services.GetRequiredService<IOutboxConfiguratorRunner>().RunConfiguratorsAsync();
-        capture.Collections.Values.Should().OnlyContain(c => c.IndexCalls == 3);
+        capture.Collections.Values.Should().OnlyContain(c => c.IndexCalls == LifecycleCollection.InitializationCalls);
     }
 
     [Test]
@@ -72,7 +72,7 @@ public class TypedOutboxLifecycleTests
         }
 
         await Task.WhenAll(first, second).WaitAsync(TimeSpan.FromSeconds(5));
-        capture.Collections.Values.Should().OnlyContain(c => c.IndexCalls == 3 && c.Polls == 0);
+        capture.Collections.Values.Should().OnlyContain(c => c.IndexCalls == LifecycleCollection.InitializationCalls && c.Polls == 0);
     }
 
     [Test]
@@ -176,7 +176,7 @@ public class TypedOutboxLifecycleTests
                          "Outbox"
                      })
             {
-                capture.Collections[name].IndexCalls.Should().Be(3);
+                capture.Collections[name].IndexCalls.Should().Be(LifecycleCollection.InitializationCalls);
                 capture.Collections[name].Polls.Should().Be(1);
                 capture.Collections[name].PolledBeforeInitialization.Should().BeFalse();
                 capture.Collections[name].BatchSize.Should().Be(name == "First" ? 1 : 3);
@@ -192,11 +192,11 @@ public class TypedOutboxLifecycleTests
 
             capture.Collections.TryGetValue("Manual", out var manual);
             (manual?.Polls ?? 0).Should().Be(0);
-            (manual?.IndexCalls ?? 0).Should().Be(generalStartup ? 3 : 0);
+            (manual?.IndexCalls ?? 0).Should().Be(generalStartup ? LifecycleCollection.InitializationCalls : 0);
 
             await host.Services.GetRequiredService<IOutboxConfiguratorRunner>().RunConfiguratorsAsync();
             await host.Services.GetRequiredService<IMongoConfiguratorRunner>().RunConfiguratorsAsync();
-            capture.Collections.Values.Should().OnlyContain(c => c.IndexCalls == 3);
+            capture.Collections.Values.Should().OnlyContain(c => c.IndexCalls == LifecycleCollection.InitializationCalls);
         }
         finally
         {
@@ -240,7 +240,7 @@ public class TypedOutboxLifecycleTests
         await service.StartingAsync(CancellationToken.None);
         await service.StartedAsync(CancellationToken.None);
         await service.StoppingAsync(CancellationToken.None);
-        capture.Collections["First"].IndexCalls.Should().Be(4);
+        capture.Collections["First"].IndexCalls.Should().Be(1 + LifecycleCollection.InitializationCalls);
         capture.Collections["First"].Polls.Should().Be(1);
     }
 
@@ -306,6 +306,12 @@ internal class LifecycleDatabase : DispatchProxy
 
 internal class LifecycleCollection : DispatchProxy
 {
+    /// <summary>
+    /// The index operations of one configurator run without a retention period: it creates the polling index and the index of
+    /// failed messages, and drops both TTL indexes.
+    /// </summary>
+    public const Int32 InitializationCalls = 4;
+
     private readonly IMongoIndexManager<OutboxMessage> _indexes;
     private Int32 _indexCalls;
     private Int32 _polls;
@@ -344,7 +350,7 @@ internal class LifecycleCollection : DispatchProxy
                 BatchSize = options.Limit;
                 if (Interlocked.Increment(ref _polls) == 2)
                     SecondPoll.TrySetResult();
-                PolledBeforeInitialization |= IndexCalls < 3;
+                PolledBeforeInitialization |= IndexCalls < InitializationCalls;
                 return Task.FromResult<IAsyncCursor<OutboxMessage>>(new EmptyOutboxCursor());
             default: throw new NotSupportedException(targetMethod?.Name);
         }

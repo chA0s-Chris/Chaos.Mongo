@@ -5,11 +5,11 @@ Guidance for testing application code that depends on Chaos.Mongo.
 ## Unit Tests: Mocking the Public Interfaces
 
 Chaos.Mongo's core services are plain interfaces — `IMongoHelper`, `IMongoMigrationRunner`,
-`IMongoConfiguratorRunner`, `IMongoQueue<TPayload>`, `IEventStore<TAggregate>` (`Chaos.Mongo.EventStore`), `IOutbox`
-(`Chaos.Mongo.Outbox`), `IGridFSBucket<TMetadata>` (`Chaos.Mongo.GridFS`), and similar — so unit tests that only
-exercise in-memory logic can depend on a hand-crafted test double instead of a real database. Implement only the
-members your code under test uses; throw `NotImplementedException` from the rest so an unexpected call fails loudly
-instead of returning a misleading default:
+`IMongoConfiguratorRunner`, `IMongoQueue<TPayload>`, `IMongoQueueDeadLetters<TPayload>`, `IEventStore<TAggregate>`
+(`Chaos.Mongo.EventStore`), `IOutbox` and `IOutboxFailedMessages` (`Chaos.Mongo.Outbox`), `IGridFSBucket<TMetadata>`
+(`Chaos.Mongo.GridFS`), and similar — so unit tests that only exercise in-memory logic can depend on a hand-crafted test
+double instead of a real database. Implement only the members your code under test uses; throw `NotImplementedException`
+from the rest so an unexpected call fails loudly instead of returning a misleading default:
 
 ```csharp
 using Chaos.Mongo;
@@ -134,6 +134,45 @@ var indexes = await users.Indexes.ListAsync();
 Pass a real `IMongoHelper` from an [integration test](#integration-tests-a-real-database) when the migration's
 effect, such as an index, can only be observed on a real database; pass a hand-crafted
 [fake](#unit-tests-mocking-the-public-interfaces) when the migration's logic can be verified without one.
+
+## Testing Dead-Letter Code
+
+Code that manages [dead-lettered queue items](queues.md#dead-lettered-items) depends on `IMongoQueueDeadLetters<TPayload>`,
+which a hand-crafted double can implement. The library sets the state of a queue item, so create the items the double
+returns with `MongoQueueItem.CreateTerminal`:
+
+```csharp
+using Chaos.Mongo.Queues;
+
+var item = MongoQueueItem.CreateTerminal(
+    new EmailMessage { To = "ada@example.org" },
+    attemptCount: 3,
+    error: "The SMTP server did not respond");
+```
+
+Only the payload is required. The identifier, the creation time, the attempt count, the failure message and the closing
+time are optional; they default to a generated identifier, the current UTC time, `1`, no message, and the current UTC time.
+The item is terminal and holds no lock, like one that `ListAsync` or `GetAsync` returns.
+
+Code that manages the [failed messages](transactional-outbox.md#failed-messages) of an outbox depends on
+`IOutboxFailedMessages` or `IOutboxFailedMessages<TOutbox>`. Create the messages its double returns with
+`OutboxMessage.CreateFailed`:
+
+```csharp
+using Chaos.Mongo.Outbox;
+using MongoDB.Bson;
+
+var payload = new OrderPlacedMessage { OrderId = "A-1001" };
+var message = OutboxMessage.CreateFailed(
+    "OrderPlaced",
+    payload.ToBsonDocument(),
+    attemptCount: 5,
+    error: "The broker did not respond");
+```
+
+Only the message type discriminator and the payload are required. The other arguments are those of `OutboxMessage.Create`,
+with the same defaults, plus the failure message and the failure time, which default to no message and the current UTC time.
+The message is `Failed` and holds no lock.
 
 ## Testing an Outbox Publisher
 

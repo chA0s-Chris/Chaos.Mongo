@@ -48,6 +48,15 @@ public class OutboxIndexContractIntegrationTests
         pollingIndex["partialFilterExpression"].AsBsonDocument.Should().BeEquivalentTo(
             new BsonDocument(nameof(OutboxMessage.State), (Int32)OutboxMessageState.Pending));
 
+        var failedIndex = indexes.Single(x => x["name"] == "IX_Outbox_Failed");
+        failedIndex["key"].Should().Be(new BsonDocument
+        {
+            { nameof(OutboxMessage.State), 1 },
+            { "_id", 1 }
+        });
+        failedIndex["partialFilterExpression"].AsBsonDocument.Should().BeEquivalentTo(
+            new BsonDocument(nameof(OutboxMessage.State), (Int32)OutboxMessageState.Failed));
+
         var processedTtlIndex = indexes.Single(x => x["name"] == "IX_Outbox_ProcessedUtc_TTL");
         processedTtlIndex["key"].AsBsonDocument.Should().BeEquivalentTo(new BsonDocument(nameof(OutboxMessage.ProcessedUtc), 1));
         processedTtlIndex["expireAfterSeconds"].ToDouble().Should().Be(retentionPeriod.TotalSeconds);

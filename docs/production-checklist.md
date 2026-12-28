@@ -27,7 +27,7 @@ sections instead of repeating them.
 
 | Collection | Index | Created |
 |---|---|---|
-| Every queue's collection | `IX_Queue_Processing`, which serves acquisition; `IX_Queue_ClosedUtc_TTL` while a retention period is configured | By the queue's subscription when it starts, through `WithAutoStartSubscription()` or `IMongoQueue<TPayload>.StartSubscriptionAsync` |
+| Every queue's collection | `IX_Queue_Processing`, which serves acquisition and the listing of dead-lettered items; `IX_Queue_ClosedUtc_TTL` while a retention period is configured | By the queue's subscription when it starts, through `WithAutoStartSubscription()` or `IMongoQueue<TPayload>.StartSubscriptionAsync` |
 | Your mapped collections | Whatever your migrations and configurators create | By your migrations and configurators |
 
 Grant each queue worker `createIndex` and `listIndexes` on its queue collection even when the indexes already
@@ -39,7 +39,7 @@ index when immediate deletion is configured.
 | Data | Kept | Configure with |
 |---|---|---|
 | Successfully processed queue items | One hour (`MongoDefaults.QueueRetentionPeriod`), then removed by the TTL index on `ClosedUtc` | `MongoQueueBuilder<TPayload>.WithRetentionPeriod(...)`, or `WithImmediateDelete()` to delete them right away |
-| Terminal queue items (attempts exhausted) | Indefinitely, for inspection and dead-letter handling | Inspect and remove them yourself |
+| Terminal queue items (attempts exhausted), including the message of their last failure | Indefinitely, for inspection and dead-letter handling | Requeue or delete them with [`IMongoQueueDeadLetters<TPayload>`](queues.md#dead-lettered-items) |
 | Migration history (`_migrations`) | Indefinitely; it records which migrations ran | — |
 
 **Metrics:** the meter `MongoQueueMetrics.MeterName` (`Chaos.Mongo.Queues`); see [Diagnostics](queues.md#diagnostics).
@@ -53,7 +53,8 @@ acquisition grants another attempt: the deferred-retry marker of a handled failu
 handler (which can then run again), or the lock release after a shutdown-caused cancellation. With no attempt left,
 that acquisition marks the item terminal instead. Each transition of an item to terminal increments
 `chaos.mongo.queue.processing.failed` with `queue.result` = `terminal`, but no instrument reports how many terminal
-documents have accumulated; check for them in the queue collection as well.
+documents have accumulated; check `IMongoQueueDeadLetters<TPayload>.CountAsync` as well. Requeueing old items raises
+`chaos.mongo.queue.processing.queue_age`, because it is measured from the item's creation.
 
 ## Chaos.Mongo.EventStore
 
@@ -89,20 +90,25 @@ for either feature. With anchoring enabled, also alert on increases in `chaos.mo
 
 | Collection | Index | Created |
 |---|---|---|
-| Every outbox's collection | `IX_Outbox_Polling`; `IX_Outbox_ProcessedUtc_TTL` while a retention period is configured; `IX_Outbox_FailedUtc_TTL` while `WithExpireFailedMessages()` is configured as well | By configurators: `RunConfiguratorsOnStartup`, `IOutboxConfiguratorRunner.RunConfiguratorsAsync`, or `WithAutoStartProcessor()` for the outboxes it starts; see [Processor Startup](transactional-outbox.md#processor-startup) |
+| Every outbox's collection | `IX_Outbox_Polling`; `IX_Outbox_Failed`, which serves the listing of failed messages; `IX_Outbox_ProcessedUtc_TTL` while a retention period is configured; `IX_Outbox_FailedUtc_TTL` while `WithExpireFailedMessages()` is configured as well | By configurators: `RunConfiguratorsOnStartup`, `IOutboxConfiguratorRunner.RunConfiguratorsAsync`, or `WithAutoStartProcessor()` for the outboxes it starts; see [Processor Startup](transactional-outbox.md#processor-startup) |
+
+Version 1.0 did not create `IX_Outbox_Failed`. If you provision indexes separately, add it to existing outboxes. Otherwise
+the first configurator run after the upgrade builds it and waits for the build, which can delay startup; see
+[Managed Indexes](transactional-outbox.md#managed-indexes).
 
 **Retention**
 
 | Data | Kept | Configure with |
 |---|---|---|
 | `Processed` messages | Indefinitely, unless a retention period is configured | `OutboxBuilder.WithRetentionPeriod(...)` |
-| `Failed` messages | Indefinitely by default; they expire after the retention period only when `WithExpireFailedMessages()` is also enabled | `WithExpireFailedMessages()` together with `WithRetentionPeriod(...)` |
+| `Failed` messages | Indefinitely by default; they expire after the retention period only when `WithExpireFailedMessages()` is also enabled | `WithExpireFailedMessages()` together with `WithRetentionPeriod(...)`, or requeue and delete them with [`IOutboxFailedMessages`](transactional-outbox.md#failed-messages) |
 
 A message only reaches `Failed` with a finite `WithMaxRetries(...)`; by default, delivery is retried indefinitely. See
 [Retention and Cleanup](transactional-outbox.md#retention-and-cleanup).
 
 **Metrics:** the meter `OutboxMetrics.MeterName` (`Chaos.Mongo.Outbox`), tagged per outbox with `outbox.destination`;
 see [Metrics](transactional-outbox.md#metrics) and set up the [Suggested Alerts](transactional-outbox.md#suggested-alerts).
+No instrument reports how many `Failed` messages have accumulated; check `IOutboxFailedMessages.CountAsync` as well.
 
 ## Chaos.Mongo.GridFS
 
