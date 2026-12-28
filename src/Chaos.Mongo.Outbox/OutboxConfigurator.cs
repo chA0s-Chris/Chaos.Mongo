@@ -15,6 +15,7 @@ using MongoDB.Driver;
 /// </remarks>
 internal sealed class OutboxConfigurator : IMongoConfigurator
 {
+    private const String FailedIndexName = "IX_Outbox_Failed";
     private const String FailedTtlIndexName = "IX_Outbox_FailedUtc_TTL";
     private const String ProcessedTtlIndexName = "IX_Outbox_ProcessedUtc_TTL";
     private readonly SemaphoreSlim _initializationGate = new(1, 1);
@@ -50,6 +51,20 @@ internal sealed class OutboxConfigurator : IMongoConfigurator
             });
 
         await collection.Indexes.CreateOneOrUpdateAsync(pollingIndex, cancellationToken: cancellationToken);
+
+        // Index for managing failed messages: { State, _id } with partial filter State == Failed. MongoDB rejects a partial
+        // index on _id alone, so State leads the key.
+        var failedIndex = new CreateIndexModel<OutboxMessage>(
+            Builders<OutboxMessage>.IndexKeys
+                                   .Ascending(m => m.State)
+                                   .Ascending(m => m.Id),
+            new CreateIndexOptions<OutboxMessage>
+            {
+                Name = FailedIndexName,
+                PartialFilterExpression = Builders<OutboxMessage>.Filter.Eq(m => m.State, OutboxMessageState.Failed)
+            });
+
+        await collection.Indexes.CreateOneOrUpdateAsync(failedIndex, cancellationToken: cancellationToken);
 
         // TTL indexes for processed and failed messages (only if retention period is configured)
         if (_options.RetentionPeriod.HasValue)

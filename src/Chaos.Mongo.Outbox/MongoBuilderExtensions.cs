@@ -27,6 +27,7 @@ public static class MongoBuilderExtensions
         builder.Services.AddSingleton<OutboxConfigurator>();
         builder.Services.AddSingleton<IOutbox, MongoOutbox>();
         builder.Services.AddSingleton<IOutboxProcessor, OutboxProcessor>();
+        builder.Services.AddSingleton<IOutboxFailedMessages, OutboxFailedMessages>();
         return builder;
     }
 
@@ -43,7 +44,8 @@ public static class MongoBuilderExtensions
     /// collection is shared.
     /// </exception>
     /// <remarks>
-    /// Resolve <see cref="IOutbox{TOutbox}"/> and <see cref="IOutboxProcessor{TOutbox}"/> to use this destination.
+    /// Resolve <see cref="IOutbox{TOutbox}"/> and <see cref="IOutboxProcessor{TOutbox}"/> to use this destination, and
+    /// <see cref="IOutboxFailedMessages{TOutbox}"/> to list, requeue or delete its failed messages.
     /// Publisher lifetimes are independent per registration; scoped and transient publishers resolve once per batch.
     /// Without automatic startup, initialize indexes using <see cref="IOutboxConfiguratorRunner"/> before starting
     /// processors manually.
@@ -59,8 +61,12 @@ public static class MongoBuilderExtensions
         services.AddKeyedSingleton<OutboxProcessor>(registration, (sp, _) => new OutboxProcessor(
                                                         sp.GetRequiredService<IMongoHelper>(), registration.Options, sp.GetRequiredService<IServiceScopeFactory>(),
                                                         sp.GetRequiredService<TimeProvider>(), sp.GetRequiredService<ILogger<OutboxProcessor>>(), registration));
+        services.AddKeyedSingleton<OutboxFailedMessages>(registration, (sp, _) => new OutboxFailedMessages(
+                                                             sp.GetRequiredService<IMongoHelper>(), registration.Options,
+                                                             sp.GetRequiredService<ILogger<OutboxFailedMessages>>()));
         services.AddSingleton<IOutbox<TOutbox>>(sp => new TypedOutbox<TOutbox>(sp.GetRequiredKeyedService<MongoOutbox>(registration)));
         services.AddSingleton<IOutboxProcessor<TOutbox>>(sp => new TypedOutboxProcessor<TOutbox>(sp.GetRequiredKeyedService<OutboxProcessor>(registration)));
+        services.AddSingleton<IOutboxFailedMessages<TOutbox>>(sp => new TypedOutboxFailedMessages<TOutbox>(sp.GetRequiredKeyedService<OutboxFailedMessages>(registration)));
         return builder;
     }
 

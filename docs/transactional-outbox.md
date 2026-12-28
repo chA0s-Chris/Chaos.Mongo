@@ -30,6 +30,7 @@ Transactional outbox support for MongoDB, built on top of `Chaos.Mongo`.
   - [Locking and Stale Lock Recovery](#locking-and-stale-lock-recovery)
   - [Publishing Within the Lock Lease](#publishing-within-the-lock-lease)
   - [Ordering](#ordering)
+  - [Failed Messages](#failed-messages)
   - [Retention and Cleanup](#retention-and-cleanup)
 - [Metrics](#metrics)
   - [Suggested Alerts](#suggested-alerts)
@@ -217,13 +218,14 @@ public interface IOutboxPublisher
 | `FailedUtc` | When the message permanently failed |
 | `AttemptCount` | Number of times this message has been granted a processing attempt by a claim, not the number of failures; a message that succeeds on its first claim has `AttemptCount == 1`. See [Retries and Backoff](#retries-and-backoff) |
 | `NextAttemptUtc` | When the message becomes eligible for retry |
-| `Error` | Last failure message |
+| `Error` | Exception message of the last failed attempt, stored unchanged. It can be `null` on a `Failed` message, for example when every attempt was abandoned by a crash |
 | `IsLocked` | Indicates whether a processor currently owns the message |
 | `LockedUtc` | When the current lock was acquired |
 | `LockId` | Ownership token used to prevent stale processors from overwriting newer results |
 
 The outbox creates the messages it stores. To build one in a unit test of your publisher, use
-`OutboxMessage.Create(...)`; see [Testing](testing.md#testing-an-outbox-publisher).
+`OutboxMessage.Create(...)`; see [Testing](testing.md#testing-an-outbox-publisher). For tests of code that manages
+[failed messages](#failed-messages), use `OutboxMessage.CreateFailed(...)`.
 
 For typed access to the payload:
 
@@ -258,7 +260,7 @@ keep the call's other options, such as `WithMaxRetries(5)`. Typed outboxes are r
 
 `WithOutbox(...)` registers the default outbox:
 
-- `IOutbox` and `IOutboxProcessor` as singletons
+- `IOutbox`, `IOutboxProcessor` and `IOutboxFailedMessages` (see [Failed Messages](#failed-messages)) as singletons
 - your `IOutboxPublisher` implementation or factory as `IOutboxPublisher`, with the lifetime described under
   [Publisher Factories](#publisher-factories)
 - an `IMongoConfigurator` that ensures the outbox's [managed indexes](#managed-indexes). Because it is an ordinary
@@ -282,12 +284,30 @@ The outbox's configurator ensures these indexes on its collection:
 | Index | Keys | Partial filter | Exists when |
 |---|---|---|---|
 | `IX_Outbox_Polling` | `{ NextAttemptUtc: 1, LockedUtc: 1, _id: 1 }` | `State` is `Pending` | Always |
+| `IX_Outbox_Failed` | `{ State: 1, _id: 1 }` | `State` is `Failed` | Always; it serves [`IOutboxFailedMessages`](#failed-messages) |
 | `IX_Outbox_ProcessedUtc_TTL` | `{ ProcessedUtc: 1 }`, expiring after the retention period | `State` is `Processed` and `ProcessedUtc` exists as a date | A retention period is set with `WithRetentionPeriod(...)` |
 | `IX_Outbox_FailedUtc_TTL` | `{ FailedUtc: 1 }`, expiring after the retention period | `State` is `Failed` and `FailedUtc` exists as a date | A retention period is set and `WithExpireFailedMessages()` is called |
 
 The configurator drops a TTL index that the configuration no longer asks for, so removing the retention period or
 `WithExpireFailedMessages()` also removes the matching index. When the configurator runs is described under
 [Processor Startup](#processor-startup).
+
+**Upgrading an existing outbox:** version 1.0 did not create `IX_Outbox_Failed`. An existing collection gets it the next
+time the configurator runs. That first run waits for the index build, which scans the whole collection, and an
+auto-started processor begins only afterwards.
+
+If you provision indexes separately from the application, add this index with exactly this definition. By default, the
+driver stores `State` as a number, and `Failed` is `2`; a filter on the string `"Failed"` matches no messages:
+
+```javascript
+db.getCollection("<outbox collection>").createIndex(
+  { State: 1, _id: 1 },
+  { name: "IX_Outbox_Failed", partialFilterExpression: { State: 2 } });
+```
+
+As with every managed index, the configurator replaces an index that has this name but a different definition, and an
+index that has this definition but a different name; see
+[Resolving a Conflicting Index](index-management.md#resolving-a-conflicting-index).
 
 ### Publisher Factories
 
@@ -346,8 +366,9 @@ public sealed class AuditOutbox { }
 `WithOutbox<TOutbox>` registers the same kinds of services as [`WithOutbox`](#registering-the-outbox), with these
 differences:
 
-- The writer and the processor are `IOutbox<TOutbox>` and `IOutboxProcessor<TOutbox>`, both singletons; the closed
-  generic type selects the destination. Typed registrations do not register `IOutbox` or `IOutboxProcessor`.
+- The writer, the processor and the service for failed messages are `IOutbox<TOutbox>`, `IOutboxProcessor<TOutbox>` and
+  `IOutboxFailedMessages<TOutbox>`, all singletons; the closed generic type selects the destination. Typed registrations
+  do not register `IOutbox`, `IOutboxProcessor` or `IOutboxFailedMessages`.
 - The publisher is a keyed service whose key belongs to this registration, so only this destination's processor
   uses it. The unkeyed `IOutboxPublisher` is the default outbox's publisher.
 - The outbox's configurator joins the shared `IOutboxConfiguratorRunner`. For automatic startup, see
@@ -668,11 +689,72 @@ Strict global ordering is not guaranteed because:
 
 If downstream systems require strict ordering, enforce it outside the outbox.
 
+### Failed Messages
+
+A message that exhausts a finite retry budget is `Failed`. It is never retried on its own.
+`WithOutbox` registers `IOutboxFailedMessages` to work with these messages, and `WithOutbox<TOutbox>` registers
+`IOutboxFailedMessages<TOutbox>` for the messages of that outbox:
+
+```csharp
+using Chaos.Mongo.Outbox;
+
+public sealed class OutboxRepairService(IOutboxFailedMessages failedMessages)
+{
+    public async Task RequeueTimeoutsAsync(CancellationToken cancellationToken = default)
+    {
+        const int pageSize = 100;
+        IReadOnlyList<OutboxMessage> page = [];
+
+        do
+        {
+            page = await failedMessages.ListAsync(page.LastOrDefault()?.Id, pageSize, cancellationToken);
+
+            foreach (var message in page.Where(message => message.Error?.Contains("timeout") == true))
+            {
+                await failedMessages.RequeueAsync(message.Id, cancellationToken);
+            }
+        } while (page.Count == pageSize);
+    }
+}
+```
+
+| Member | Effect |
+|---|---|
+| `ListAsync(afterId, limit)` | Returns one page with the payloads, ordered by `Id`. Pass the last `Id` of a page to get the next one. |
+| `CountAsync()` | Counts the failed messages. |
+| `RequeueAsync(id)`, `RequeueAllAsync()` | Make messages `Pending` and immediately eligible again with their full retry budget: `AttemptCount` starts at `0`, and `Error` is cleared. |
+| `DeleteAsync(id)`, `DeleteAllAsync()` | Delete messages. |
+
+Keep these points in mind:
+
+- `RequeueAsync` and `DeleteAsync` return `false` and change nothing when the message doesn't exist or isn't `Failed` at
+  that moment, for example because someone else has just requeued it. A message that was requeued and has exhausted its
+  attempts again is `Failed` again under the same `Id`, so deleting by that `Id` deletes it.
+- `RequeueAllAsync` and `DeleteAllAsync` affect every message that is `Failed` when the operation reaches it, including
+  messages you haven't listed. A message that fails while you read pages can be missing from the listing if its `Id`
+  precedes the current page. Each message changes atomically, the operation as a whole doesn't; it can be repeated after an
+  interruption.
+- A requeue repeats the delivery. An earlier attempt can have reached the broker although the message is `Failed` (see
+  [Retries and Backoff](#retries-and-backoff)), so consumers must tolerate duplicates.
+- A requeued message keeps its `Id` and `CreatedUtc`. Processors select it before newer messages and before messages whose
+  retry is due, so requeueing a large backlog can delay new work. That is not an ordering guarantee; see
+  [Ordering](#ordering).
+- The service works without a running processor, but only a running processor publishes requeued messages. It covers every
+  `Failed` message, whether or not the [processing filter](#processing-filter) of this application selects it. A requeued
+  message that no running processor's filter selects stays `Pending`.
+- Listing and counting use `IX_Outbox_Failed` (see [Managed Indexes](#managed-indexes)); without it, they scan the
+  collection.
+- Requeueing and deleting are logged at information level, but recorded in no metric. They need an acknowledged write
+  concern and throw `InvalidOperationException` without one.
+- `Error` contains the exception message unchanged until the message is requeued or deleted. Don't put secrets or personal
+  data into exception messages.
+
 ### Retention and Cleanup
 
 Messages are kept indefinitely unless a retention period is set. `Failed` messages are **not** expired by default:
-a short broker outage should not cost you the only record of a permanently failed message. The TTL indexes that
-`WithRetentionPeriod(...)` and `WithExpireFailedMessages()` create are listed under [Managed Indexes](#managed-indexes).
+a short broker outage should not cost you the only record of a permanently failed message. Requeue or delete them with
+[`IOutboxFailedMessages`](#failed-messages). The TTL indexes that `WithRetentionPeriod(...)` and
+`WithExpireFailedMessages()` create are listed under [Managed Indexes](#managed-indexes).
 
 ## Metrics
 
@@ -685,9 +767,9 @@ The outbox processor emits runtime metrics through the `System.Diagnostics.Metri
 |---|---|---|
 | `chaos.mongo.outbox.published` | Counter | Messages that were published and reached `Processed`. |
 | `chaos.mongo.outbox.publish.failed` | Counter | Failed publish attempts. |
-| `chaos.mongo.outbox.publish.terminal_failed` | Counter | Messages that permanently failed and reached `Failed`. |
+| `chaos.mongo.outbox.publish.terminal_failed` | Counter | Transitions of a message to `Failed`. |
 | `chaos.mongo.outbox.publish.duration` | Histogram (s) | Duration of the `PublishAsync` call of messages that reached `Processed`. |
-| `chaos.mongo.outbox.message.age` | Histogram (s) | Time from the creation of a message (`CreatedUtc`) to the moment it reached `Processed`, including retries and backoff. |
+| `chaos.mongo.outbox.message.age` | Histogram (s) | Time from the creation of a message (`CreatedUtc`) to the moment it reached `Processed`, including retries, backoff and, for a requeued message, the time it was `Failed`. |
 
 Every instrument carries one tag, `outbox.destination`, whose value is the outbox's collection name
 (`WithCollectionName`, default `Outbox`). The collection name is unique per outbox, so a series always belongs to
@@ -704,7 +786,8 @@ How the instruments count:
 - `publish.failed` counts every attempt that is resolved as a failure: a `PublishAsync` call that throws, and a
   publish whose finalization failed with an error. It does not count a processor shutdown that releases the lock, a
   finalization that timed out, or a finalization that lost the lock to another processor.
-- `publish.terminal_failed` counts each message once, when it transitions to `Failed`. The terminal attempt counts
+- `publish.terminal_failed` counts each transition of a message to `Failed`. A message that was
+  [requeued](#failed-messages) and fails permanently again is counted again. The terminal attempt counts
   both `publish.failed` and `publish.terminal_failed`; a message terminalized by a claim without a further
   `PublishAsync` call counts only `publish.terminal_failed`. Terminal failures need a finite retry budget, so with
   the unlimited default this instrument stays at zero (see [Retries and Backoff](#retries-and-backoff)).
@@ -719,11 +802,13 @@ Translate these conditions into your monitoring backend, per `outbox.destination
   precede a later success of the same message, and `publish.failed` also counts a finalization failure after a
   successful publish.
 - **Terminal failures**: alert on any increase of `publish.terminal_failed`. Those messages are parked in `Failed`,
-  are not expired by default (see [Retention and Cleanup](#retention-and-cleanup)) and need operator action.
-  Only this instrument counts messages that were given up on.
+  are not expired by default (see [Retention and Cleanup](#retention-and-cleanup)) and need operator action: fix the
+  cause, then requeue or delete them with [`IOutboxFailedMessages`](#failed-messages). Only this instrument counts
+  messages that were given up on; `IOutboxFailedMessages.CountAsync` returns how many there are now.
 - **Delivery lag and backlog**: alert when a high percentile (for example p95) of `message.age` exceeds the delay
   your consumers tolerate, or when the rate of `published` drops to zero while your application still writes
-  messages. A growing backlog shows up as growing message age once those messages are delivered.
+  messages. A growing backlog shows up as growing message age once those messages are delivered. Requeueing old
+  [failed messages](#failed-messages) raises `message.age` too and can trigger this alert.
 
 `message.age` and `published` only observe messages that were delivered. A processor that is stopped, or a backlog that
 is stalled completely, emits nothing and appears as an absent or flat series rather than as a high age. Pair the lag
@@ -764,6 +849,7 @@ This keeps event persistence and outbox persistence atomic without inserting out
 - Keep `RunConfiguratorsOnStartup` or `WithAutoStartProcessor()` enabled in production so indexes are not forgotten;
   see [Processor Startup](#processor-startup).
 - Alert on `publish.terminal_failed` and on delivery lag; see [Suggested Alerts](#suggested-alerts).
+- Decide who reviews [failed messages](#failed-messages), and requeue or delete them.
 
 ## Related Documentation
 

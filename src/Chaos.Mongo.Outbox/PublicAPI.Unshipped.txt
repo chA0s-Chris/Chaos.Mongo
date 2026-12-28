@@ -1,1 +1,10 @@
 #nullable enable
+Chaos.Mongo.Outbox.IOutboxFailedMessages
+Chaos.Mongo.Outbox.IOutboxFailedMessages.CountAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+Chaos.Mongo.Outbox.IOutboxFailedMessages.DeleteAllAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+Chaos.Mongo.Outbox.IOutboxFailedMessages.DeleteAsync(MongoDB.Bson.ObjectId id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Chaos.Mongo.Outbox.IOutboxFailedMessages.ListAsync(MongoDB.Bson.ObjectId? afterId = null, int limit = 100, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<System.Collections.Generic.IReadOnlyList<Chaos.Mongo.Outbox.OutboxMessage!>!>!
+Chaos.Mongo.Outbox.IOutboxFailedMessages.RequeueAllAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
+Chaos.Mongo.Outbox.IOutboxFailedMessages.RequeueAsync(MongoDB.Bson.ObjectId id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
+Chaos.Mongo.Outbox.IOutboxFailedMessages<TOutbox>
+static Chaos.Mongo.Outbox.OutboxMessage.CreateFailed(string! type, MongoDB.Bson.BsonDocument! payload, string? correlationId = null, MongoDB.Bson.ObjectId? id = null, System.DateTime? createdUtc = null, long attemptCount = 1, string? error = null, System.DateTime? failedUtc = null) -> Chaos.Mongo.Outbox.OutboxMessage!

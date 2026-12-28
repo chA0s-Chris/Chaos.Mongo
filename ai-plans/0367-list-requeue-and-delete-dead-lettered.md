@@ -24,13 +24,13 @@ The work stays one issue because queues and the outbox get the same operations w
 
 ### Layer 2: Outbox
 
-- [ ] `Failed` messages of the default outbox and of each typed outbox can be listed in pages, counted, requeued and deleted, by ID or all at once, without affecting other outboxes.
-- [ ] A requeued message gets its full retry budget and is published by a running processor whose processing filter selects it.
-- [ ] Requeueing or deleting a message that is not `Failed` when the write executes, for example because it was requeued concurrently, changes nothing and returns `false`.
-- [ ] The outbox configurator creates an index for `Failed` messages. An integration test confirms with `explain` that listing uses it without an in-memory sort. It passes on all three images of `MongoDbTestImages`.
-- [ ] Consumers can create a failed outbox message for their own tests without a database.
-- [ ] `docs/transactional-outbox.md`, `docs/production-checklist.md` and `docs/testing.md` cover the outbox API.
-- [ ] Automated tests cover the behavior above. On the complete stack, package validation against 1.0.0 passes, the Release build has no warnings and `bash ./build.sh Test` passes, including the coverage gate.
+- [x] `Failed` messages of the default outbox and of each typed outbox can be listed in pages, counted, requeued and deleted, by ID or all at once, without affecting other outboxes.
+- [x] A requeued message gets its full retry budget and is published by a running processor whose processing filter selects it.
+- [x] Requeueing or deleting a message that is not `Failed` when the write executes, for example because it was requeued concurrently, changes nothing and returns `false`.
+- [x] The outbox configurator creates an index for `Failed` messages. An integration test confirms with `explain` that listing uses it without an in-memory sort. It passes on all three images of `MongoDbTestImages`.
+- [x] Consumers can create a failed outbox message for their own tests without a database.
+- [x] `docs/transactional-outbox.md`, `docs/production-checklist.md` and `docs/testing.md` cover the outbox API.
+- [x] Automated tests cover the behavior above. On the complete stack, package validation against 1.0.0 passes, the Release build has no warnings and `bash ./build.sh Test` passes, including the coverage gate.
 
 ## Technical Details
 
