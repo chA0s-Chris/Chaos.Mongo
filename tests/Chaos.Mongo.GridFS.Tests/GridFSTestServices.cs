@@ -2,6 +2,7 @@
 // This file is licensed under the MIT license. See LICENSE in the project root for more information.
 namespace Chaos.Mongo.GridFS.Tests;
 
+using Chaos.Mongo.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
 using MongoDB.Driver;
 

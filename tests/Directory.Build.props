@@ -21,6 +21,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)DropTestDatabasesAttribute.cs" Link="DropTestDatabasesAttribute.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)CancellationCallbackBarrier.cs" Link="CancellationCallbackBarrier.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingLogger.cs" Link="RecordingLogger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)CommandRecorder.cs" Link="CommandRecorder.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)FakeClientSessionHandle.cs" Link="FakeClientSessionHandle.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)FindCommandExplainer.cs" Link="FindCommandExplainer.cs" />
   </ItemGroup>
 

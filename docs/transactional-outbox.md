@@ -22,6 +22,7 @@ Transactional outbox support for MongoDB, built on top of `Chaos.Mongo`.
   - [Processor Startup](#processor-startup)
 - [Writing Messages](#writing-messages)
   - [Transaction Requirement](#transaction-requirement)
+  - [Adding Several Messages](#adding-several-messages)
   - [Message Type Registration](#message-type-registration)
   - [Correlation IDs](#correlation-ids)
 - [Processing Behavior](#processing-behavior)
@@ -173,16 +174,26 @@ public interface IOutbox
         string? correlationId = null,
         CancellationToken cancellationToken = default)
         where TPayload : class;
+
+    // Has a default implementation that calls AddMessageAsync for each payload.
+    Task AddMessagesAsync<TPayload>(
+        IClientSessionHandle session,
+        IEnumerable<TPayload> payloads,
+        string? correlationId = null,
+        CancellationToken cancellationToken = default)
+        where TPayload : class;
 }
 ```
 
 - `AddMessageAsync` inserts a message into the outbox collection through the given session
+- `AddMessagesAsync` inserts several messages of one payload type in one operation; see
+  [Adding Several Messages](#adding-several-messages)
 - The session must have an active transaction; see [Transaction Requirement](#transaction-requirement) for the
-  exceptions it throws
+  exceptions both methods throw
 - `TPayload` must be registered via `WithMessage<TPayload>()`
 - `TPayload` is a class or record that the MongoDB driver serializes as a document; a parameterless constructor is
   not required, so positional records work
-- `correlationId` is optional and stored with the message for tracing
+- `correlationId` is optional and stored with the message, or with every message of the call, for tracing
 
 ### IOutboxPublisher
 
@@ -378,7 +389,7 @@ Resolve `IOutbox<NotificationsOutbox>` and `IOutbox<AuditOutbox>` through constr
 provider. Each destination owns its collection, message registry, publisher, processor, batch size, polling
 interval, lock lease time, processing filter, retry policy, and retention indexes. Sharing a payload type is
 supported; its discriminator can differ between destinations without changing the stored payload format.
-`AddMessageAsync` checks the payload type against the destination's own registry.
+`AddMessageAsync` and `AddMessagesAsync` check the payload type against the destination's own registry.
 
 The default outbox registered with `WithOutbox(...)` can coexist with typed registrations. Registering the same
 marker twice, or the default outbox twice, fails, even across different `MongoBuilder` instances sharing one
@@ -545,25 +556,62 @@ shutdown or by a manual `StopAsync` call:
 
 ### Transaction Requirement
 
-The outbox is intentionally transaction-only. `AddMessageAsync` inserts the message through the session you pass,
-so it commits or aborts with your transaction; the outbox never starts a transaction itself and never falls back to
-a non-transactional insert.
+The outbox is intentionally transaction-only. `AddMessageAsync` and `AddMessagesAsync` insert through the session you
+pass, so the messages commit or abort with your transaction; the outbox never starts a transaction itself and never
+falls back to a non-transactional insert.
 
 The [Quick Start example](#4-write-data-and-outbox-messages-in-one-transaction) uses `ExecuteInTransactionAsync`.
-You can also start a session on `IMongoHelper.Client` yourself, call `StartTransaction()` on it, pass it to
-`AddMessageAsync` together with your other writes, and commit with `CommitTransactionAsync`. If you use
+You can also start a session on `IMongoHelper.Client` yourself, call `StartTransaction()` on it, pass it to the
+outbox and to your other writes, and commit with `CommitTransactionAsync`. If you use
 `TryStartTransactionAsync()`, you must handle the `null` it returns when no transaction could be started; the
 outbox cannot write without one. See [Transactions](transactions.md).
 
-`AddMessageAsync` throws:
+Both methods throw before they insert anything:
 
-- `ArgumentNullException` when `session` or `payload` is null.
+- `ArgumentNullException` when `session`, `payload` or `payloads` is null.
+- `ArgumentException` when `payloads` contains a null payload.
 - `InvalidOperationException` when the session has no active transaction.
 - `InvalidOperationException` when `TPayload` is not registered with this outbox. The lookup uses `TPayload`
   exactly, so register the type used as `TPayload`: if only its base type is registered, a call that infers the
   derived type throws.
 
-Errors of the insert itself, such as a `MongoException`, propagate unchanged.
+Errors of the insert itself, such as a `MongoException`, propagate unchanged. The driver reports a write error as a
+`MongoWriteException` for `AddMessageAsync` and as a `MongoBulkWriteException` for `AddMessagesAsync`, which matters
+if you catch the specific type.
+
+### Adding Several Messages
+
+When an operation writes many messages of one payload type, add them with one `AddMessagesAsync` call instead of
+calling `AddMessageAsync` in a loop. Both are atomic, but the loop needs a round trip per message, which keeps your
+transaction open longer:
+
+```csharp
+await _outbox.AddMessagesAsync(
+    session,
+    orders.Select(order => new OrderPlacedMessage
+    {
+        OrderId = order.Id.ToString(),
+        CustomerName = order.CustomerName,
+        TotalAmount = order.TotalAmount
+    }),
+    correlationId: importId,
+    cancellationToken: cancellationToken);
+```
+
+- The messages are stored exactly as `AddMessageAsync` stores them. They share one `CreatedUtc` value, and their `_id`
+  values follow the order of the payloads; see [Ordering](#ordering) for what that means for delivery.
+- `correlationId` is stored with every message of the call. If the messages need different ones, call the method once
+  per correlation ID or use `AddMessageAsync`.
+- An empty collection is accepted and inserts nothing. The transaction and the registration of the payload type are
+  still checked.
+- The payloads are enumerated at most once. All of them are serialized and encoded before the insert, so a payload that
+  is null or cannot be serialized, or whose message exceeds MongoDB's document size limit of 16 MiB, throws before
+  anything is inserted.
+- The outbox passes all messages to the driver in one operation. The driver splits it only when it exceeds the server's
+  limits for a write command, and your transaction keeps it atomic in that case too.
+
+This describes the outboxes registered with `WithOutbox`. An `IOutbox` implementation of your own, such as a test
+double, doesn't have to implement the method: by default it passes the payloads to `AddMessageAsync` one after the other.
 
 ### Message Type Registration
 
@@ -579,8 +627,9 @@ Each payload type must be registered ahead of time with `WithMessage<TPayload>()
 ### Correlation IDs
 
 Use `correlationId` to connect business operations, logs, traces, and downstream messages. Pass it to
-`AddMessageAsync`, as the [Quick Start example](#4-write-data-and-outbox-messages-in-one-transaction) does; the
-publisher receives the same value through `message.CorrelationId`.
+`AddMessageAsync`, as the [Quick Start example](#4-write-data-and-outbox-messages-in-one-transaction) does, or to
+`AddMessagesAsync`, which stores it with every message of the call; the publisher receives the same value through
+`message.CorrelationId`.
 
 ## Processing Behavior
 
