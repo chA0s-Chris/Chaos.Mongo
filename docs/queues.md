@@ -39,6 +39,9 @@ public sealed class EmailMessageHandler(IEmailService emailService)
 }
 ```
 
+A handler that needs to know which queue item it processes, or which attempt this is, implements
+`IMongoQueueContextPayloadHandler<TPayload>` instead; see [Read the item ID and attempt number](#read-the-item-id-and-attempt-number).
+
 ## Register a queue
 
 ```csharp
@@ -124,7 +127,136 @@ public sealed class UserService(IMongoQueue<EmailMessage> emailQueue)
 }
 ```
 
-Publishing and processing are separate operations. Make handlers idempotent because an item can be processed again after a failure or expired lease.
+Publishing and processing are separate operations. Make handlers idempotent because an item can be processed again after a failure or expired lease; see [Make a handler idempotent](#make-a-handler-idempotent).
+
+## Read the item ID and attempt number
+
+Implement `IMongoQueueContextPayloadHandler<TPayload>` when the handler needs more than the payload. It has a single method
+to implement, which also receives a `MongoQueueItemContext`:
+
+```csharp
+using Chaos.Mongo.Queues;
+
+public sealed class EmailMessageHandler(
+    IEmailService emailService,
+    IAlertService alertService,
+    ILogger<EmailMessageHandler> logger)
+    : IMongoQueueContextPayloadHandler<EmailMessage>
+{
+    public async Task HandlePayloadAsync(
+        EmailMessage payload,
+        MongoQueueItemContext context,
+        CancellationToken cancellationToken = default)
+    {
+        logger.LogInformation(
+            "Sending item {ItemId}, attempt {AttemptNumber}",
+            context.ItemId,
+            context.AttemptNumber);
+
+        try
+        {
+            await emailService.SendAsync(payload.To, payload.Subject, payload.Body, cancellationToken);
+        }
+        catch (Exception) when (context.IsLastAttempt && !cancellationToken.IsCancellationRequested)
+        {
+            await alertService.NotifyAsync($"Email {context.ItemId} was not sent", cancellationToken);
+            throw;
+        }
+    }
+}
+```
+
+| Property | Value |
+|---|---|
+| `ItemId` | The ID of the queue item. It stays the same across all attempts. |
+| `AttemptNumber` | The number of this attempt, starting at 1. |
+| `IsLastAttempt` | Whether this is the last attempt that the retry budget of the processing subscription allows. Always `false` with unlimited retries. |
+| `CreatedUtc` | When the item was created. |
+
+Register the handler with the same `WithPayloadHandler` methods as any other; all [builder options](#builder-options) keep
+their meaning. Handlers that need only the payload stay with `IMongoQueuePayloadHandler<TPayload>`.
+
+`IMongoQueueContextPayloadHandler<TPayload>` derives from `IMongoQueuePayloadHandler<TPayload>` and supplies its method without
+a context. Unless the handler implements that method itself, calling it throws `NotSupportedException`. This matters for a
+wrapper, such as a logging decorator: if it implements only `IMongoQueuePayloadHandler<TPayload>` and wraps a handler that
+needs the context, its items fail. Let the wrapper implement `IMongoQueueContextPayloadHandler<TPayload>` and pass the
+context on.
+
+Keep these points in mind:
+
+- **The item ID identifies a queue item, not a business operation.** Publishing the same payload twice creates two items with
+  different IDs. To detect that, put a business key into the payload.
+- **The attempt number counts granted lock acquisitions, not handler calls.** A handler may never see attempt 1, for example
+  when it could not be resolved on that attempt. [Requeueing](#dead-lettered-items) a dead-lettered item keeps its ID and
+  restarts the number at 1, so attempt 1 doesn't prove that the item was never delivered before.
+- **`IsLastAttempt` describes the budget of the subscription that processes the item.** If that attempt fails, no further one
+  follows as long as all instances use the same budget and nobody requeues the item. If the lease expires or a shutdown
+  interrupts the attempt before it is finished, an instance with a larger budget can still grant another one, for example
+  during a rolling deployment that changes `WithMaxRetries`.
+- **A handler may never see `IsLastAttempt` set.** The last attempt can be used up before the handler runs, or be cut off by a
+  crash or a shutdown. A notification sent on the last attempt is therefore best effort. Keep monitoring
+  [dead-lettered items](#dead-lettered-items).
+
+## Make a handler idempotent
+
+The item ID is a natural key to recognize a repeated delivery. When the handler changes data in the same MongoDB deployment,
+insert a record for the item in the same transaction as these changes, and skip the work when the record already exists:
+
+```csharp
+using Chaos.Mongo;
+using Chaos.Mongo.Queues;
+using MongoDB.Bson;
+using MongoDB.Driver;
+
+public sealed class ProcessedQueueItem
+{
+    public ObjectId Id { get; init; }
+    public DateTime ProcessedUtc { get; init; }
+}
+
+public sealed class PaymentReceivedHandler(IMongoHelper mongo)
+    : IMongoQueueContextPayloadHandler<PaymentReceived>
+{
+    public Task HandlePayloadAsync(
+        PaymentReceived payload,
+        MongoQueueItemContext context,
+        CancellationToken cancellationToken = default)
+        => mongo.ExecuteInTransactionAsync(async (helper, session, token) =>
+        {
+            var processedItems = helper.GetCollection<ProcessedQueueItem>();
+            if (await processedItems.Find(session, item => item.Id == context.ItemId).AnyAsync(token))
+            {
+                return; // An earlier attempt has already committed these changes.
+            }
+
+            await processedItems.InsertOneAsync(session, new ProcessedQueueItem
+            {
+                Id = context.ItemId,
+                ProcessedUtc = DateTime.UtcNow
+            }, cancellationToken: token);
+
+            await helper.GetCollection<LedgerEntry>().InsertOneAsync(session, new LedgerEntry
+            {
+                Id = ObjectId.GenerateNewId(),
+                Amount = payload.Amount
+            }, cancellationToken: token);
+        }, cancellationToken: cancellationToken);
+}
+```
+
+- **The item ID must be unique among the records.** Use it as the record's `_id`, as above, or give it a unique index. After an
+  expired lease, an earlier attempt can still be running while the next one starts, so both can find no record. Uniqueness
+  lets only one of them commit. The other transaction is rolled back, and its retry finds the record. In a sharded cluster,
+  leave the collection of the records unsharded: MongoDB doesn't enforce a unique `_id` across shards when another field is
+  the shard key.
+- **Every change must take part in the transaction.** Pass the `session` to each operation; see
+  [Transactions](transactions.md#execute-in-a-transaction).
+- **Transactions need a replica set or a sharded cluster**, although queues also run on a standalone server.
+- **Keep the records for as long as an item can be delivered again.** That includes a later requeue of a dead-lettered item, so
+  a TTL index that is too short brings the duplicates back.
+
+A transaction doesn't cover effects outside the database, such as a call to a payment provider. If the receiver supports
+idempotency keys, pass the item ID on as the key.
 
 ## Publishing within a lease
 
@@ -140,10 +272,10 @@ publish is not atomic with completing the current item, with releasing the lock,
   transaction aborts, stays in the queue.
 
 Design follow-up payloads for this: give each one an identifier derived from the work that produced it, such as the
-source item's business key, and have its handler ignore an identifier it has already processed. Publish as the last
-step of the handler, after the effects that the follow-up item relies on. When the publish must be atomic with a
-database write, write a [transactional outbox](transactional-outbox.md) message in the same transaction instead, and
-have its publisher publish to the queue.
+source item's business key or its [ID](#read-the-item-id-and-attempt-number), and have its handler ignore an identifier
+it has already processed. Publish as the last step of the handler, after the effects that the follow-up item relies on.
+When the publish must be atomic with a database write, write a [transactional outbox](transactional-outbox.md) message
+in the same transaction instead, and have its publisher publish to the queue.
 
 ## Manual subscription control
 
@@ -366,7 +498,7 @@ The instruments are:
 
 ## Recommendations
 
-- Make handlers idempotent to tolerate at-least-once processing.
+- [Make handlers idempotent](#make-a-handler-idempotent) to tolerate at-least-once processing.
 - Select a lease that covers normal handler execution while permitting timely recovery.
 - Use retry limits to prevent poison messages from cycling indefinitely.
 - Monitor queue age, failures, terminal items, and lock recovery.

@@ -442,7 +442,7 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
                                                   Exception exception,
                                                   CancellationToken cancellationToken)
     {
-        if (!_queueDefinition.MaxRetries.HasValue || attemptCount <= _queueDefinition.MaxRetries.Value)
+        if (!IsLastAttempt(attemptCount))
         {
             MongoQueueDiagnostics.RecordProcessingFailed(_queueDefinition, "retry");
             _logger.LogError(exception,
@@ -499,6 +499,14 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
                          attemptCount,
                          _queueDefinition.MaxRetries!.Value);
     }
+
+    /// <summary>
+    /// Decides whether the granted attempt with the given number is the last one this subscription's retry budget
+    /// allows. Both the retry decision and <see cref="MongoQueueItemContext.IsLastAttempt"/> use it, so a handler is
+    /// told exactly what happens when it fails. Unlimited retries (<c>null</c>) never have a last attempt.
+    /// </summary>
+    private Boolean IsLastAttempt(Int64 attemptCount)
+        => attemptCount > _queueDefinition.MaxRetries;
 
     private void LogStopWaitCancelled()
     {
@@ -749,7 +757,21 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
                 {
                     _logger.LogDebug("Handling payload {PayloadType} with handler {PayloadHandlerType}", typeof(TPayload).FullName,
                                      payloadHandler.GetType().FullName);
-                    await payloadHandler.HandlePayloadAsync(queueItem.Payload, cancellationToken);
+                    if (payloadHandler is IMongoQueueContextPayloadHandler<TPayload> contextPayloadHandler)
+                    {
+                        var context = new MongoQueueItemContext
+                        {
+                            AttemptNumber = attemptCount,
+                            CreatedUtc = projectedResult.CreatedUtc,
+                            IsLastAttempt = IsLastAttempt(attemptCount),
+                            ItemId = queueItemId
+                        };
+                        await contextPayloadHandler.HandlePayloadAsync(queueItem.Payload, context, cancellationToken);
+                    }
+                    else
+                    {
+                        await payloadHandler.HandlePayloadAsync(queueItem.Payload, cancellationToken);
+                    }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
