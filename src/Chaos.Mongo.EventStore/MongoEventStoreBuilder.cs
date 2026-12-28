@@ -184,7 +184,8 @@ public sealed class MongoEventStoreBuilder<TAggregate> where TAggregate : class,
 
     /// <summary>
     /// Sets the number of additional attempts an append with store-assigned versions makes after the first
-    /// one, when another writer commits to the same stream concurrently. Defaults to 3.
+    /// one, when another writer commits to the same stream concurrently. Defaults to 3. An append to several
+    /// streams uses the lowest value of the participating stores.
     /// </summary>
     /// <param name="retries">The number of additional attempts; <c>0</c> disables retries.</param>
     /// <returns>This builder instance for method chaining.</returns>

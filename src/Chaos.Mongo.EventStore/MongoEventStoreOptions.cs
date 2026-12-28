@@ -76,7 +76,8 @@ public sealed class MongoEventStoreOptions<TAggregate> where TAggregate : class,
 
     /// <summary>
     /// Gets the number of additional attempts an append with store-assigned versions makes after the
-    /// first one, when another writer commits to the same stream concurrently. Defaults to 3.
+    /// first one, when another writer commits to the same stream concurrently. Defaults to 3. An append to
+    /// several streams uses the lowest value of the participating stores.
     /// </summary>
     public Int32 MaxAppendRetries { get; internal set; } = 3;
 

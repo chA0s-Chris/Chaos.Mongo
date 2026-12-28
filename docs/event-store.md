@@ -28,6 +28,7 @@ Event sourcing capabilities for MongoDB, built on top of `Chaos.Mongo`.
   - [Class Hierarchies](#class-hierarchies)
   - [Event Evolution](#event-evolution)
   - [Appending Events](#appending-events)
+  - [Appending to Several Streams](#appending-to-several-streams)
   - [Reading Events](#reading-events)
 - [Concurrency and Idempotency](#concurrency-and-idempotency)
   - [Store-Assigned Versions](#store-assigned-versions)
@@ -59,6 +60,7 @@ dotnet add package Chaos.Mongo.EventStore
 - **Idempotency**: Duplicate event detection via unique event IDs
 - **Checkpoints**: Optional periodic snapshots to speed up aggregate reconstruction
 - **Transactional Callbacks**: Execute additional operations (e.g., outbox messages) within the same transaction
+- **Multi-Stream Appends**: Change several aggregates, of one or several event stores, in one transaction
 
 > **GUID generation.** The examples use `Guid.CreateVersion7()`. The timestamp prefix can improve
 > index locality compared with random IDs. Use stream versions to order events, including events
@@ -361,6 +363,10 @@ If the callback manually aborts the transaction and returns normally, the append
 the aggregate even though the writes rolled back. Store-assigned versions stay on the supplied
 events, so reusing those instances selects explicit versions.
 
+Do not call `AppendEventsAsync` inside `onBeforeCommit` to change a second aggregate. The nested append opens its own
+transaction, so it stays committed when the outer one rolls back. Use
+[`IMultiEventStreamAppender`](#appending-to-several-streams) instead.
+
 ### Aggregate Repository
 
 `IAggregateRepository<TAggregate>` provides access to aggregate state:
@@ -409,7 +415,7 @@ services.AddMongo("mongodb://localhost:27017", "myDatabase")
 
 | Lifetime | Registrations |
 |---|---|
-| Scoped | `IEventStore<TAggregate>`, `IAggregateRepository<TAggregate>` and, with protection, `IPersonalDataEraser<TAggregate>` |
+| Scoped | `IEventStore<TAggregate>`, `IAggregateRepository<TAggregate>`, one `IMultiEventStreamAppender` for all stores and, with protection, `IPersonalDataEraser<TAggregate>` |
 | Singleton | `MongoEventStoreOptions<TAggregate>` and, with protection, `IEventStoreIntegrity<TAggregate>`. Anchoring or verification adds `IAnchorVerifier` and `IAnchorLeafReader`. |
 | Transient | `IMongoConfigurator` per store and for anchoring |
 | Hosted | Sealing sweep per protected aggregate unless disabled, plus one anchoring service per module with `WithIntegrityAnchoring` |
@@ -447,7 +453,7 @@ public sealed class OrderShippingJob(IServiceScopeFactory scopeFactory)
 | `WithCollectionPrefix(string prefix)`           | Sets collection name prefix                            | Aggregate type name |
 | `WithCheckpoints(int interval)`                 | Enables checkpoints at specified interval              | Disabled            |
 | `WithBulkWriteOptimization()`                   | Opts into the MongoDB 8+ client bulk-write append path | Disabled            |
-| `WithMaxAppendRetries(int retries)`             | Additional attempts of a store-assigned append that conflicts with concurrent writers | 3 |
+| `WithMaxAppendRetries(int retries)`             | Additional attempts of a store-assigned append that conflicts with concurrent writers; an append to several streams uses the lowest value of the participating stores | 3 |
 | `WithEventsCollectionSuffix(string suffix)`     | Sets events collection suffix                          | `_Events`           |
 | `WithCheckpointCollectionSuffix(string suffix)` | Sets checkpoint collection suffix                      | `_Checkpoints`      |
 | `WithIntegrityProtection(Action<IntegrityProtectionBuilder<TAggregate>>? configure)` | Enables [tamper evidence](tamper-evidence.md#enabling-protection) for the aggregate type | Disabled |
@@ -767,6 +773,87 @@ var aggregate = await _cartEventStore.AppendEventsAsync(
 // aggregate is a commit-time snapshot with all three events applied
 ```
 
+### Appending to Several Streams
+
+`IMultiEventStreamAppender` appends to several event streams in one transaction. Either all events, read models and
+checkpoints are committed, or none. The streams can belong to one event store or to different ones, and
+`WithEventStore` registers the service. This example assumes a second event store for `InventoryItemAggregate`, and that
+`OrderReservedEvent` and `StockReservedEvent` are registered with `WithEvent` in the store of their aggregate:
+
+```csharp
+using Chaos.Mongo.EventStore;
+
+public class OrderReservationService(IMultiEventStreamAppender appender)
+{
+    public async Task<OrderAggregate> ReserveAsync(Guid orderId, long orderRevision, Guid itemId, int quantity)
+    {
+        var batch = new MultiEventStreamAppendBatch()
+            .Add([new OrderReservedEvent { Id = Guid.CreateVersion7(), AggregateId = orderId }],
+                 expectedRevision: orderRevision)
+            .Add([new StockReservedEvent { Id = Guid.CreateVersion7(), AggregateId = itemId, Quantity = quantity }]);
+
+        var result = await appender.AppendAsync(batch);
+        return result.Get<OrderAggregate>(orderId);
+    }
+}
+```
+
+Use it only when the aggregates must never disagree. Every additional stream makes conflicts more likely and the
+transaction longer. When the second change may follow a moment later, append to one stream and trigger the other change
+with an [outbox message](#transactional-outbox-pattern).
+
+A stream is identified by its aggregate type and ID. Add each stream once, with all of its events. Event IDs must be
+unique within each store, also across its streams. Each stream uses either
+[store-assigned or explicit versions](#concurrency-and-idempotency), and the streams of a batch may differ in that.
+
+**When to supply `expectedRevision`.** It is optional for each stream:
+
+- Supply it when the decision depends on the state the caller saw, for example when a user confirmed a displayed order.
+  If the revision has changed, the whole batch fails with `MongoConcurrencyException`.
+- Omit it when the events apply to any current state and `Execute` enforces the rules, for example "reserve three
+  items if enough are in stock". If all versions in the batch are store-assigned, a concurrent change is then not an
+  error while retries remain: the events are executed again against the new state. No update is lost, because the
+  position of every event remains protected.
+
+**Conflicts and retries.** When all versions in the batch are store-assigned, a conflict in one stream reloads all
+streams, checks their expected revisions, executes all events again and retries. The number of retries is the lowest
+`WithMaxAppendRetries` value of the participating stores; when they are exhausted, the append throws
+`MongoConcurrencyException`. When any stream uses explicit versions, a conflict fails the batch immediately. A stream
+that changes while its earlier events are sealed for integrity protection also fails the batch without a retry. If the
+append throws, store-assigned versions are reset to `0` in all streams that use them.
+
+**Guarding an aggregate that does not change.** If the operation is valid only while another aggregate stays as it is,
+add an [observational event](#observational-events) for that aggregate with `expectedRevision`:
+
+```csharp
+batch.Add([new CustomerCreditCheckedEvent { Id = Guid.CreateVersion7(), AggregateId = customerId }],
+          expectedRevision: customer.Revision);
+```
+
+If a state change of the customer commits first, the batch fails with `MongoConcurrencyException`. Otherwise the
+customer's stream gains the event, and its read model and checkpoints stay unchanged. The aggregate must already exist.
+Do not guard heavily shared aggregates such as a global configuration this way: all batches that guard the same
+aggregate compete for its next position, which can exhaust the retries, and its stream grows with each of them.
+
+**The callback.** `AppendAsync` accepts an `onBeforeCommit` callback, which runs after the writes of all streams and
+receives the result with all aggregates. The rules of the [single append](#event-store-interface) apply: use the
+supplied session, leave the commit to the appender, make the callback safe to repeat, treat the aggregates as read-only
+and throw to signal failure. If the callback aborts the transaction itself and returns normally, the append returns the
+result although nothing was persisted.
+
+**Unknown outcomes.** If the driver cannot confirm the commit, for example after a lost connection, its error reaches the
+caller. The batch was then committed completely or not at all. Retry with the same event IDs. Before treating the retry
+or a `MongoDuplicateEventException` as success, confirm by those IDs that the original operation was committed; see
+[Idempotency](#idempotency).
+
+**Decorators.** The appender uses the options of each registered event store, but does not call
+`IEventStore<TAggregate>`. A decorator of that interface, for example for auditing, does not apply to multi-stream
+appends. Decorate `IMultiEventStreamAppender` as well if you need it there.
+
+**Tamper evidence.** Each protected stream keeps its own hash chain. The chains do not prove that events of different
+streams belong together. To record that relation, give the events a shared operation ID as a regular property, which
+the chain of each stream then covers.
+
 ### Reading Events
 
 ```csharp
@@ -792,7 +879,7 @@ await foreach (var evt in _eventStore.GetEventStreamAsync(aggregateId, fromVersi
 ## Concurrency and Idempotency
 
 An append runs in one of two modes, chosen by the events' `Version`: either all versions are `0` (store-assigned) or
-all are set explicitly. A batch that mixes both throws `ArgumentException`.
+all are set explicitly. Events of one stream that mix both throw `ArgumentException`.
 
 In both modes, `expectedRevision` states the aggregate revision the caller prepared the events against.
 With store-assigned versions, the store first checks whether any submitted ID is already stored. A retry of a committed
@@ -820,6 +907,7 @@ appended again.
 Consequences:
 
 - `Execute` must be deterministic — it already has to be for in-memory validation, and it may now run once per attempt.
+  Throw a new exception instance each time, because the event store [adds the affected stream](#affected-stream) to it.
 - `onBeforeCommit` can run more than once. Only writes in the aborted transaction roll back.
 - Concurrent observational writes leave the revision unchanged, so they cannot make `expectedRevision` stale.
   They can still take the next stream position repeatedly and exhaust the retry budget, causing
@@ -1101,9 +1189,9 @@ See [tamper-evidence roles](tamper-evidence.md#mongodb-roles) for the sweep, anc
 | `MongoEventValidationException` | Event preconditions not met, or an observational event has no preceding state-changing event          | Fix the event data or aggregate state |
 | `MongoEventStoreException` | Events exist but the read model is missing, or a [protection operation failed](tamper-evidence.md#exception-handling) | Restore the missing state or investigate the integrity failure. |
 | `NotSupportedException` | Bulk-write append on MongoDB before 8.0 | Disable the optimization or upgrade. |
-| `InvalidOperationException` | Invalid registration or an unreadable `buildInfo` server version during bulk-write detection | Check [registration](#registration-errors) and server compatibility. |
+| `InvalidOperationException` | Invalid registration, a multi-stream batch with an aggregate type that has no registered event store, or an unreadable `buildInfo` server version during bulk-write detection | Check [registration](#registration-errors) and server compatibility. |
 | `ArgumentOutOfRangeException` | Invalid builder limit | Check the interval and retry count. |
-| `ArgumentException`             | Invalid input (empty events, mixed aggregates, mixed unset and explicit versions, versions below 1, version gaps, non-sequential batches, a `PersonalDataErased<TAggregate>` event not created by the eraser, or an event type not registered via `WithEvent<TEvent>()`) | Fix caller code                       |
+| `ArgumentException`             | Invalid input (empty events, mixed aggregates, mixed unset and explicit versions, versions below 1, version gaps, non-sequential batches, a `PersonalDataErased<TAggregate>` event not created by the eraser, an event type not registered via `WithEvent<TEvent>()`, an empty multi-stream batch, or a stream added to it twice) | Fix caller code                       |
 
 ```csharp
 using Chaos.Mongo.EventStore.Errors;
@@ -1127,6 +1215,32 @@ catch (MongoEventValidationException ex)
 {
     _logger.LogError(ex, "Event validation failed");
     throw;  // Business logic error
+}
+```
+
+### Affected Stream
+
+When an append fails, `MongoEventStoreException` and its subclasses name the stream that caused the error in two
+properties. They are set for single and multi-stream appends:
+
+| Situation | `AggregateType` | `AggregateId` |
+|---|---|---|
+| Error caused by a stream, including a `MongoEventValidationException` thrown by `Execute` and the final `MongoConcurrencyException` after the retries are exhausted | Set | Set |
+| `MongoConcurrencyIndexMissingException`, which concerns the whole store | Set | `null` |
+| Exception thrown by `onBeforeCommit`, including errors that occur while a personal data erasure changes the stored events | `null` unless the callback sets it | `null` unless the callback sets it |
+| Error outside an append, for example while reading or verifying events | `null` | `null` |
+
+An exception thrown by `onBeforeCommit` propagates unchanged. Other exceptions from `Execute` do too. The
+`ArgumentException`s for invalid events name the aggregate type and ID in their message. For an empty event list there
+is no ID to name.
+
+The event store sets the properties on the exception that `Execute` throws, so `Execute` must create a new instance each
+time instead of throwing a shared one.
+
+```csharp
+catch (MongoConcurrencyException ex) when (ex.AggregateType == typeof(OrderAggregate))
+{
+    // The order changed since the user saw it.
 }
 ```
 

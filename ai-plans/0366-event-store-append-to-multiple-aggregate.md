@@ -19,27 +19,27 @@ The work stays one issue because the engine has no purpose without the new API. 
 
 ### Layer 2: API
 
-- [ ] One `IMultiEventStreamAppender.AppendAsync` call appends atomically to several streams of the same store and to streams of different stores.
-- [ ] An error in any stream or in `onBeforeCommit` that ends the append leaves no events, read models or checkpoints of any stream behind. It also undoes integrity data that the append added to older events, and writes that the callback made through its session.
-- [ ] When all versions in the batch are store-assigned, a retryable conflict in one stream reloads all streams, executes all events again and retries within the retry budget. When any stream uses explicit versions, a conflict fails the append immediately.
-- [ ] `expectedRevision` is optional for each stream. In a batch whose versions are all store-assigned, a concurrent write to a stream without `expectedRevision` causes no concurrency error within the retry budget and no lost update. The batch still fails when an event's `Execute` rejects the reloaded state or another stream's `expectedRevision` no longer matches.
-- [ ] Stores with different `MaxAppendRetries` values limit the batch to the lowest one.
-- [ ] With store-assigned versions, an already stored event ID in a later stream throws `MongoDuplicateEventException` for that stream, even when an earlier stream has new event IDs and a stale `expectedRevision`. No event is executed.
-- [ ] These inputs throw before any database access:
+- [x] One `IMultiEventStreamAppender.AppendAsync` call appends atomically to several streams of the same store and to streams of different stores.
+- [x] An error in any stream or in `onBeforeCommit` that ends the append leaves no events, read models or checkpoints of any stream behind. It also undoes integrity data that the append added to older events, and writes that the callback made through its session.
+- [x] When all versions in the batch are store-assigned, a retryable conflict in one stream reloads all streams, executes all events again and retries within the retry budget. When any stream uses explicit versions, a conflict fails the append immediately.
+- [x] `expectedRevision` is optional for each stream. In a batch whose versions are all store-assigned, a concurrent write to a stream without `expectedRevision` causes no concurrency error within the retry budget and no lost update. The batch still fails when an event's `Execute` rejects the reloaded state or another stream's `expectedRevision` no longer matches.
+- [x] Stores with different `MaxAppendRetries` values limit the batch to the lowest one.
+- [x] With store-assigned versions, an already stored event ID in a later stream throws `MongoDuplicateEventException` for that stream, even when an earlier stream has new event IDs and a stale `expectedRevision`. No event is executed.
+- [x] These inputs throw before any database access:
   - `ArgumentException` for an empty batch, for a stream added twice, and for every input that a single append rejects without reading the stream;
   - `InvalidOperationException` naming the aggregate type when no event store is registered for it.
-- [ ] A stale explicit version, a gap in explicit versions, a mismatching `expectedRevision`, a duplicate event ID and a failed event validation in any stream reject the whole batch with the same exception types as a single append and are not retried.
-- [ ] Errors identify the affected stream, for single and multi-stream appends:
+- [x] A stale explicit version, a gap in explicit versions, a mismatching `expectedRevision`, a duplicate event ID and a failed event validation in any stream reject the whole batch with the same exception types as a single append and are not retried.
+- [x] Errors identify the affected stream, for single and multi-stream appends:
   - a `MongoEventStoreException` caused by a stream exposes the type and ID of the aggregate, including the final `MongoConcurrencyException` after the retry budget is exhausted;
   - an `ArgumentException` that the library throws for one stream, including a stream added twice and every input rejected before database access, names both in its message; an empty event list has no ID to name.
-- [ ] When the append throws, store-assigned versions are reset to `0` on the events of all streams that use them.
-- [ ] Observational events, checkpoints, integrity protection and the bulk-write optimization work in one batch across stores with different settings:
+- [x] When the append throws, store-assigned versions are reset to `0` on the events of all streams that use them.
+- [x] Observational events, checkpoints, integrity protection and the bulk-write optimization work in one batch across stores with different settings:
   - every protected stream passes verification and, with integrity anchoring configured, yields an anchor candidate;
   - on MongoDB 8 or later, the commands of one transaction show a client bulk write for a store that enables the optimization and ordinary writes for a store that does not.
-- [ ] An observational event with `expectedRevision` guards an aggregate that the operation does not change. If the batch commits, the guarded stream gains that event, and its read model and checkpoints stay unchanged. If a state change of the guarded aggregate commits first, the batch fails with `MongoConcurrencyException` and persists nothing.
-- [ ] A test double for `IMultiEventStreamAppender` can read the submitted streams, events and expected revisions from the batch, return a result of its choice, and throw event store exceptions that name a stream.
-- [ ] Integration tests cover these behaviors, including concurrent batches with overlapping streams.
-- [ ] `docs/event-store.md`, `docs/testing.md` for test doubles, and the XML documentation cover:
+- [x] An observational event with `expectedRevision` guards an aggregate that the operation does not change. If the batch commits, the guarded stream gains that event, and its read model and checkpoints stay unchanged. If a state change of the guarded aggregate commits first, the batch fails with `MongoConcurrencyException` and persists nothing.
+- [x] A test double for `IMultiEventStreamAppender` can read the submitted streams, events and expected revisions from the batch, return a result of its choice, and throw event store exceptions that name a stream.
+- [x] Integration tests cover these behaviors, including concurrent batches with overlapping streams.
+- [x] `docs/event-store.md`, `docs/testing.md` for test doubles, and the XML documentation cover:
   - the new API and when to prefer the outbox;
   - when to supply `expectedRevision` and when to omit it;
   - the retry budget of a batch;
@@ -51,7 +51,7 @@ The work stays one issue because the engine has no purpose without the new API. 
   - that decorators of `IEventStore<TAggregate>` do not apply to multi-stream appends;
   - that hash chains do not link streams, and how a shared operation ID on the events records the relation;
   - why a nested `AppendEventsAsync` in `onBeforeCommit` is not atomic.
-- [ ] On this branch, `bash ./build.sh PackCheck` passes against the 1.0.0 baseline, and `bash ./build.sh Test` passes, including the coverage gate.
+- [x] On this branch, `bash ./build.sh PackCheck` passes against the 1.0.0 baseline, and `bash ./build.sh Test` passes, including the coverage gate.
 
 ## Technical Details
 
@@ -104,7 +104,7 @@ public sealed class MultiEventStreamAppendResult
 
 - The API is a new interface, because adding a member to `IEventStore<TAggregate>` would need a default implementation under the compatibility policy.
 - A stream is identified by aggregate type and ID everywhere, including the result lookup and the check for a stream added twice. Aggregates of different types may share an ID. Event IDs are unique per store, also across its streams; different stores may use the same event ID.
-- `Add` copies the events, takes the entry's `AggregateId` from the first one and throws `ArgumentException` when there is none. `AppendAsync` performs all other validation. It checks every event against the entry's `AggregateId`, because the events stay mutable after `Add`, and rejects a mismatch with `ArgumentException`.
+- `Add` copies the events, takes the entry's `AggregateId` from the first one and throws `ArgumentException` when there is none or when an event is `null`. `AppendAsync` performs all other validation. It checks every event against the entry's `AggregateId`, because the events stay mutable after `Add`, and rejects a mismatch with `ArgumentException`.
 - Entries are created only by `Add`; their types have no public or protected constructors.
 - `Get` throws `KeyNotFoundException` when the result holds no aggregate of exactly that type and ID. The result's constructor is public for test doubles and rejects duplicates with `ArgumentException`.
 - `WithEventStore<TAggregate>` registers the service once as scoped, whatever the number of stores. All stores of a container share one `IMongoHelper`, so one session covers them.

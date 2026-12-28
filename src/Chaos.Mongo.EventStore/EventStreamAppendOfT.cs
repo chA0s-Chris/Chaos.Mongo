@@ -14,11 +14,6 @@ using MongoDB.Driver;
 internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
     where TAggregate : class, IAggregate, new()
 {
-    /// <summary>
-    /// The name of the parameter that supplies the events in every public append method.
-    /// </summary>
-    private const String EventsParameterName = "events";
-
     private readonly List<Event<TAggregate>> _events;
     private readonly Int64? _expectedRevision;
     private readonly IMongoHelper _mongoHelper;
@@ -47,19 +42,13 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
         _expectedRevision = expectedRevision;
     }
 
-    /// <summary>
-    /// Gets or sets a callback invoked between reading the stream head and reading the read model, which
-    /// lets tests commit a competing event deterministically at that point.
-    /// </summary>
-    public Func<CancellationToken, Task>? AfterStreamHeadRead { get; set; }
-
-    /// <summary>
-    /// Gets the aggregate with the events of the current attempt applied.
-    /// </summary>
-    public TAggregate Aggregate
+    /// <inheritdoc/>
+    public override TAggregate Aggregate
         => _aggregate ?? throw new InvalidOperationException("The events of this append have not been executed yet.");
 
     public override Guid AggregateId { get; }
+
+    public override Type AggregateType => typeof(TAggregate);
 
     public override Int32 MaxAppendRetries => _options.MaxAppendRetries;
 
@@ -297,10 +286,16 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
         // A forged erasure event would document erasures that never happened; only the eraser appends one.
         if (_events.Any(e => e is PersonalDataErased<TAggregate> { CreatedByEraser: false }))
         {
-            throw new ArgumentException(
+            throw CreateInvalidEventsException(
                 $"{nameof(PersonalDataErased<TAggregate>)} events are appended only by {nameof(IPersonalDataEraser<TAggregate>)}." +
-                $"{nameof(IPersonalDataEraser<TAggregate>.ErasePersonalDataAsync)}.",
-                EventsParameterName);
+                $"{nameof(IPersonalDataEraser<TAggregate>.ErasePersonalDataAsync)}.");
+        }
+
+        // Callers without nullable annotations can still supply null.
+        IReadOnlyList<Event<TAggregate>?> uncheckedEvents = _events;
+        if (uncheckedEvents.Contains(null))
+        {
+            throw CreateInvalidEventsException("Events must not be null.");
         }
 
         // An unregistered type would append without error, then fail to deserialize on every later read:
@@ -309,10 +304,9 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
         var unregisteredEvent = _events.FirstOrDefault(e => e is not PersonalDataErased<TAggregate> && !_options.EventTypes.ContainsKey(e.GetType()));
         if (unregisteredEvent is not null)
         {
-            throw new ArgumentException(
+            throw CreateInvalidEventsException(
                 $"The event type '{unregisteredEvent.GetType()}' was not registered with " +
-                $"{nameof(MongoEventStoreBuilder<TAggregate>)}.{nameof(MongoEventStoreBuilder<TAggregate>.WithEvent)}<TEvent>().",
-                EventsParameterName);
+                $"{nameof(MongoEventStoreBuilder<TAggregate>)}.{nameof(MongoEventStoreBuilder<TAggregate>.WithEvent)}<TEvent>().");
         }
 
         _now = now;
@@ -461,6 +455,13 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
             _ => null
         };
     }
+
+    /// <summary>
+    /// Creates the exception for events the caller must correct. It names the stream, because a batch can contain
+    /// several of them.
+    /// </summary>
+    private ArgumentException CreateInvalidEventsException(String message)
+        => new($"{message} The events were supplied for aggregate '{AggregateId}' of type '{typeof(TAggregate)}'.", EventsParameterName);
 
     /// <summary>
     /// Creates the exception describing an append whose first event version was already committed.
@@ -643,9 +644,8 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
         {
             if (@event.AggregateId != AggregateId)
             {
-                throw new ArgumentException(
-                    $"All events must target the same aggregate. Expected '{AggregateId}', but found '{@event.AggregateId}'.",
-                    EventsParameterName);
+                throw CreateInvalidEventsException(
+                    $"All events must target the same aggregate. Expected '{AggregateId}', but found '{@event.AggregateId}'.");
             }
         }
 
@@ -657,9 +657,8 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
 
         if (unsetVersions > 0)
         {
-            throw new ArgumentException(
-                "Events must either all leave their version unset (0) to have it assigned by the event store, or all set it explicitly.",
-                EventsParameterName);
+            throw CreateInvalidEventsException(
+                "Events must either all leave their version unset (0) to have it assigned by the event store, or all set it explicitly.");
         }
 
         var firstVersion = _events[0].Version;
@@ -668,18 +667,16 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
             var expectedBatchVersion = firstVersion + index;
             if (_events[index].Version != expectedBatchVersion)
             {
-                throw new ArgumentException(
+                throw CreateInvalidEventsException(
                     "Events must have sequential versions. " +
-                    $"Expected version {expectedBatchVersion}, but found {_events[index].Version}.",
-                    EventsParameterName);
+                    $"Expected version {expectedBatchVersion}, but found {_events[index].Version}.");
             }
         }
 
         if (firstVersion < 1)
         {
-            throw new ArgumentException(
-                $"Event versions must start at 1, but found {firstVersion}.",
-                EventsParameterName);
+            throw CreateInvalidEventsException(
+                $"Event versions must start at 1, but found {firstVersion}.");
         }
 
         return false;
@@ -701,10 +698,9 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
         var expectedVersion = _head.Version + 1;
         if (firstVersion != expectedVersion)
         {
-            throw new ArgumentException(
+            throw CreateInvalidEventsException(
                 $"Events must have sequential versions starting from {expectedVersion}. " +
-                $"Expected version {expectedVersion}, but found {firstVersion}.",
-                EventsParameterName);
+                $"Expected version {expectedVersion}, but found {firstVersion}.");
         }
     }
 }

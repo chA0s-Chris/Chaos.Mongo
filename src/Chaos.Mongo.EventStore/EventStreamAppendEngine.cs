@@ -60,10 +60,10 @@ internal sealed class EventStreamAppendEngine
 
                 if (retry >= maxRetries)
                 {
-                    throw new MongoConcurrencyException(
-                        $"A concurrency conflict occurred — the append to aggregate '{conflict.Stream.AggregateId}' still conflicted with concurrent " +
-                        $"writers after {maxRetries} retries (MaxAppendRetries).",
-                        conflict.Exception);
+                    throw WithStream(conflict.Stream, new MongoConcurrencyException(
+                                         $"A concurrency conflict occurred — the append to aggregate '{conflict.Stream.AggregateId}' still conflicted with concurrent " +
+                                         $"writers after {maxRetries} retries (MaxAppendRetries).",
+                                         conflict.Exception));
                 }
             }
         }
@@ -79,6 +79,33 @@ internal sealed class EventStreamAppendEngine
     }
 
     /// <summary>
+    /// Runs one step of a stream and attributes the event store errors it throws to that stream.
+    /// </summary>
+    private static async Task RunStepAsync(EventStreamAppend stream, Func<Task> step)
+    {
+        try
+        {
+            await step();
+        }
+        catch (MongoEventStoreException ex)
+        {
+            WithStream(stream, ex);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Records on the exception which stream caused it. A missing concurrency index concerns the whole store, so
+    /// that exception names only the aggregate type.
+    /// </summary>
+    private static TException WithStream<TException>(EventStreamAppend stream, TException exception)
+        where TException : MongoEventStoreException
+    {
+        exception.SetStream(stream.AggregateType, exception is MongoConcurrencyIndexMissingException ? null : stream.AggregateId);
+        return exception;
+    }
+
+    /// <summary>
     /// Makes one attempt to append to all streams. Returns a conflict instead of throwing it when another writer
     /// committed to a stream after it was read, so store-assigned appends can retry against fresh state.
     /// </summary>
@@ -91,22 +118,24 @@ internal sealed class EventStreamAppendEngine
         // checked, so a retried batch is reported as a duplicate even when an earlier stream has moved on.
         foreach (var stream in streams)
         {
-            await stream.AssignPositionsAsync(cancellationToken);
+            await RunStepAsync(stream, () => stream.AssignPositionsAsync(cancellationToken));
         }
 
         // 2. Apply the events in memory (may throw MongoEventValidationException)
         foreach (var stream in streams)
         {
-            if (await stream.ExecuteAsync(cancellationToken) is { } conflict)
+            MongoConcurrencyException? conflict = null;
+            await RunStepAsync(stream, async () => conflict = await stream.ExecuteAsync(cancellationToken));
+            if (conflict is not null)
             {
-                return new Conflict(stream, conflict);
+                return new Conflict(stream, WithStream(stream, conflict));
             }
         }
 
         // 3. Everything that cannot run inside the transaction, or need not
         foreach (var stream in streams)
         {
-            await stream.PrepareWritesAsync(cancellationToken);
+            await RunStepAsync(stream, () => stream.PrepareWritesAsync(cancellationToken));
         }
 
         // 4. Persist the changes of all streams inside one transaction
@@ -117,7 +146,7 @@ internal sealed class EventStreamAppendEngine
                 {
                     foreach (var stream in streams)
                     {
-                        await stream.PersistAsync(session, ct);
+                        await RunStepAsync(stream, () => stream.PersistAsync(session, ct));
                     }
 
                     // Invoke the user callback for additional transactional operations
@@ -135,13 +164,13 @@ internal sealed class EventStreamAppendEngine
             if (ex.IsConcurrencyIndex)
             {
                 return new Conflict(ex.Stream,
-                                    new MongoConcurrencyException(
-                                        "A concurrency conflict occurred — another process inserted an event for this aggregate version.",
-                                        ex.InnerException));
+                                    WithStream(ex.Stream, new MongoConcurrencyException(
+                                                   "A concurrency conflict occurred — another process inserted an event for this aggregate version.",
+                                                   ex.InnerException)));
             }
 
-            throw new MongoDuplicateEventException(
-                "An event with the same ID already exists (idempotency conflict).", ex.InnerException);
+            throw WithStream(ex.Stream, new MongoDuplicateEventException(
+                                 "An event with the same ID already exists (idempotency conflict).", ex.InnerException));
         }
     }
 

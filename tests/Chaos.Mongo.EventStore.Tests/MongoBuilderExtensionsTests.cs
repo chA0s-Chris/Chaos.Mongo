@@ -213,6 +213,19 @@ public class MongoBuilderExtensionsTests
     }
 
     [Test]
+    public void WithEventStore_SeveralStores_RegisterOneScopedMultiEventStreamAppender()
+    {
+        var services = new ServiceCollection();
+        var builder = new MongoBuilder(services);
+
+        builder.WithEventStore<TestAggregate>(es => es.WithEvent<TestCreatedEvent>())
+               .WithEventStore<OtherAggregate>(es => es.WithEvent<OtherCreatedEvent>());
+
+        services.Where(s => s.ServiceType == typeof(IMultiEventStreamAppender))
+                .Should().ContainSingle().Which.Lifetime.Should().Be(ServiceLifetime.Scoped);
+    }
+
+    [Test]
     public void WithEventStore_ReturnsSameBuilder()
     {
         var services = new ServiceCollection();

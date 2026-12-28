@@ -1,1 +1,20 @@
 #nullable enable
+Chaos.Mongo.EventStore.Errors.MongoEventStoreException.AggregateId.get -> System.Guid?
+Chaos.Mongo.EventStore.Errors.MongoEventStoreException.AggregateId.init -> void
+Chaos.Mongo.EventStore.Errors.MongoEventStoreException.AggregateType.get -> System.Type?
+Chaos.Mongo.EventStore.Errors.MongoEventStoreException.AggregateType.init -> void
+Chaos.Mongo.EventStore.IMultiEventStreamAppender
+Chaos.Mongo.EventStore.IMultiEventStreamAppender.AppendAsync(Chaos.Mongo.EventStore.MultiEventStreamAppendBatch! batch, System.Func<MongoDB.Driver.IClientSessionHandle!, Chaos.Mongo.EventStore.MultiEventStreamAppendResult!, Chaos.Mongo.IMongoHelper!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>? onBeforeCommit = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.EventStore.MultiEventStreamAppendResult!>!
+Chaos.Mongo.EventStore.MultiEventStreamAppendBatch
+Chaos.Mongo.EventStore.MultiEventStreamAppendBatch.Add<TAggregate>(System.Collections.Generic.IEnumerable<Chaos.Mongo.EventStore.Event<TAggregate!>!>! events, long? expectedRevision = null) -> Chaos.Mongo.EventStore.MultiEventStreamAppendBatch!
+Chaos.Mongo.EventStore.MultiEventStreamAppendBatch.Entries.get -> System.Collections.Generic.IReadOnlyList<Chaos.Mongo.EventStore.MultiEventStreamAppendEntry!>!
+Chaos.Mongo.EventStore.MultiEventStreamAppendBatch.MultiEventStreamAppendBatch() -> void
+Chaos.Mongo.EventStore.MultiEventStreamAppendEntry
+Chaos.Mongo.EventStore.MultiEventStreamAppendEntry.AggregateId.get -> System.Guid
+Chaos.Mongo.EventStore.MultiEventStreamAppendEntry.AggregateType.get -> System.Type!
+Chaos.Mongo.EventStore.MultiEventStreamAppendEntry.ExpectedRevision.get -> long?
+Chaos.Mongo.EventStore.MultiEventStreamAppendEntry<TAggregate>
+Chaos.Mongo.EventStore.MultiEventStreamAppendEntry<TAggregate>.Events.get -> System.Collections.Generic.IReadOnlyList<Chaos.Mongo.EventStore.Event<TAggregate!>!>!
+Chaos.Mongo.EventStore.MultiEventStreamAppendResult
+Chaos.Mongo.EventStore.MultiEventStreamAppendResult.Get<TAggregate>(System.Guid aggregateId) -> TAggregate!
+Chaos.Mongo.EventStore.MultiEventStreamAppendResult.MultiEventStreamAppendResult(System.Collections.Generic.IEnumerable<Chaos.Mongo.EventStore.IAggregate!>! aggregates) -> void
