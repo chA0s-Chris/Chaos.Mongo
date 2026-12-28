@@ -75,6 +75,20 @@ public class PersonalDataErasureIntegrationTests
     }
 
     [Test]
+    public async Task AppendEventsAsync_ErasureEventNotCreatedByTheEraserAfterNull_ThrowsArgumentException()
+    {
+        var context = await CreateContextAsync();
+        var forged = new PersonalDataErased<LedgerAggregate>
+        {
+            AggregateId = Guid.NewGuid()
+        };
+
+        var act = () => context.Store.AppendEventsAsync([null!, forged]);
+
+        await act.Should().ThrowAsync<ArgumentException>().WithMessage("*appended only by*");
+    }
+
+    [Test]
     public async Task ErasePersonalDataAsync_AlreadyErasedValues_SkipsThemAndAppendsNothingWhenNoneLeft()
     {
         var context = await CreateContextAsync();
