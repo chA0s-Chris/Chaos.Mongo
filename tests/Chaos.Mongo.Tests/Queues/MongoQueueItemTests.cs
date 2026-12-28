@@ -14,6 +14,85 @@ using NUnit.Framework;
 public class MongoQueueItemTests
 {
     [Test]
+    public void CreateTerminal_AllValuesGiven_SetsThem()
+    {
+        // Arrange
+        var payload = new TestPayload();
+        var id = ObjectId.GenerateNewId();
+        var createdUtc = new DateTime(2025, 6, 1, 12, 0, 0, DateTimeKind.Utc);
+        var closedUtc = new DateTime(2025, 6, 1, 12, 5, 0, DateTimeKind.Utc);
+
+        // Act
+        var item = MongoQueueItem.CreateTerminal(payload, id, createdUtc, attemptCount: 3, "handler failed", closedUtc);
+
+        // Assert
+        item.Payload.Should().BeSameAs(payload);
+        item.PayloadType.Should().Be(typeof(TestPayload).FullName);
+        item.Id.Should().Be(id);
+        item.CreatedUtc.Should().Be(createdUtc);
+        item.AttemptCount.Should().Be(3);
+        item.Error.Should().Be("handler failed");
+        item.ClosedUtc.Should().Be(closedUtc);
+    }
+
+    [TestCase(0)]
+    [TestCase(-1)]
+    public void CreateTerminal_AttemptCountBelowOne_ThrowsArgumentOutOfRangeException(Int64 attemptCount)
+    {
+        var act = () => MongoQueueItem.CreateTerminal(new TestPayload(), attemptCount: attemptCount);
+
+        act.Should().Throw<ArgumentOutOfRangeException>().WithParameterName("attemptCount");
+    }
+
+    [TestCase(DateTimeKind.Local)]
+    [TestCase(DateTimeKind.Unspecified)]
+    public void CreateTerminal_NonUtcTime_ThrowsArgumentException(DateTimeKind kind)
+    {
+        // Arrange
+        var time = new DateTime(2025, 6, 1, 12, 0, 0, kind);
+
+        // Act
+        var withCreationTime = () => MongoQueueItem.CreateTerminal(new TestPayload(), createdUtc: time);
+        var withClosingTime = () => MongoQueueItem.CreateTerminal(new TestPayload(), closedUtc: time);
+
+        // Assert
+        withCreationTime.Should().Throw<ArgumentException>().WithParameterName("createdUtc");
+        withClosingTime.Should().Throw<ArgumentException>().WithParameterName("closedUtc");
+    }
+
+    [Test]
+    public void CreateTerminal_NullPayload_ThrowsArgumentNullException()
+    {
+        var act = () => MongoQueueItem.CreateTerminal<TestPayload>(null!);
+
+        act.Should().Throw<ArgumentNullException>().WithParameterName("payload");
+    }
+
+    [Test]
+    public void CreateTerminal_OnlyPayload_ReturnsATerminalItemWithoutLock()
+    {
+        // Arrange
+        var before = DateTime.UtcNow;
+
+        // Act
+        var item = MongoQueueItem.CreateTerminal(new TestPayload());
+        var other = MongoQueueItem.CreateTerminal(new TestPayload());
+
+        // Assert
+        item.Id.Should().NotBe(ObjectId.Empty).And.NotBe(other.Id);
+        item.IsClosed.Should().BeTrue();
+        item.IsTerminal.Should().BeTrue();
+        item.IsLocked.Should().BeFalse();
+        item.LockedUtc.Should().BeNull();
+        item.DeferredUtc.Should().BeNull();
+        item.Error.Should().BeNull();
+        item.AttemptCount.Should().Be(1);
+        item.CreatedUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
+        item.CreatedUtc.Kind.Should().Be(DateTimeKind.Utc);
+        item.ClosedUtc.Should().Be(item.CreatedUtc);
+    }
+
+    [Test]
     public void Deserialize_DocumentWithUnrecognizedElement_DeserializesSuccessfully()
     {
         // Arrange
@@ -61,6 +140,7 @@ public class MongoQueueItemTests
         result.ClosedUtc.Should().BeNull();
         result.LockedUtc.Should().BeNull();
         result.DeferredUtc.Should().BeNull();
+        result.Error.Should().BeNull();
         result.Payload.Name.Should().Be("payload-value");
     }
 
@@ -115,6 +195,7 @@ public class MongoQueueItemTests
             ClosedUtc = new DateTime(2025, 6, 1, 12, 5, 0, DateTimeKind.Utc),
             LockedUtc = new DateTime(2025, 6, 1, 12, 1, 0, DateTimeKind.Utc),
             DeferredUtc = new DateTime(2025, 6, 1, 12, 2, 0, DateTimeKind.Utc),
+            Error = "handler failed",
             Payload = new TestPayload
             {
                 Name = "payload-value"
@@ -133,6 +214,7 @@ public class MongoQueueItemTests
             nameof(MongoQueueItem.IsTerminal),
             nameof(MongoQueueItem.LockedUtc),
             nameof(MongoQueueItem.DeferredUtc),
+            nameof(MongoQueueItem.Error),
             nameof(MongoQueueItem.AttemptCount),
             nameof(MongoQueueItem<TestPayload>.Payload),
             nameof(MongoQueueItem<TestPayload>.PayloadType)
@@ -173,6 +255,7 @@ public class MongoQueueItemTests
             ClosedUtc = new DateTime(2025, 6, 1, 12, 5, 0, DateTimeKind.Utc),
             LockedUtc = new DateTime(2025, 6, 1, 12, 1, 0, DateTimeKind.Utc),
             DeferredUtc = new DateTime(2025, 6, 1, 12, 2, 0, DateTimeKind.Utc),
+            Error = "handler failed",
             Payload = new TestPayload
             {
                 Name = "payload-value"
@@ -191,6 +274,7 @@ public class MongoQueueItemTests
             nameof(MongoQueueItem.IsTerminal),
             nameof(MongoQueueItem.LockedUtc),
             nameof(MongoQueueItem.DeferredUtc),
+            nameof(MongoQueueItem.Error),
             nameof(MongoQueueItem.AttemptCount),
             nameof(MongoQueueItem<TestPayload>.Payload),
             nameof(MongoQueueItem<TestPayload>.PayloadType)

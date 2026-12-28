@@ -5,11 +5,11 @@ Guidance for testing application code that depends on Chaos.Mongo.
 ## Unit Tests: Mocking the Public Interfaces
 
 Chaos.Mongo's core services are plain interfaces — `IMongoHelper`, `IMongoMigrationRunner`,
-`IMongoConfiguratorRunner`, `IMongoQueue<TPayload>`, `IEventStore<TAggregate>` (`Chaos.Mongo.EventStore`), `IOutbox`
-(`Chaos.Mongo.Outbox`), `IGridFSBucket<TMetadata>` (`Chaos.Mongo.GridFS`), and similar — so unit tests that only
-exercise in-memory logic can depend on a hand-crafted test double instead of a real database. Implement only the
-members your code under test uses; throw `NotImplementedException` from the rest so an unexpected call fails loudly
-instead of returning a misleading default:
+`IMongoConfiguratorRunner`, `IMongoQueue<TPayload>`, `IMongoQueueDeadLetters<TPayload>`, `IEventStore<TAggregate>`
+(`Chaos.Mongo.EventStore`), `IOutbox` (`Chaos.Mongo.Outbox`), `IGridFSBucket<TMetadata>` (`Chaos.Mongo.GridFS`), and
+similar — so unit tests that only exercise in-memory logic can depend on a hand-crafted test double instead of a real
+database. Implement only the members your code under test uses; throw `NotImplementedException` from the rest so an
+unexpected call fails loudly instead of returning a misleading default:
 
 ```csharp
 using Chaos.Mongo;
@@ -134,6 +134,25 @@ var indexes = await users.Indexes.ListAsync();
 Pass a real `IMongoHelper` from an [integration test](#integration-tests-a-real-database) when the migration's
 effect, such as an index, can only be observed on a real database; pass a hand-crafted
 [fake](#unit-tests-mocking-the-public-interfaces) when the migration's logic can be verified without one.
+
+## Testing Dead-Letter Code
+
+Code that manages [dead-lettered queue items](queues.md#dead-lettered-items) depends on `IMongoQueueDeadLetters<TPayload>`,
+which a hand-crafted double can implement. The library sets the state of a queue item, so create the items the double
+returns with `MongoQueueItem.CreateTerminal`:
+
+```csharp
+using Chaos.Mongo.Queues;
+
+var item = MongoQueueItem.CreateTerminal(
+    new EmailMessage { To = "ada@example.org" },
+    attemptCount: 3,
+    error: "The SMTP server did not respond");
+```
+
+Only the payload is required. The identifier, the creation time, the attempt count, the failure message and the closing
+time are optional; they default to a generated identifier, the current UTC time, `1`, no message, and the current UTC time.
+The item is terminal and holds no lock, like one that `ListAsync` or `GetAsync` returns.
 
 ## Testing an Outbox Publisher
 
