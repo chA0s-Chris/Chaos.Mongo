@@ -19,8 +19,8 @@ The goal is a method on `IOutbox` that adds several messages of one payload type
 - [x] Automated tests cover the behavior above.
 - [x] `docs/transactional-outbox.md` and the XML documentation describe the method, including the shared correlation ID, the empty collection and the exceptions.
 - [x] `bash ./build.sh PackCheck` passes, which validates the packages against 1.0.0, without a compatibility suppression.
-- [ ] `dotnet build -c Release Chaos.Mongo.slnx` completes without warnings.
-- [ ] `bash ./build.sh Test` passes with the primary MongoDB image. It runs the complete test suite and enforces at least 95% merged line coverage and 90% for each package.
+- [x] `dotnet build -c Release Chaos.Mongo.slnx` completes without warnings.
+- [x] `bash ./build.sh Test` passes with the primary MongoDB image. It runs the complete test suite and enforces at least 95% merged line coverage and 90% for each package.
 
 ## Technical Details
 
