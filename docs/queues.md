@@ -97,7 +97,7 @@ A later call overrides an earlier one: `WithAutoStartSubscription()` and `Withou
 
 A configured `WithMaxRetries` value of `N` allows `N + 1` total delivery attempts before an item becomes terminal. A granted lock acquisition, not only a thrown handler exception, counts as a delivery attempt. `WithNoRetry()` allows exactly one attempt: the item becomes terminal only if that attempt fails or is abandoned, not merely by being acquired. A queue counts attempts like the transactional outbox's `WithMaxRetries`, but unlike the outbox it does not accept `0`: `WithMaxRetries(0)` throws `ArgumentOutOfRangeException`, and `WithNoRetry()` is the way to disable retries. In the outbox, `WithMaxRetries(0)` is valid and grants one attempt; see [Retries and Backoff](transactional-outbox.md#retries-and-backoff).
 
-Terminal failed items are excluded from TTL cleanup so they remain available for dead-letter handling.
+Terminal failed items are excluded from TTL cleanup so they remain available for dead-letter handling; see [Dead-lettered items](#dead-lettered-items).
 
 ## Publish messages
 
@@ -228,7 +228,12 @@ The prioritizer is shared by registered queues, so provide a deterministic fallb
   of resolved — the process crashes or the handler hangs past the lease — leaves the item locked until the lease
   expires; the next reclaim then finds the existing count `2 > 1` and transitions the item straight to terminal.
 - Successful items are retained for one hour by default and removed by a TTL index on `ClosedUtc`.
-- Terminal items remain queryable for inspection and dead-letter workflows.
+- When a failure is handled, its exception message is stored in the item's `Error`, whether the item is retried or
+  becomes terminal. The message describes the last failure, not the current state: it stays on an item that succeeds
+  after a retry. The write that stores it before a retry is best effort. `Error` can therefore hold an earlier message,
+  or be `null`, for example when every attempt was abandoned by a crash.
+- Terminal items stay in the collection until you requeue or delete them; see
+  [Dead-lettered items](#dead-lettered-items).
 - For when `chaos.mongo.queue.lock.recovered` is recorded, see the [Diagnostics](#diagnostics) table.
 - An idle subscription waits at most `min(LockLeaseTime, 1 second)` before it polls for available items again, on
   every deployment, so a lease above one second does not slow polling. On a replica set or sharded cluster,
@@ -248,14 +253,75 @@ the stop still waits behind another stop or start, makes that wait throw as befo
 down in the background, and a later `StartSubscriptionAsync` waits for that shutdown
 (bounded by its own token) before it creates a new subscription.
 
+## Dead-lettered items
+
+An item whose attempts are exhausted is terminal, or dead-lettered. It stays in the queue's collection, is never retried on
+its own and never expires. `WithQueue` registers `IMongoQueueDeadLetters<TPayload>` to work with these items:
+
+```csharp
+using Chaos.Mongo.Queues;
+
+public sealed class EmailDeadLetterService(IMongoQueueDeadLetters<EmailMessage> deadLetters)
+{
+    public async Task RequeueTimeoutsAsync(CancellationToken cancellationToken = default)
+    {
+        const int pageSize = 100;
+        IReadOnlyList<MongoQueueItem> page = [];
+
+        do
+        {
+            page = await deadLetters.ListAsync(page.LastOrDefault()?.Id, pageSize, cancellationToken);
+
+            foreach (var item in page.Where(item => item.Error?.Contains("timeout") == true))
+            {
+                await deadLetters.RequeueAsync(item.Id, cancellationToken);
+            }
+        } while (page.Count == pageSize);
+    }
+}
+```
+
+| Member | Effect |
+|---|---|
+| `ListAsync(afterId, limit)` | Returns one page, ordered by `Id`, without reading the payloads. Pass the last `Id` of a page to get the next one. |
+| `CountAsync()` | Counts the dead-lettered items. |
+| `GetAsync(id)` | Reads one item with its typed payload, or `null` if it isn't dead-lettered. If the payload cannot be deserialized, the driver's exception propagates. |
+| `RequeueAsync(id)`, `RequeueAllAsync()` | Make items available again with their full retry budget: `AttemptCount` starts at `0`, and `Error` is cleared. |
+| `DeleteAsync(id)`, `DeleteAllAsync()` | Delete items. |
+
+The non-generic `IMongoQueueDeadLetters` has every member except `GetAsync`. Resolve `IEnumerable<IMongoQueueDeadLetters>`
+to work with all queues of an application, and tell them apart by their `QueueDefinition`.
+
+Keep these points in mind:
+
+- `RequeueAsync` and `DeleteAsync` return `false` and change nothing when the item doesn't exist or isn't dead-lettered at
+  that moment, for example because someone else has just requeued it. An item that was requeued and has exhausted its
+  attempts again is dead-lettered again under the same `Id`.
+- `RequeueAllAsync` and `DeleteAllAsync` affect every item that is dead-lettered when the operation reaches it, including
+  items you haven't listed. An item that becomes dead-lettered while you read pages can be missing from the listing if its
+  `Id` precedes the current page. Each item changes atomically, the operation as a whole doesn't; it can be repeated after
+  an interruption.
+- A requeue repeats the delivery. The handler must tolerate that an earlier attempt already did part of the work.
+- A requeued item keeps its `Id` and `CreatedUtc`. With the default prioritizer it is therefore selected before newer items,
+  so requeueing a large backlog can delay new work. `chaos.mongo.queue.processing.queue_age` includes the time the item was
+  dead-lettered, and requeueing old items can trigger alerts on it.
+- The service works without a running subscription, but only a running subscription processes requeued items. An idle one
+  finds them within about a second.
+- The service creates no indexes. Listing and counting use `IX_Queue_Processing`, which exists once a subscription of the
+  queue has started; without it, they scan the collection.
+- Requeueing and deleting are logged at information level, but recorded in no metric. They need an acknowledged write
+  concern and throw `InvalidOperationException` without one.
+- A dead-lettered item keeps the exception message unchanged in `Error` until the item is requeued or deleted. Don't put
+  secrets or personal data into exception messages.
+
 ## Queue items, services and indexes
 
-Each queue item is stored as a `MongoQueueItem<TPayload>` document, which derives from the non-generic `MongoQueueItem`. The library writes these documents; application code reads them, for example to inspect terminal items for dead-letter handling, from the collection named by `IMongoQueue<TPayload>.QueueDefinition.CollectionName`:
+Each queue item is stored as a `MongoQueueItem<TPayload>` document, which derives from the non-generic `MongoQueueItem`. The library writes these documents; application code can read them from the collection named by `IMongoQueue<TPayload>.QueueDefinition.CollectionName`:
 
-- `MongoQueueItem` holds the processing state: `Id` (an `ObjectId`), `CreatedUtc`, `AttemptCount`, `IsLocked` and `LockedUtc`, `DeferredUtc` (set when a failed attempt was deferred for a retry), `IsClosed` and `ClosedUtc`, and `IsTerminal`.
+- `MongoQueueItem` holds the processing state: `Id` (an `ObjectId`), `CreatedUtc`, `AttemptCount`, `IsLocked` and `LockedUtc`, `DeferredUtc` (set when a failed attempt was deferred for a retry), `Error` (the message of the last handled failure), `IsClosed` and `ClosedUtc`, and `IsTerminal`.
 - `MongoQueueItem<TPayload>` adds `Payload` and `PayloadType`, the full name of the payload type.
 
-To inspect terminal items, read them as the non-generic `MongoQueueItem`. It ignores the payload, so it also reads items whose payload cannot be deserialized, which are among the items that become terminal.
+To work with terminal items, use [`IMongoQueueDeadLetters<TPayload>`](#dead-lettered-items). It lists them as the non-generic `MongoQueueItem`, so it also covers items whose payload cannot be deserialized.
 
 Two services shape the queues and can be replaced:
 
@@ -293,8 +359,8 @@ The instruments are:
 | `chaos.mongo.queue.lock.recovered` | Counter | None | Acquisitions that recovered an expired or malformed lock, granted another attempt and found no deferred-retry marker. Usually the previous attempt was abandoned (a crash, or a handler that outlived its lease); a failed follow-up write of an attempt also leads to an increment if a later acquisition grants another attempt: the deferred-retry marker of a handled failure, the completion of a successful handler (which can then run again), or the lock release after a shutdown-caused cancellation. With no attempt left, that acquisition marks the item terminal instead. |
 | `chaos.mongo.queue.lock.recovery_age` | Histogram (s) | None | Age of the recovered lock, measured from `LockedUtc`, or from `CreatedUtc` when `LockedUtc` is missing. Recorded with every `chaos.mongo.queue.lock.recovered` increment. |
 | `chaos.mongo.queue.processing.duration` | Histogram (s) | `queue.cleanup_mode` | Time from the start of the successful attempt's lock acquisition until its item was closed or deleted. Recorded only for successful items. |
-| `chaos.mongo.queue.processing.failed` | Counter | `queue.result` | Failed processing. `retry`: a granted attempt failed in the handler, while resolving the handler or while reading the payload, and attempts remain. `terminal`: the item was marked terminal, either after its last allowed attempt failed or when a lock acquisition found its attempts exhausted; the latter records no lock recovery. |
-| `chaos.mongo.queue.processing.queue_age` | Histogram (s) | `queue.cleanup_mode` | Time from the item's creation to the lock acquisition of its successful attempt. Recorded only for successful items, so it does not cover waiting, failed or terminal items. |
+| `chaos.mongo.queue.processing.failed` | Counter | `queue.result` | Failed processing. `retry`: a granted attempt failed in the handler, while resolving the handler or while reading the payload, and attempts remain. `terminal`: the item was marked terminal, either after its last allowed attempt failed or when a lock acquisition found its attempts exhausted; the latter records no lock recovery. An item that was requeued and becomes terminal again is counted again. |
+| `chaos.mongo.queue.processing.queue_age` | Histogram (s) | `queue.cleanup_mode` | Time from the item's creation to the lock acquisition of its successful attempt. Recorded only for successful items, so it does not cover waiting, failed or terminal items. For a requeued item, it includes the time the item was dead-lettered. |
 | `chaos.mongo.queue.processing.succeeded` | Counter | `queue.cleanup_mode` | Items whose handler succeeded and that were then closed for retention or deleted. Not recorded when that completion write fails or the lock has changed hands. |
 | `chaos.mongo.queue.published` | Counter | None | Items inserted by `PublishAsync`. |
 
@@ -304,6 +370,7 @@ The instruments are:
 - Select a lease that covers normal handler execution while permitting timely recovery.
 - Use retry limits to prevent poison messages from cycling indefinitely.
 - Monitor queue age, failures, terminal items, and lock recovery.
+- Decide who reviews [dead-lettered items](#dead-lettered-items), and requeue or delete them.
 - Use separate queues when workloads require distinct capacity or priority policies.
 
 ## Related documentation

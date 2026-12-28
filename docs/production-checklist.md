@@ -27,7 +27,7 @@ sections instead of repeating them.
 
 | Collection | Index | Created |
 |---|---|---|
-| Every queue's collection | `IX_Queue_Processing`, which serves acquisition; `IX_Queue_ClosedUtc_TTL` while a retention period is configured | By the queue's subscription when it starts, through `WithAutoStartSubscription()` or `IMongoQueue<TPayload>.StartSubscriptionAsync` |
+| Every queue's collection | `IX_Queue_Processing`, which serves acquisition and the listing of dead-lettered items; `IX_Queue_ClosedUtc_TTL` while a retention period is configured | By the queue's subscription when it starts, through `WithAutoStartSubscription()` or `IMongoQueue<TPayload>.StartSubscriptionAsync` |
 | Your mapped collections | Whatever your migrations and configurators create | By your migrations and configurators |
 
 Grant each queue worker `createIndex` and `listIndexes` on its queue collection even when the indexes already
@@ -39,7 +39,7 @@ index when immediate deletion is configured.
 | Data | Kept | Configure with |
 |---|---|---|
 | Successfully processed queue items | One hour (`MongoDefaults.QueueRetentionPeriod`), then removed by the TTL index on `ClosedUtc` | `MongoQueueBuilder<TPayload>.WithRetentionPeriod(...)`, or `WithImmediateDelete()` to delete them right away |
-| Terminal queue items (attempts exhausted) | Indefinitely, for inspection and dead-letter handling | Inspect and remove them yourself |
+| Terminal queue items (attempts exhausted), including the message of their last failure | Indefinitely, for inspection and dead-letter handling | Requeue or delete them with [`IMongoQueueDeadLetters<TPayload>`](queues.md#dead-lettered-items) |
 | Migration history (`_migrations`) | Indefinitely; it records which migrations ran | — |
 
 **Metrics:** the meter `MongoQueueMetrics.MeterName` (`Chaos.Mongo.Queues`); see [Diagnostics](queues.md#diagnostics).
@@ -53,7 +53,8 @@ acquisition grants another attempt: the deferred-retry marker of a handled failu
 handler (which can then run again), or the lock release after a shutdown-caused cancellation. With no attempt left,
 that acquisition marks the item terminal instead. Each transition of an item to terminal increments
 `chaos.mongo.queue.processing.failed` with `queue.result` = `terminal`, but no instrument reports how many terminal
-documents have accumulated; check for them in the queue collection as well.
+documents have accumulated; check `IMongoQueueDeadLetters<TPayload>.CountAsync` as well. Requeueing old items raises
+`chaos.mongo.queue.processing.queue_age`, because it is measured from the item's creation.
 
 ## Chaos.Mongo.EventStore
 

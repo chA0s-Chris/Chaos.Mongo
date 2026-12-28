@@ -431,8 +431,9 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
     /// read failure) for the attempt the caller already knows was just granted. Unlike acquisition, a resolved
     /// failure never needs to increment <see cref="MongoQueueItem.AttemptCount"/> itself — that already happened
     /// atomically when this attempt was granted — so this method only decides, from the already-known
-    /// <paramref name="attemptCount"/>, whether to retry (no database write; the item simply stays available
-    /// once its lock lease expires) or to terminalize immediately via an ownership-checked write.
+    /// <paramref name="attemptCount"/>, whether to retry (the item stays locked and becomes available once its lock
+    /// lease expires; only a best-effort write records the failure) or to terminalize immediately via an
+    /// ownership-checked write.
     /// </summary>
     private async Task HandleFailedQueueItemAsync(IMongoCollection<MongoQueueItem<TPayload>> collection,
                                                   ObjectId queueItemId,
@@ -455,10 +456,12 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
                 // Best-effort: marks this as a deliberate, already-logged retry so the next reacquisition does not
                 // misclassify it as recovery of an abandoned lock. If ownership already changed, skip silently
                 // like the method's other best-effort writes; a missed DeferredUtc only misclassifies that one
-                // reacquisition, which is not a correctness issue.
+                // reacquisition, which is not a correctness issue. The same goes for the failure message.
                 await collection.UpdateOneAsync(
                     CreateLockOwnershipFilter(queueItemId, acquiredLockUtc),
-                    Builders<MongoQueueItem<TPayload>>.Update.Set(x => x.DeferredUtc, _timeProvider.GetUtcNow().UtcDateTime),
+                    Builders<MongoQueueItem<TPayload>>.Update
+                                                      .Set(x => x.DeferredUtc, _timeProvider.GetUtcNow().UtcDateTime)
+                                                      .Set(x => x.Error, exception.Message),
                     cancellationToken: cancellationToken);
             }
             catch (Exception e)
@@ -472,6 +475,7 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
         var terminalUpdateSucceeded = (await collection.UpdateOneAsync(
             CreateLockOwnershipFilter(queueItemId, acquiredLockUtc),
             Builders<MongoQueueItem<TPayload>>.Update
+                                              .Set(x => x.Error, exception.Message)
                                               .Set(x => x.IsClosed, true)
                                               .Set(x => x.IsTerminal, true)
                                               .Set(x => x.ClosedUtc, _timeProvider.GetUtcNow().UtcDateTime)
