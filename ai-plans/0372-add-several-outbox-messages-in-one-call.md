@@ -8,17 +8,17 @@ The goal is a method on `IOutbox` that adds several messages of one payload type
 
 ## Acceptance Criteria
 
-- [ ] `IOutbox` has a method `AddMessagesAsync<TPayload>` that adds several messages of one payload type in one call. The messages are stored when the caller's transaction commits, and none is stored when it aborts.
-- [ ] The default outbox and typed outboxes send one `insert` command containing all messages of a call that fits the server's limits for a write command, not one command per message.
-- [ ] Apart from `_id` and `CreatedUtc`, a message stored by `AddMessagesAsync` is the same BSON document as one stored by `AddMessageAsync` for the same payload and correlation ID, both with and without a correlation ID.
-- [ ] The messages of one call are stored with distinct, non-empty `ObjectId` values as `_id` and with one shared BSON date as `CreatedUtc`, which is the time of the outbox's `TimeProvider`.
-- [ ] The default outbox and typed outboxes throw before anything is inserted when the session or the payload collection is `null`, the session has no active transaction, the payload type is not registered, or any payload is `null` or cannot be serialized, including one that follows valid payloads.
-- [ ] An empty payload collection completes without sending an `insert` command. The default outbox and typed outboxes still reject a session without an active transaction and an unregistered payload type in that case.
-- [ ] An `IOutbox` implementation that only implements `AddMessageAsync` compiles unchanged, and calling `AddMessagesAsync` on it passes every payload to `AddMessageAsync` in order, with the caller's session, correlation ID and cancellation token. A `null` payload throws before the first of these calls.
-- [ ] The built-in outboxes and the default interface implementation enumerate `payloads` at most once per call.
-- [ ] Automated tests cover the behavior above.
-- [ ] `docs/transactional-outbox.md` and the XML documentation describe the method, including the shared correlation ID, the empty collection and the exceptions.
-- [ ] `bash ./build.sh PackCheck` passes, which validates the packages against 1.0.0, without a compatibility suppression.
+- [x] `IOutbox` has a method `AddMessagesAsync<TPayload>` that adds several messages of one payload type in one call. The messages are stored when the caller's transaction commits, and none is stored when it aborts.
+- [x] The default outbox and typed outboxes send one `insert` command containing all messages of a call that fits the server's limits for a write command, not one command per message.
+- [x] Apart from `_id` and `CreatedUtc`, a message stored by `AddMessagesAsync` is the same BSON document as one stored by `AddMessageAsync` for the same payload and correlation ID, both with and without a correlation ID.
+- [x] The messages of one call are stored with distinct, non-empty `ObjectId` values as `_id` and with one shared BSON date as `CreatedUtc`, which is the time of the outbox's `TimeProvider`.
+- [x] The default outbox and typed outboxes throw before anything is inserted when the session or the payload collection is `null`, the session has no active transaction, the payload type is not registered, or any payload is `null` or cannot be serialized, including one that follows valid payloads.
+- [x] An empty payload collection completes without sending an `insert` command. The default outbox and typed outboxes still reject a session without an active transaction and an unregistered payload type in that case.
+- [x] An `IOutbox` implementation that only implements `AddMessageAsync` compiles unchanged, and calling `AddMessagesAsync` on it passes every payload to `AddMessageAsync` in order, with the caller's session, correlation ID and cancellation token. A `null` payload throws before the first of these calls.
+- [x] The built-in outboxes and the default interface implementation enumerate `payloads` at most once per call.
+- [x] Automated tests cover the behavior above.
+- [x] `docs/transactional-outbox.md` and the XML documentation describe the method, including the shared correlation ID, the empty collection and the exceptions.
+- [x] `bash ./build.sh PackCheck` passes, which validates the packages against 1.0.0, without a compatibility suppression.
 - [ ] `dotnet build -c Release Chaos.Mongo.slnx` completes without warnings.
 - [ ] `bash ./build.sh Test` passes with the primary MongoDB image. It runs the complete test suite and enforces at least 95% merged line coverage and 90% for each package.
 

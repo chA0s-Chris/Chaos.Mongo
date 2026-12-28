@@ -21,6 +21,8 @@
     <Compile Include="$(MSBuildThisFileDirectory)DropTestDatabasesAttribute.cs" Link="DropTestDatabasesAttribute.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)CancellationCallbackBarrier.cs" Link="CancellationCallbackBarrier.cs" />
     <Compile Include="$(MSBuildThisFileDirectory)RecordingLogger.cs" Link="RecordingLogger.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)CommandRecorder.cs" Link="CommandRecorder.cs" />
+    <Compile Include="$(MSBuildThisFileDirectory)FakeClientSessionHandle.cs" Link="FakeClientSessionHandle.cs" />
   </ItemGroup>
 
   <!-- The implicit usings of .NET 11 include System.Net.Http.Json, those of .NET 10 do not. Importing it for every

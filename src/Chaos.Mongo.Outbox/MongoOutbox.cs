@@ -32,6 +32,47 @@ internal sealed class MongoOutbox : IOutbox
         _timeProvider = timeProvider;
     }
 
+    private static OutboxMessage CreateMessage<TPayload>(TPayload payload, String discriminator, String? correlationId, DateTime createdUtc)
+        where TPayload : class
+    {
+        var payloadType = typeof(TPayload);
+
+        return new OutboxMessage
+        {
+            Type = discriminator,
+            Payload = payload.ToBsonDocument(payloadType, BsonSerializer.LookupSerializer(payloadType)),
+            CreatedUtc = createdUtc,
+            CorrelationId = correlationId,
+            State = OutboxMessageState.Pending
+        };
+    }
+
+    private static void ThrowIfNotInTransaction(IClientSessionHandle session)
+    {
+        if (!session.IsInTransaction)
+        {
+            throw new InvalidOperationException(
+                "The outbox requires an active MongoDB transaction. " +
+                "The provided session does not have an active transaction.");
+        }
+    }
+
+    private IMongoCollection<OutboxMessage> GetCollection() => _mongoHelper.Database.GetCollection<OutboxMessage>(_options.CollectionName);
+
+    private String GetDiscriminator<TPayload>()
+        where TPayload : class
+    {
+        var payloadType = typeof(TPayload);
+        if (!_options.MessageTypeLookup.TryGetValue(payloadType, out var discriminator))
+        {
+            throw new InvalidOperationException(
+                $"Payload type '{payloadType.Name}' is not registered. " +
+                $"Use WithMessage<TPayload>() in outbox '{_options.Identity}' (collection '{_options.CollectionName}') to register it.");
+        }
+
+        return discriminator;
+    }
+
     /// <inheritdoc/>
     public async Task AddMessageAsync<TPayload>(IClientSessionHandle session,
                                                 TPayload payload,
@@ -42,34 +83,36 @@ internal sealed class MongoOutbox : IOutbox
         ArgumentNullException.ThrowIfNull(session);
         ArgumentNullException.ThrowIfNull(payload);
 
-        if (!session.IsInTransaction)
-        {
-            throw new InvalidOperationException(
-                "The outbox requires an active MongoDB transaction. " +
-                "The provided session does not have an active transaction.");
-        }
+        ThrowIfNotInTransaction(session);
 
-        var payloadType = typeof(TPayload);
-        if (!_options.MessageTypeLookup.TryGetValue(payloadType, out var discriminator))
-        {
-            throw new InvalidOperationException(
-                $"Payload type '{payloadType.Name}' is not registered. " +
-                $"Use WithMessage<TPayload>() in outbox '{_options.Identity}' (collection '{_options.CollectionName}') to register it.");
-        }
+        var discriminator = GetDiscriminator<TPayload>();
+        var message = CreateMessage(payload, discriminator, correlationId, _timeProvider.GetUtcNow().UtcDateTime);
 
-        var bsonPayload = payload.ToBsonDocument(payloadType, BsonSerializer.LookupSerializer(payloadType));
+        await GetCollection().InsertOneAsync(session, message, cancellationToken: cancellationToken);
+    }
 
-        var message = new OutboxMessage
-        {
-            Type = discriminator,
-            Payload = bsonPayload,
-            CreatedUtc = _timeProvider.GetUtcNow().UtcDateTime,
-            CorrelationId = correlationId,
-            State = OutboxMessageState.Pending
-        };
+    /// <inheritdoc/>
+    public async Task AddMessagesAsync<TPayload>(IClientSessionHandle session,
+                                                 IEnumerable<TPayload> payloads,
+                                                 String? correlationId = null,
+                                                 CancellationToken cancellationToken = default)
+        where TPayload : class
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentNullException.ThrowIfNull(payloads);
 
-        var collection = _mongoHelper.Database.GetCollection<OutboxMessage>(_options.CollectionName);
+        ThrowIfNotInTransaction(session);
 
-        await collection.InsertOneAsync(session, message, cancellationToken: cancellationToken);
+        var discriminator = GetDiscriminator<TPayload>();
+        var validatedPayloads = OutboxPayloads.CopyValidated(payloads);
+
+        // The driver rejects an empty list.
+        if (validatedPayloads.Count == 0)
+            return;
+
+        var createdUtc = _timeProvider.GetUtcNow().UtcDateTime;
+        var messages = validatedPayloads.Select(payload => CreateMessage(payload, discriminator, correlationId, createdUtc)).ToList();
+
+        await GetCollection().InsertManyAsync(session, messages, cancellationToken: cancellationToken);
     }
 }

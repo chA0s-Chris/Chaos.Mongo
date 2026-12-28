@@ -1,1 +1,2 @@
 #nullable enable
+Chaos.Mongo.Outbox.IOutbox.AddMessagesAsync<TPayload>(MongoDB.Driver.IClientSessionHandle! session, System.Collections.Generic.IEnumerable<TPayload!>! payloads, string? correlationId = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!

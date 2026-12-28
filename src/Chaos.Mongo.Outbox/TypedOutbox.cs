@@ -14,4 +14,11 @@ internal sealed class TypedOutbox<TOutbox> : IOutbox<TOutbox>
                                           String? correlationId = null, CancellationToken cancellationToken = default)
         where TPayload : class
         => _outbox.AddMessageAsync(session, payload, correlationId, cancellationToken);
+
+    // Without this member the class would still compile, but use the interface's default implementation, which inserts
+    // the messages one by one.
+    public Task AddMessagesAsync<TPayload>(IClientSessionHandle session, IEnumerable<TPayload> payloads,
+                                           String? correlationId = null, CancellationToken cancellationToken = default)
+        where TPayload : class
+        => _outbox.AddMessagesAsync(session, payloads, correlationId, cancellationToken);
 }
