@@ -22,7 +22,8 @@ public sealed class OutboxMessage
     /// <summary>
     /// Gets the number of times this message has been claimed for processing, not the number of
     /// failures. Every lock claim increments this, including a lease-expiry reclaim after a crash, so a
-    /// message that succeeds on its very first claim has <c>AttemptCount == 1</c>.
+    /// message that succeeds on its very first claim has <c>AttemptCount == 1</c>. Requeueing a failed message resets the
+    /// count to <c>0</c>.
     /// </summary>
     public Int64 AttemptCount { get; internal set; }
 
@@ -147,6 +148,66 @@ public sealed class OutboxMessage
             LockedUtc = now,
             LockId = Guid.NewGuid().ToString(),
             Payload = payload,
+            Type = type
+        };
+    }
+
+    /// <summary>
+    /// Creates a failed outbox message as <see cref="IOutboxFailedMessages.ListAsync"/> returns it, for tests of code that
+    /// manages failed messages.
+    /// </summary>
+    /// <remarks>
+    /// The outbox creates the messages it stores itself. The created message is in the state
+    /// <see cref="OutboxMessageState.Failed"/> and holds no lock.
+    /// </remarks>
+    /// <param name="type">The message type discriminator.</param>
+    /// <param name="payload">The payload as a raw BSON document.</param>
+    /// <param name="correlationId">An optional correlation identifier.</param>
+    /// <param name="id">The document identifier. Defaults to a newly generated identifier.</param>
+    /// <param name="createdUtc">The UTC time the message was written to the outbox. Defaults to the current time.</param>
+    /// <param name="attemptCount">The number of times the message was claimed.</param>
+    /// <param name="error">The error message of the last failed processing attempt.</param>
+    /// <param name="failedUtc">The UTC time the message was marked as failed. Defaults to the current time.</param>
+    /// <returns>The outbox message.</returns>
+    /// <exception cref="ArgumentNullException"><paramref name="type"/> or <paramref name="payload"/> is <c>null</c>.</exception>
+    /// <exception cref="ArgumentException">
+    /// <paramref name="type"/> is empty or whitespace, or the <see cref="DateTime.Kind"/> of
+    /// <paramref name="createdUtc"/> or <paramref name="failedUtc"/> is not <see cref="DateTimeKind.Utc"/>.
+    /// </exception>
+    /// <exception cref="ArgumentOutOfRangeException"><paramref name="attemptCount"/> is less than <c>1</c>.</exception>
+    public static OutboxMessage CreateFailed(String type,
+                                             BsonDocument payload,
+                                             String? correlationId = null,
+                                             ObjectId? id = null,
+                                             DateTime? createdUtc = null,
+                                             Int64 attemptCount = 1,
+                                             String? error = null,
+                                             DateTime? failedUtc = null)
+    {
+        ArgumentException.ThrowIfNullOrWhiteSpace(type);
+        ArgumentNullException.ThrowIfNull(payload);
+        ArgumentOutOfRangeException.ThrowIfLessThan(attemptCount, 1);
+        if (createdUtc is { Kind: not DateTimeKind.Utc })
+        {
+            throw new ArgumentException("The creation time must be a UTC time.", nameof(createdUtc));
+        }
+
+        if (failedUtc is { Kind: not DateTimeKind.Utc })
+        {
+            throw new ArgumentException("The failure time must be a UTC time.", nameof(failedUtc));
+        }
+
+        var now = DateTime.UtcNow;
+        return new OutboxMessage
+        {
+            AttemptCount = attemptCount,
+            CorrelationId = correlationId,
+            CreatedUtc = createdUtc ?? now,
+            Error = error,
+            FailedUtc = failedUtc ?? now,
+            Id = id ?? ObjectId.GenerateNewId(),
+            Payload = payload,
+            State = OutboxMessageState.Failed,
             Type = type
         };
     }

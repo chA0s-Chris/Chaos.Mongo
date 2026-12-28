@@ -199,7 +199,7 @@ public class TypedOutboxIntegrationTests
                  })
         {
             var indexes = await (await database.GetCollection<OutboxMessage>(name).Indexes.ListAsync()).ToListAsync();
-            indexes.Should().Contain(i => i["name"] == "IX_Outbox_Polling");
+            indexes.Should().Contain(i => i["name"] == "IX_Outbox_Polling").And.Contain(i => i["name"] == "IX_Outbox_Failed");
             var ttl = indexes.Where(i => i.Contains("expireAfterSeconds")).ToArray();
             ttl.Should().HaveCount(days == 0 ? 0 : 2);
             foreach (var index in ttl)

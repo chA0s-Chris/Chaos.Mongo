@@ -10,7 +10,7 @@ using NUnit.Framework;
 public class OutboxConfiguratorTests
 {
     [Test]
-    public async Task ConfigureAsync_WithRetentionPeriod_CreatesPollingAndProcessedTtlIndexesAndDropsFailedTtlIndex()
+    public async Task ConfigureAsync_WithRetentionPeriod_CreatesPollingFailedAndProcessedTtlIndexesAndDropsFailedTtlIndex()
     {
         var options = new OutboxOptions
         {
@@ -33,13 +33,13 @@ public class OutboxConfiguratorTests
 
         await sut.ConfigureAsync(mongoHelperMock.Object);
 
-        // 1 polling index + 1 TTL index (ProcessedUtc); FailedUtc stays excluded by default (ExpireFailedMessages == false)
+        // 1 polling index + 1 failed index + 1 TTL index (ProcessedUtc); FailedUtc stays excluded by default (ExpireFailedMessages == false)
         indexManagerMock.Verify(
             m => m.CreateOneAsync(
                 It.IsAny<CreateIndexModel<OutboxMessage>>(),
                 It.IsAny<CreateOneIndexOptions>(),
                 It.IsAny<CancellationToken>()),
-            Times.Exactly(2));
+            Times.Exactly(3));
 
         indexManagerMock.Verify(
             m => m.DropOneAsync("IX_Outbox_FailedUtc_TTL", It.IsAny<CancellationToken>()),
@@ -47,7 +47,7 @@ public class OutboxConfiguratorTests
     }
 
     [Test]
-    public async Task ConfigureAsync_WithoutRetentionPeriod_CreatesPollingIndexAndDropsManagedTtlIndexes()
+    public async Task ConfigureAsync_WithoutRetentionPeriod_CreatesPollingAndFailedIndexesAndDropsManagedTtlIndexes()
     {
         var options = new OutboxOptions
         {
@@ -74,7 +74,7 @@ public class OutboxConfiguratorTests
                 It.IsAny<CreateIndexModel<OutboxMessage>>(),
                 It.IsAny<CreateOneIndexOptions>(),
                 It.IsAny<CancellationToken>()),
-            Times.Once);
+            Times.Exactly(2));
 
         indexManagerMock.Verify(
             m => m.DropOneAsync("IX_Outbox_ProcessedUtc_TTL", It.IsAny<CancellationToken>()),

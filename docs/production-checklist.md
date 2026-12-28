@@ -90,20 +90,25 @@ for either feature. With anchoring enabled, also alert on increases in `chaos.mo
 
 | Collection | Index | Created |
 |---|---|---|
-| Every outbox's collection | `IX_Outbox_Polling`; `IX_Outbox_ProcessedUtc_TTL` while a retention period is configured; `IX_Outbox_FailedUtc_TTL` while `WithExpireFailedMessages()` is configured as well | By configurators: `RunConfiguratorsOnStartup`, `IOutboxConfiguratorRunner.RunConfiguratorsAsync`, or `WithAutoStartProcessor()` for the outboxes it starts; see [Processor Startup](transactional-outbox.md#processor-startup) |
+| Every outbox's collection | `IX_Outbox_Polling`; `IX_Outbox_Failed`, which serves the listing of failed messages; `IX_Outbox_ProcessedUtc_TTL` while a retention period is configured; `IX_Outbox_FailedUtc_TTL` while `WithExpireFailedMessages()` is configured as well | By configurators: `RunConfiguratorsOnStartup`, `IOutboxConfiguratorRunner.RunConfiguratorsAsync`, or `WithAutoStartProcessor()` for the outboxes it starts; see [Processor Startup](transactional-outbox.md#processor-startup) |
+
+Version 1.0 did not create `IX_Outbox_Failed`. If you provision indexes separately, add it to existing outboxes. Otherwise
+the first configurator run after the upgrade builds it and waits for the build, which can delay startup; see
+[Managed Indexes](transactional-outbox.md#managed-indexes).
 
 **Retention**
 
 | Data | Kept | Configure with |
 |---|---|---|
 | `Processed` messages | Indefinitely, unless a retention period is configured | `OutboxBuilder.WithRetentionPeriod(...)` |
-| `Failed` messages | Indefinitely by default; they expire after the retention period only when `WithExpireFailedMessages()` is also enabled | `WithExpireFailedMessages()` together with `WithRetentionPeriod(...)` |
+| `Failed` messages | Indefinitely by default; they expire after the retention period only when `WithExpireFailedMessages()` is also enabled | `WithExpireFailedMessages()` together with `WithRetentionPeriod(...)`, or requeue and delete them with [`IOutboxFailedMessages`](transactional-outbox.md#failed-messages) |
 
 A message only reaches `Failed` with a finite `WithMaxRetries(...)`; by default, delivery is retried indefinitely. See
 [Retention and Cleanup](transactional-outbox.md#retention-and-cleanup).
 
 **Metrics:** the meter `OutboxMetrics.MeterName` (`Chaos.Mongo.Outbox`), tagged per outbox with `outbox.destination`;
 see [Metrics](transactional-outbox.md#metrics) and set up the [Suggested Alerts](transactional-outbox.md#suggested-alerts).
+No instrument reports how many `Failed` messages have accumulated; check `IOutboxFailedMessages.CountAsync` as well.
 
 ## Chaos.Mongo.GridFS
 

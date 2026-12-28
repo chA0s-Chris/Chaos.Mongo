@@ -107,6 +107,68 @@ public class OutboxMessageTests
         publisher.PublishedMessages.Should().ContainSingle()
                  .Which.DeserializePayload<OutboxMessageTestPayload>().Should().Be(payload);
     }
+
+    [Test]
+    public void CreateFailed_AllArguments_ReturnsAFailedMessageWithThem()
+    {
+        var id = ObjectId.GenerateNewId();
+        var createdUtc = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Utc);
+        var failedUtc = createdUtc.AddHours(1);
+        var payload = new BsonDocument("OrderId", "A-1001");
+
+        var message = OutboxMessage.CreateFailed("OrderCreated", payload, "corr-1", id, createdUtc, 5, "broker unavailable", failedUtc);
+
+        message.Type.Should().Be("OrderCreated");
+        message.Payload.Should().BeSameAs(payload);
+        message.CorrelationId.Should().Be("corr-1");
+        message.Id.Should().Be(id);
+        message.CreatedUtc.Should().Be(createdUtc);
+        message.AttemptCount.Should().Be(5);
+        message.Error.Should().Be("broker unavailable");
+        message.FailedUtc.Should().Be(failedUtc);
+        message.State.Should().Be(OutboxMessageState.Failed);
+    }
+
+    [Test]
+    public void CreateFailed_InvalidArgument_ThrowsLikeCreate()
+    {
+        var localTime = new DateTime(2026, 3, 4, 5, 6, 7, DateTimeKind.Local);
+
+        var nullType = () => OutboxMessage.CreateFailed(null!, []);
+        var emptyType = () => OutboxMessage.CreateFailed(" ", []);
+        var nullPayload = () => OutboxMessage.CreateFailed("OrderCreated", null!);
+        var noAttempt = () => OutboxMessage.CreateFailed("OrderCreated", [], attemptCount: 0);
+        var localCreation = () => OutboxMessage.CreateFailed("OrderCreated", [], createdUtc: localTime);
+        var localFailure = () => OutboxMessage.CreateFailed("OrderCreated", [], failedUtc: localTime);
+
+        nullType.Should().Throw<ArgumentNullException>().WithParameterName("type");
+        emptyType.Should().Throw<ArgumentException>().WithParameterName("type");
+        nullPayload.Should().Throw<ArgumentNullException>().WithParameterName("payload");
+        noAttempt.Should().Throw<ArgumentOutOfRangeException>().WithParameterName("attemptCount");
+        localCreation.Should().Throw<ArgumentException>().WithParameterName("createdUtc");
+        localFailure.Should().Throw<ArgumentException>().WithParameterName("failedUtc");
+    }
+
+    [Test]
+    public void CreateFailed_OnlyTypeAndPayload_ReturnsAFailedMessageWithoutLock()
+    {
+        var before = DateTime.UtcNow;
+
+        var message = OutboxMessage.CreateFailed("OrderCreated", []);
+
+        message.Id.Should().NotBe(ObjectId.Empty);
+        message.CreatedUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
+        message.FailedUtc.Should().Be(message.CreatedUtc);
+        message.AttemptCount.Should().Be(1);
+        message.CorrelationId.Should().BeNull();
+        message.Error.Should().BeNull();
+        message.State.Should().Be(OutboxMessageState.Failed);
+        message.IsLocked.Should().BeFalse();
+        message.LockedUtc.Should().BeNull();
+        message.LockId.Should().BeNull();
+        message.NextAttemptUtc.Should().BeNull();
+        message.ProcessedUtc.Should().BeNull();
+    }
 }
 
 /// <summary>
