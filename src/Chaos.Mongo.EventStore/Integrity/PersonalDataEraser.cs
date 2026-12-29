@@ -41,6 +41,7 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
     private const String PersonalDataField = EventIntegrityChain.ElementName + "." + nameof(EventIntegrity.PersonalData);
     private readonly IMongoHelper _mongoHelper;
     private readonly MongoEventStoreOptions<TAggregate> _options;
+    private readonly DerivedDataReplay<TAggregate> _replay;
     private readonly IEventStore<TAggregate> _store;
 
     public PersonalDataEraser(IMongoHelper mongoHelper, MongoEventStoreOptions<TAggregate> options, IEventStore<TAggregate> store)
@@ -50,12 +51,9 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
         ArgumentNullException.ThrowIfNull(store);
         _mongoHelper = mongoHelper;
         _options = options;
+        _replay = new DerivedDataReplay<TAggregate>(mongoHelper, options);
         _store = store;
     }
-
-    private static MongoEventStoreException CreateCheckpointException(Guid aggregateId, Int64 checkpointVersion)
-        => new($"The checkpoint at version {checkpointVersion} of aggregate '{aggregateId}' has no state-changing event at that " +
-               "version, so it cannot be rebuilt.");
 
     /// <summary>
     /// Creates the update that nulls the selected values of one event and removes their salts. The filter requires
@@ -304,12 +302,11 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
     /// Runs inside the append transaction of the erasure event, after the event was inserted.
     /// </summary>
     private async Task EraseAsync(IClientSessionHandle session,
-                                  TAggregate readModel,
+                                  Guid aggregateId,
                                   List<PersonalDataErasureEntry> entries,
                                   Int64 firstAffectedVersion,
                                   CancellationToken cancellationToken)
     {
-        var aggregateId = readModel.Id;
         await EnsureSelectedValuesCommittedAsync(session, aggregateId, entries, cancellationToken);
         var updates = entries.Select(entry => CreateErasureUpdate(aggregateId, entry)).ToList();
         var result = await GetEventDocumentsCollection().BulkWriteAsync(session, updates, cancellationToken: cancellationToken);
@@ -320,7 +317,7 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
                 $"Personal data of aggregate '{aggregateId}' was erased concurrently.");
         }
 
-        await RebuildAsync(session, readModel, firstAffectedVersion, cancellationToken);
+        await RebuildAsync(session, aggregateId, firstAffectedVersion, cancellationToken);
     }
 
     private IMongoCollection<CheckpointDocument<TAggregate>> GetCheckpointCollection()
@@ -328,9 +325,6 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
 
     private IMongoCollection<BsonDocument> GetEventDocumentsCollection()
         => _mongoHelper.Database.GetCollection<BsonDocument>(_options.EventsCollectionName);
-
-    private IMongoCollection<Event<TAggregate>> GetEventsCollection()
-        => _mongoHelper.Database.GetCollection<Event<TAggregate>>(_options.EventsCollectionName);
 
     private IMongoCollection<TAggregate> GetReadModelCollection()
         => _mongoHelper.Database.GetCollection<TAggregate>(_options.ReadModelCollectionName);
@@ -368,6 +362,25 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
     }
 
     /// <summary>
+    /// Loads the read model inside the transaction. The one loaded before it can be outdated, because a rebuild changes
+    /// the read model without taking a stream position.
+    /// </summary>
+    private async Task<TAggregate> ReadReadModelAsync(IClientSessionHandle session, Guid aggregateId, CancellationToken cancellationToken)
+    {
+        var readModel = await GetReadModelCollection()
+                              .Find(session, Builders<TAggregate>.Filter.Eq(a => a.Id, aggregateId))
+                              .FirstOrDefaultAsync(cancellationToken);
+        if (readModel is null)
+        {
+            throw new MongoEventStoreException(
+                $"The read model of aggregate '{aggregateId}' was removed during the erasure, so it cannot be rebuilt.");
+        }
+
+        LegacyRevision.Normalize(readModel);
+        return readModel;
+    }
+
+    /// <summary>
     /// Reads the selected events as stored: the requested versions, or every event of the stream. The stored bytes are
     /// needed to check that values without their salt are erased.
     /// </summary>
@@ -392,23 +405,21 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
     /// the first erased version in the same pass, and then replaces the read model.
     /// </summary>
     private async Task RebuildAsync(IClientSessionHandle session,
-                                    TAggregate readModel,
+                                    Guid aggregateId,
                                     Int64 firstErasedVersion,
                                     CancellationToken cancellationToken)
     {
-        var aggregateId = readModel.Id;
+        var readModel = await ReadReadModelAsync(session, aggregateId, cancellationToken);
         var (aggregate, fromVersion) = await LoadStartStateAsync(session, readModel, firstErasedVersion, cancellationToken);
-
-        // Existing checkpoints are rewritten even when checkpoints are disabled now, so none keeps an erased value.
-        var checkpointFilter = Builders<CheckpointDocument<TAggregate>>.Filter;
-        var affectedCheckpoints = await GetCheckpointCollection().Find(session,
-                                                                       checkpointFilter.Eq(c => c.Id.AggregateId, aggregateId) &
-                                                                       checkpointFilter.Gte(c => c.Id.Version, firstErasedVersion))
-                                                                 .SortBy(c => c.Id.Version)
-                                                                 .Project(c => c.Id.Version)
-                                                                 .ToListAsync(cancellationToken);
-
-        await ReplayAsync(session, aggregate, fromVersion, readModel.Version, affectedCheckpoints, cancellationToken);
+        var affectedCheckpoints = await _replay.ReadCheckpointsAsync(session, aggregateId, firstErasedVersion, cancellationToken);
+        await _replay.ReplayAsync(session,
+                                  aggregate,
+                                  fromVersion,
+                                  readModel.Version,
+                                  affectedCheckpoints,
+                                  _ => Builders<CheckpointDocument<TAggregate>>.Update.Set(c => c.State, aggregate),
+                                  requireEveryRevision: false,
+                                  cancellationToken);
 
         if (aggregate.Version != readModel.Version || aggregate.Revision != readModel.Revision)
         {
@@ -417,68 +428,43 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
                 $"{aggregate.Revision}, but the stored read model is at version {readModel.Version} and revision {readModel.Revision}.");
         }
 
-        aggregate.CreatedUtc = readModel.CreatedUtc;
-        await GetReadModelCollection().ReplaceOneAsync(
-            session,
-            Builders<TAggregate>.Filter.Eq(a => a.Id, aggregateId),
-            aggregate,
-            cancellationToken: cancellationToken);
+        if (await ReplaceReadModelAsync(session, aggregateId, aggregate, cancellationToken))
+        {
+            return;
+        }
+
+        // MongoDB skips the write of a replacement with identical content, so a rebuild that read the events before the
+        // erasure would not conflict with it and could store the erased values again. Writing the elements in another
+        // order and back forces the conflict. Other values or elements would do too, but a validator on the collection
+        // is more likely to reject them.
+        await _mongoHelper.Database
+                          .GetCollection<BsonDocument>(_options.ReadModelCollectionName)
+                          .ReplaceOneAsync(session,
+                                           StoredAggregateState<TAggregate>.CreateIdFilter(GetReadModelCollection(), aggregateId),
+                                           new BsonDocument(aggregate.ToBsonDocument().Reverse()),
+                                           cancellationToken: cancellationToken);
+        if (!await ReplaceReadModelAsync(session, aggregateId, aggregate, cancellationToken))
+        {
+            throw new MongoEventStoreException(
+                $"The read model of aggregate '{aggregateId}' cannot be written in another element order, so an overlapping rebuild could " +
+                "restore the erased values. Its class map must store more than the identifier.");
+        }
     }
 
     /// <summary>
-    /// Applies the state-changing events in the version range to the aggregate and rewrites the state of each
-    /// affected checkpoint when the replay reaches its version.
+    /// Replaces the read model.
     /// </summary>
-    private async Task ReplayAsync(IClientSessionHandle session,
-                                   TAggregate aggregate,
-                                   Int64 fromVersion,
-                                   Int64 toVersion,
-                                   List<Int64> affectedCheckpoints,
-                                   CancellationToken cancellationToken)
+    /// <returns><c>true</c> when the replacement changed the stored document; otherwise <c>false</c>.</returns>
+    private async Task<Boolean> ReplaceReadModelAsync(IClientSessionHandle session,
+                                                      Guid aggregateId,
+                                                      TAggregate aggregate,
+                                                      CancellationToken cancellationToken)
     {
-        var eventFilter = Builders<Event<TAggregate>>.Filter;
-        var events = await GetEventsCollection()
-                           .Find(session,
-                                 eventFilter.Eq(e => e.AggregateId, aggregate.Id) &
-                                 eventFilter.Gte(e => e.Version, fromVersion) &
-                                 eventFilter.Lte(e => e.Version, toVersion) &
-                                 EventDocumentFields<TAggregate>.ExcludeObservationalEvents(_options.ObservationalEventDiscriminators))
-                           .SortBy(e => e.Version)
-                           .ToListAsync(cancellationToken);
-
-        var nextCheckpoint = 0;
-        foreach (var @event in events)
-        {
-            if (@event is ObservationalEvent<TAggregate>)
-            {
-                continue;
-            }
-
-            LegacyRevision.Normalize(@event);
-            @event.Execute(aggregate);
-            aggregate.Version = @event.Version;
-            aggregate.Revision = @event.Revision;
-
-            if (nextCheckpoint < affectedCheckpoints.Count && affectedCheckpoints[nextCheckpoint] < @event.Version)
-            {
-                throw CreateCheckpointException(aggregate.Id, affectedCheckpoints[nextCheckpoint]);
-            }
-
-            if (nextCheckpoint < affectedCheckpoints.Count && affectedCheckpoints[nextCheckpoint] == @event.Version)
-            {
-                await GetCheckpointCollection().UpdateOneAsync(
-                    session,
-                    Builders<CheckpointDocument<TAggregate>>.Filter.Eq(c => c.Id, new CheckpointId(aggregate.Id, @event.Version)),
-                    Builders<CheckpointDocument<TAggregate>>.Update.Set(c => c.State, aggregate),
-                    cancellationToken: cancellationToken);
-                nextCheckpoint++;
-            }
-        }
-
-        if (nextCheckpoint < affectedCheckpoints.Count)
-        {
-            throw CreateCheckpointException(aggregate.Id, affectedCheckpoints[nextCheckpoint]);
-        }
+        var result = await GetReadModelCollection().ReplaceOneAsync(session,
+                                                                    Builders<TAggregate>.Filter.Eq(a => a.Id, aggregateId),
+                                                                    aggregate,
+                                                                    cancellationToken: cancellationToken);
+        return result.ModifiedCount > 0;
     }
 
     /// <summary>
@@ -558,7 +544,7 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
 
         await _store.AppendEventsAsync(
             [erasure],
-            onBeforeCommit: (session, aggregate, _, ct) =>
+            onBeforeCommit: (session, _, _, ct) =>
             {
                 if (expectedErasureVersion is { } expectedVersion && erasure.Version != expectedVersion)
                 {
@@ -566,7 +552,7 @@ internal sealed class PersonalDataEraser<TAggregate> : IPersonalDataEraser<TAggr
                         $"Aggregate '{aggregateId}' received events after the personal data to erase was selected.");
                 }
 
-                return EraseAsync(session, aggregate, entries, firstAffectedVersion, ct);
+                return EraseAsync(session, aggregateId, entries, firstAffectedVersion, ct);
             },
             cancellationToken: cancellationToken);
 

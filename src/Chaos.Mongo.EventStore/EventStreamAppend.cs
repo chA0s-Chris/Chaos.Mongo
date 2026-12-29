@@ -14,6 +14,12 @@ using MongoDB.Driver;
 internal abstract class EventStreamAppend
 {
     /// <summary>
+    /// Gets or sets a callback invoked after the read model was read and before the transaction starts, which lets
+    /// tests commit a rebuild deterministically at that point.
+    /// </summary>
+    public Func<CancellationToken, Task>? AfterReadModelRead { get; set; }
+
+    /// <summary>
     /// Gets or sets a callback invoked between reading the stream head and reading the read model, which
     /// lets tests commit a competing event deterministically at that point.
     /// </summary>
@@ -69,6 +75,9 @@ internal abstract class EventStreamAppend
     /// </summary>
     /// <exception cref="DuplicateEventKeyException">
     /// Thrown when an event insert violates the unique index on the event ID or the stream position.
+    /// </exception>
+    /// <exception cref="ReadModelReplacedException">
+    /// Thrown when the read model was rebuilt or removed after this attempt loaded it.
     /// </exception>
     public abstract Task PersistAsync(IClientSessionHandle session, CancellationToken cancellationToken);
 

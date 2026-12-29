@@ -48,6 +48,10 @@ API: a breaking change to a public type or member ships only in a major release.
   increments it inside a migration transaction to check ownership on the server; documents without it stay valid,
   and extension, release and takeover leave it alone. Older instances ignore it and do not run that check, so
   transactional migrations are only fenced against a takeover while every instance runs a release that has it.
+- The `_rebuildId` element of a [rebuilt read model](event-store.md#rebuilding-read-models-and-checkpoints) is an internal
+  implementation detail: its value and lifetime can change. The name is reserved. Instances of earlier releases ignore
+  the element, so they can overwrite a rebuilt read model with an append that started before the rebuild. Rebuild only
+  while every instance runs a release that supports it.
 
 ## Metrics
 

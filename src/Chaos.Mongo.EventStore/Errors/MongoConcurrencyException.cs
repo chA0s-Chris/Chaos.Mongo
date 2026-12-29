@@ -3,11 +3,11 @@
 namespace Chaos.Mongo.EventStore.Errors;
 
 /// <summary>
-/// Thrown when an event-store operation encounters an optimistic-concurrency conflict, including a duplicate key
-/// on the <c>AggregateId_with_Version_Unique</c> compound index on <c>(AggregateId, Version)</c>, an
-/// <c>expectedRevision</c> mismatch, a stale explicit event version, a concurrent state change between reading the
-/// stream and read model, exhausted store-assigned append retries, or concurrent retroactive integrity sealing or
-/// personal-data erasure.
+/// Thrown when an event-store operation encounters an optimistic-concurrency conflict, including a duplicate key on the
+/// <c>AggregateId_with_Version_Unique</c> compound index on <c>(AggregateId, Version)</c>, an <c>expectedRevision</c>
+/// mismatch, a stale explicit event version, a concurrent state change between reading the stream and read model, a
+/// read model that was rebuilt or removed during an append, exhausted store-assigned append retries, or concurrent
+/// retroactive integrity sealing or personal-data erasure.
 /// </summary>
 public sealed class MongoConcurrencyException : MongoEventStoreException
 {

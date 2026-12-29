@@ -3,6 +3,8 @@ Chaos.Mongo.EventStore.Errors.MongoEventStoreException.AggregateId.get -> System
 Chaos.Mongo.EventStore.Errors.MongoEventStoreException.AggregateId.init -> void
 Chaos.Mongo.EventStore.Errors.MongoEventStoreException.AggregateType.get -> System.Type?
 Chaos.Mongo.EventStore.Errors.MongoEventStoreException.AggregateType.init -> void
+Chaos.Mongo.EventStore.IDerivedDataRebuilder<TAggregate>
+Chaos.Mongo.EventStore.IDerivedDataRebuilder<TAggregate>.RebuildAsync(System.Guid aggregateId, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<TAggregate?>!
 Chaos.Mongo.EventStore.IMultiEventStreamAppender
 Chaos.Mongo.EventStore.IMultiEventStreamAppender.AppendAsync(Chaos.Mongo.EventStore.MultiEventStreamAppendBatch! batch, System.Func<MongoDB.Driver.IClientSessionHandle!, Chaos.Mongo.EventStore.MultiEventStreamAppendResult!, Chaos.Mongo.IMongoHelper!, System.Threading.CancellationToken, System.Threading.Tasks.Task!>? onBeforeCommit = null, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.EventStore.MultiEventStreamAppendResult!>!
 Chaos.Mongo.EventStore.MultiEventStreamAppendBatch

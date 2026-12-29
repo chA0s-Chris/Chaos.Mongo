@@ -29,6 +29,12 @@ internal sealed class MongoEventStore<TAggregate> : IEventStore<TAggregate>
     }
 
     /// <summary>
+    /// Gets or sets a callback invoked after the read model was read and before the transaction starts, which lets
+    /// tests commit a rebuild deterministically at that point.
+    /// </summary>
+    internal Func<CancellationToken, Task>? AfterReadModelRead { get; set; }
+
+    /// <summary>
     /// Gets or sets a callback invoked between reading the stream head and reading the read model, which
     /// lets tests commit a competing event deterministically at that point.
     /// </summary>
@@ -60,7 +66,8 @@ internal sealed class MongoEventStore<TAggregate> : IEventStore<TAggregate>
 
         var stream = new EventStreamAppend<TAggregate>(_mongoHelper, _options, _sealer, aggregateId, eventList, expectedRevision)
         {
-            // Read on every attempt, so a test can replace or remove the callback between attempts.
+            // Read on every attempt, so a test can replace or remove the callbacks between attempts.
+            AfterReadModelRead = ct => AfterReadModelRead?.Invoke(ct) ?? Task.CompletedTask,
             AfterStreamHeadRead = ct => AfterStreamHeadRead?.Invoke(ct) ?? Task.CompletedTask
         };
 

@@ -24,6 +24,7 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
     private List<BsonDocument>? _eventDocuments;
     private StreamHead _head;
     private DateTime _now;
+    private BsonValue _rebuildId = BsonNull.Value;
     private Boolean _stateChanged;
 
     public EventStreamAppend(
@@ -51,6 +52,12 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
     public override Type AggregateType => typeof(TAggregate);
 
     public override Int32 MaxAppendRetries => _options.MaxAppendRetries;
+
+    /// <summary>
+    /// Gets a value indicating whether a rebuild can replace the read model while this attempt runs. The first append
+    /// to a stream creates the read model, and there is nothing to rebuild before it commits.
+    /// </summary>
+    private Boolean DetectsRebuild => _head.Version > 0 && RebuildMarker<TAggregate>.IsSupported;
 
     /// <inheritdoc/>
     public override async Task AssignPositionsAsync(CancellationToken cancellationToken)
@@ -88,6 +95,11 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
     public override async Task<MongoConcurrencyException?> ExecuteAsync(CancellationToken cancellationToken)
     {
         var aggregate = await LoadAggregateAsync(cancellationToken);
+        if (AfterReadModelRead is not null)
+        {
+            await AfterReadModelRead(cancellationToken);
+        }
+
         if (aggregate.Revision != _head.Revision)
         {
             return new MongoConcurrencyException(
@@ -160,11 +172,11 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
             {
                 models.Add(new BulkWriteReplaceOneModel<BsonDocument>(
                                readModelCollection.CollectionNamespace,
-                               RenderFilter(readModelCollection, Builders<TAggregate>.Filter.Eq(a => a.Id, AggregateId)),
+                               RenderFilter(readModelCollection, CreateReadModelFilter()),
                                Aggregate.ToBsonDocument(),
                                null,
                                null,
-                               true));
+                               !DetectsRebuild));
             }
 
             if (_checkpoint is not null)
@@ -177,9 +189,10 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
             // The event documents occupy the first entries of models (added above, before the read-model
             // and checkpoint entries), so a write error at one of those indexes is the only one that can
             // be an events-collection conflict; a read-model or checkpoint duplicate key is never one.
+            ClientBulkWriteResult result;
             try
             {
-                await _mongoHelper.Client.BulkWriteAsync(
+                result = await _mongoHelper.Client.BulkWriteAsync(
                     session,
                     models,
                     new ClientBulkWriteOptions
@@ -200,6 +213,12 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
                 }
 
                 throw;
+            }
+
+            // The replacement of the read model is the only write of the batch that matches a document.
+            if (_stateChanged && DetectsRebuild && result.MatchedCount == 0)
+            {
+                throw new ReadModelReplacedException(this);
             }
         }
         else
@@ -229,18 +248,22 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
                 throw;
             }
 
-            // Upsert read model; observational events leave it untouched
+            // Write read model; observational events leave it untouched
             if (_stateChanged)
             {
-                await readModelCollection.ReplaceOneAsync(
+                var result = await readModelCollection.ReplaceOneAsync(
                     session,
-                    Builders<TAggregate>.Filter.Eq(a => a.Id, AggregateId),
+                    CreateReadModelFilter(),
                     Aggregate,
                     new ReplaceOptions
                     {
-                        IsUpsert = true
+                        IsUpsert = !DetectsRebuild
                     },
                     cancellationToken);
+                if (DetectsRebuild && result.MatchedCount == 0)
+                {
+                    throw new ReadModelReplacedException(this);
+                }
             }
 
             // Create checkpoint if needed
@@ -464,6 +487,18 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
         => new($"{message} The events were supplied for aggregate '{AggregateId}' of type '{typeof(TAggregate)}'.", EventsParameterName);
 
     /// <summary>
+    /// Creates the filter for replacing the read model. It matches only the read model this attempt loaded: a rebuild
+    /// that committed since then has stored another marker.
+    /// </summary>
+    private FilterDefinition<TAggregate> CreateReadModelFilter()
+    {
+        var filter = Builders<TAggregate>.Filter.Eq(a => a.Id, AggregateId);
+        return DetectsRebuild
+            ? filter & new BsonDocument(RebuildMarker<TAggregate>.ElementName, new BsonDocument("$eq", _rebuildId))
+            : filter;
+    }
+
+    /// <summary>
     /// Creates the exception describing an append whose first event version was already committed.
     /// Resubmitting an event that is already stored is an idempotent retry rather than a conflict,
     /// so the stored event IDs decide which exception the caller sees.
@@ -521,9 +556,20 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
     /// </summary>
     private async Task<TAggregate> LoadAggregateAsync(CancellationToken cancellationToken)
     {
-        var aggregate = await GetReadModelCollection()
-                              .Find(Builders<TAggregate>.Filter.Eq(a => a.Id, AggregateId))
-                              .FirstOrDefaultAsync(cancellationToken);
+        var collection = GetReadModelCollection();
+        var query = collection.Find(Builders<TAggregate>.Filter.Eq(a => a.Id, AggregateId));
+        TAggregate? aggregate;
+        if (DetectsRebuild)
+        {
+            var readModel = await query.As(new MarkedReadModelSerializer<TAggregate>(collection.DocumentSerializer))
+                                       .FirstOrDefaultAsync(cancellationToken);
+            aggregate = readModel?.Aggregate;
+            _rebuildId = readModel?.RebuildId ?? BsonNull.Value;
+        }
+        else
+        {
+            aggregate = await query.FirstOrDefaultAsync(cancellationToken);
+        }
 
         if (aggregate is null)
         {
