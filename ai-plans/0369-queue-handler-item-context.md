@@ -10,17 +10,17 @@ This plan adds a handler interface, derived from the existing one, that receives
 
 ## Acceptance Criteria
 
-- [ ] A handler can read the item ID, the attempt number starting at 1, the last-attempt flag and the creation time of the item it processes. It implements a single method for this and is registered by type or by factory with the existing builder methods.
-- [ ] The item ID stays the same across retries and the attempt number increases, both after a handled failure and after an expired lease.
-- [ ] The last-attempt flag is `true` exactly on attempt `N + 1` with `WithMaxRetries(N)`, `true` on the only attempt with `WithNoRetry()`, and always `false` with unlimited retries.
-- [ ] `IMongoQueuePayloadHandler<TPayload>` is unchanged. A handler that implements only this interface is still called through its existing method, with the same payload and cancellation token as before, whether registered by type or by factory.
-- [ ] A handler that uses the context can be unit tested without a database.
-- [ ] `docs/queues.md` and `docs/testing.md` cover the context and show how to use the item ID for idempotency, including that publishing the same payload twice creates two items with different IDs.
-- [ ] The documented idempotency pattern applies a handler's database changes only once, both when an attempt fails after its commit and when two attempts for the same item overlap.
-- [ ] Automated regression tests cover the context values, the choice of handler method and the idempotency pattern, including every scenario listed under "Tests" in Technical Details.
-- [ ] `bash ./build.sh Test` passes, including the coverage gate.
-- [ ] `bash ./build.sh PackCheck` passes, including package validation against 1.0.0.
-- [ ] `dotnet build -c Release Chaos.Mongo.slnx` completes without warnings.
+- [x] A handler can read the item ID, the attempt number starting at 1, the last-attempt flag and the creation time of the item it processes. It implements a single method for this and is registered by type or by factory with the existing builder methods.
+- [x] The item ID stays the same across retries and the attempt number increases, both after a handled failure and after an expired lease.
+- [x] The last-attempt flag is `true` exactly on attempt `N + 1` with `WithMaxRetries(N)`, `true` on the only attempt with `WithNoRetry()`, and always `false` with unlimited retries.
+- [x] `IMongoQueuePayloadHandler<TPayload>` is unchanged. A handler that implements only this interface is still called through its existing method, with the same payload and cancellation token as before, whether registered by type or by factory.
+- [x] A handler that uses the context can be unit tested without a database.
+- [x] `docs/queues.md` and `docs/testing.md` cover the context and show how to use the item ID for idempotency, including that publishing the same payload twice creates two items with different IDs.
+- [x] The documented idempotency pattern applies a handler's database changes only once, both when an attempt fails after its commit and when two attempts for the same item overlap.
+- [x] Automated regression tests cover the context values, the choice of handler method and the idempotency pattern, including every scenario listed under "Tests" in Technical Details.
+- [x] `bash ./build.sh Test` passes, including the coverage gate.
+- [x] `bash ./build.sh PackCheck` passes, including package validation against 1.0.0.
+- [x] `dotnet build -c Release Chaos.Mongo.slnx` completes without warnings.
 
 ## Technical Details
 
