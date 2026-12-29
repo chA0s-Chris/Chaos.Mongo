@@ -8,7 +8,12 @@ using MongoDB.Driver;
 /// <summary>
 /// The position and revision of the last event in a stream; both are zero for an empty stream.
 /// </summary>
-internal readonly record struct StreamHead(Int64 Version, Int64 Revision)
+/// <param name="Version">The version of the last event.</param>
+/// <param name="Revision">The normalized revision of the last event.</param>
+/// <param name="Exists">
+/// Whether the stream has an event. The version does not tell, because a damaged event can be stored at version 0.
+/// </param>
+internal readonly record struct StreamHead(Int64 Version, Int64 Revision, Boolean Exists)
 {
     /// <summary>
     /// Reads the position and normalized revision of the last event in the stream through an indexed
@@ -18,14 +23,16 @@ internal readonly record struct StreamHead(Int64 Version, Int64 Revision)
     public static async Task<StreamHead> ReadAsync<TAggregate>(
         IMongoCollection<Event<TAggregate>> eventsCollection,
         Guid aggregateId,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken,
+        IClientSessionHandle? session = null)
         where TAggregate : class, IAggregate, new()
     {
         var versionElement = EventDocumentFields<TAggregate>.Version;
         var revisionElement = EventDocumentFields<TAggregate>.Revision;
 
-        var lastEvent = await eventsCollection
-                              .Find(Builders<Event<TAggregate>>.Filter.Eq(e => e.AggregateId, aggregateId))
+        var filter = Builders<Event<TAggregate>>.Filter.Eq(e => e.AggregateId, aggregateId);
+        var query = session is null ? eventsCollection.Find(filter) : eventsCollection.Find(session, filter);
+        var lastEvent = await query
                               .SortByDescending(e => e.Version)
                               .Limit(1)
                               .Project(Builders<Event<TAggregate>>.Projection
@@ -36,11 +43,11 @@ internal readonly record struct StreamHead(Int64 Version, Int64 Revision)
 
         if (lastEvent is null)
         {
-            return new StreamHead(0, 0);
+            return new StreamHead(0, 0, false);
         }
 
         var version = lastEvent[versionElement].ToInt64();
         var revision = lastEvent.TryGetValue(revisionElement, out var revisionValue) ? revisionValue.ToInt64() : 0;
-        return new StreamHead(version, LegacyRevision.Of(revision, version));
+        return new StreamHead(version, LegacyRevision.Of(revision, version), true);
     }
 }

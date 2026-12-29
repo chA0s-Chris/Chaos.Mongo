@@ -17,6 +17,7 @@ covering anchor proves the event existed by that time. It cannot prove the event
 - [Verifying](#verifying)
   - [Auditing Across a Rename](#auditing-across-a-rename)
   - [Reading Verification Results](#reading-verification-results)
+  - [Repairing Derived Data](#repairing-derived-data)
   - [Verification-Only Hosts](#verification-only-hosts)
 - [Erasing Personal Data](#erasing-personal-data)
 - [MongoDB Roles](#mongodb-roles)
@@ -547,6 +548,24 @@ stream, read model, other checkpoints and creation times as described above.
 | `Kind` | `CompletenessFindingKind`: `Unanchored`, `StreamDeleted`, `StreamTruncated`, `RetroactivelyProtected`, `Unsealed`, `MalformedEvent` or `AnchorChainBroken`. |
 | `LastVersion` | The last version the finding concerns, or for a deleted/truncated stream the highest anchored version. `null` for `AnchorChainBroken` or a `MalformedEvent` with an unreadable version. |
 
+### Repairing Derived Data
+
+If a read model is reported as `Differs` or `Missing`, or a checkpoint is not consistent, a
+[rebuild](event-store.md#rebuilding-read-models-and-checkpoints) with `IDerivedDataRebuilder<TAggregate>.RebuildAsync`
+restores them from the events. It leaves events, hash chains and anchors unchanged.
+
+A difference can be a harmless result of a changed `Execute`, but also a sign of tampering, and the rebuild replaces the
+differing data. Proceed in this order:
+
+1. Verify the stream. The rebuild does not check the chain itself, so it would also replay manipulated events.
+2. Find the cause of the difference, and keep a copy of the affected documents if it is unclear.
+3. Rebuild the aggregate and run `VerifyDerivedDataAsync` again.
+
+After a rebuild of a stream with an intact chain, the derived data is consistent, also if personal data was erased. The
+exception is an `Execute` that [assigns `CreatedUtc`](event-store.md#aggregates): `CreationTimeConsistent` can then be
+`false`, and values that other events derive from `CreatedUtc` can be reported as differing. Both can also occur after
+ordinary appends.
+
 ### Verification-Only Hosts
 
 `IntegrityVerificationBuilder.WithCollectionPrefix` uses the local anchoring prefix (default `Integrity`)
@@ -613,17 +632,21 @@ await eraser.ErasePersonalDataAsync(documentId, new ErasureRequest("GDPR-2026-00
 In one transaction, erasure sets the selected values to `null`, removes their salts, appends a `PersonalDataErased<TAggregate>` event that records them and the reference, and rebuilds the read model and the affected checkpoints by replay. The chain and every anchor stay verifiable, and verification distinguishes recorded erasures from values nulled without a record. The reference must not contain personal data itself.
 
 **Replay contract.** Event `Execute` implementations must handle `null` in marked members.
-With checkpointing enabled, replay starts from the latest checkpoint before the first affected
-version if one exists. Otherwise it starts with a new aggregate. The eraser preserves the read
-model's `CreatedUtc`. Fields maintained outside `Execute` can lose their current values or revert
-to values stored in the starting checkpoint. Handle personal data outside the selected event paths
-separately, including any copies in independently maintained fields.
+With checkpointing enabled, replay starts from the latest checkpoint before the first affected version if one exists.
+Otherwise it starts with a new aggregate and the read model's `CreatedUtc`. `Execute` must not derive `CreatedUtc` from
+personal data: the read model or an earlier checkpoint can already contain the date, so the erasure cannot reliably
+remove it. Fields maintained outside `Execute` can lose their current values or revert to values
+stored in the starting checkpoint. Handle personal data outside the selected event paths separately, including any
+copies in independently maintained fields.
 
-When the selection includes new erasures, the eraser rebuilds existing checkpoints at or above the earliest matching event, even with
-checkpointing disabled. Previously erased matches still count toward this boundary. A whole-stream
-write rejects appends since selection. A concurrent change to selected salts can also abort the write.
-The observational event stores `Reference` and `Entries` with `PersonalDataErased<TAggregate>.Discriminator`
-set to `Chaos.Mongo.EventStore.PersonalDataErased`.
+When the selection includes new erasures, the eraser rebuilds existing checkpoints at or above the earliest matching
+event, even with checkpointing disabled. If the read model is missing, the erasure fails;
+[rebuild](event-store.md#rebuilding-read-models-and-checkpoints) it first. Previously erased matches still count toward
+this boundary. If the replay leaves the read model unchanged, the eraser briefly writes its elements in another order
+inside the transaction, so a validator on the collection that checks their order makes the erasure fail. A whole-stream
+write rejects appends since selection. A concurrent change to selected salts can also abort the write. The
+observational event stores `Reference` and `Entries` with `PersonalDataErased<TAggregate>.Discriminator` set to
+`Chaos.Mongo.EventStore.PersonalDataErased`.
 
 - **Event streams** returned by `GetEventStreamAsync` contain the `PersonalDataErased<TAggregate>` event; it is observational and changes no state. Only the eraser appends it: `AppendEventsAsync` rejects one created elsewhere, so no erasure record can be forged through the event store. The guard applies to every event store, protected or not, so tooling that copies or migrates streams containing a past erasure must write their documents directly instead of appending them.
 - Mapping a data subject to its streams, and erasing from backups, outbox messages, external blobs and logs, remain the application's responsibility.

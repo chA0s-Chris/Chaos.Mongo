@@ -159,6 +159,13 @@ internal sealed class EventStreamAppendEngine
 
             return null;
         }
+        catch (ReadModelReplacedException ex)
+        {
+            return new Conflict(ex.Stream,
+                                WithStream(ex.Stream, new MongoConcurrencyException(
+                                               "A concurrency conflict occurred — the read model of this aggregate was rebuilt or removed after it was loaded.",
+                                               ex)));
+        }
         catch (DuplicateEventKeyException ex)
         {
             if (ex.IsConcurrencyIndex)

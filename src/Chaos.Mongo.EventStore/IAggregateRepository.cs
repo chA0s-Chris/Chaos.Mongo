@@ -18,8 +18,15 @@ public interface IAggregateRepository<TAggregate> where TAggregate : class, IAgg
     /// Gets the underlying read-model collection for running custom queries.
     /// </summary>
     /// <remarks>
-    /// Queries through this collection bypass the repository: read models stored before revisions existed
-    /// are returned with <see cref="IAggregate.Revision"/> <c>0</c> instead of their version.
+    ///     <para>
+    ///     Queries through this collection bypass the repository: read models stored before revisions existed
+    ///     are returned with <see cref="IAggregate.Revision"/> <c>0</c> instead of their version.
+    ///     </para>
+    ///     <para>
+    ///     A read model rebuilt with <see cref="IDerivedDataRebuilder{TAggregate}"/> carries the additional element
+    ///     <c>_rebuildId</c>, which lets concurrent appends notice the rebuild. Change your own fields only with field
+    ///     updates, because replacing the document removes the element. A later rebuild resets such fields.
+    ///     </para>
     /// </remarks>
     IMongoCollection<TAggregate> Collection { get; }
 
