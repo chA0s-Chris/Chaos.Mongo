@@ -85,6 +85,7 @@ public class MongoQueueItemTests
         item.IsLocked.Should().BeFalse();
         item.LockedUtc.Should().BeNull();
         item.DeferredUtc.Should().BeNull();
+        item.NextAttemptUtc.Should().BeNull();
         item.Error.Should().BeNull();
         item.AttemptCount.Should().Be(1);
         item.CreatedUtc.Should().BeOnOrAfter(before).And.BeOnOrBefore(DateTime.UtcNow);
@@ -140,6 +141,7 @@ public class MongoQueueItemTests
         result.ClosedUtc.Should().BeNull();
         result.LockedUtc.Should().BeNull();
         result.DeferredUtc.Should().BeNull();
+        result.NextAttemptUtc.Should().BeNull();
         result.Error.Should().BeNull();
         result.Payload.Name.Should().Be("payload-value");
     }
@@ -196,6 +198,7 @@ public class MongoQueueItemTests
             LockedUtc = new DateTime(2025, 6, 1, 12, 1, 0, DateTimeKind.Utc),
             DeferredUtc = new DateTime(2025, 6, 1, 12, 2, 0, DateTimeKind.Utc),
             Error = "handler failed",
+            NextAttemptUtc = new DateTime(2025, 6, 1, 12, 3, 0, DateTimeKind.Utc),
             Payload = new TestPayload
             {
                 Name = "payload-value"
@@ -215,6 +218,7 @@ public class MongoQueueItemTests
             nameof(MongoQueueItem.LockedUtc),
             nameof(MongoQueueItem.DeferredUtc),
             nameof(MongoQueueItem.Error),
+            nameof(MongoQueueItem.NextAttemptUtc),
             nameof(MongoQueueItem.AttemptCount),
             nameof(MongoQueueItem<TestPayload>.Payload),
             nameof(MongoQueueItem<TestPayload>.PayloadType)
@@ -256,6 +260,7 @@ public class MongoQueueItemTests
             LockedUtc = new DateTime(2025, 6, 1, 12, 1, 0, DateTimeKind.Utc),
             DeferredUtc = new DateTime(2025, 6, 1, 12, 2, 0, DateTimeKind.Utc),
             Error = "handler failed",
+            NextAttemptUtc = new DateTime(2025, 6, 1, 12, 3, 0, DateTimeKind.Utc),
             Payload = new TestPayload
             {
                 Name = "payload-value"
@@ -275,6 +280,7 @@ public class MongoQueueItemTests
             nameof(MongoQueueItem.LockedUtc),
             nameof(MongoQueueItem.DeferredUtc),
             nameof(MongoQueueItem.Error),
+            nameof(MongoQueueItem.NextAttemptUtc),
             nameof(MongoQueueItem.AttemptCount),
             nameof(MongoQueueItem<TestPayload>.Payload),
             nameof(MongoQueueItem<TestPayload>.PayloadType)
@@ -293,6 +299,24 @@ public class MongoQueueItemTests
 
         // Assert
         result.ExitCode.Should().Be(0, "the isolated default-convention case must pass; output:\n{0}\n{1}", result.StandardOutput, result.StandardError);
+    }
+
+    [Test]
+    public void ToBsonDocument_ItemWithoutScheduledRetry_OmitsTheNextAttempt()
+    {
+        // Arrange
+        var item = new MongoQueueItem<TestPayload>
+        {
+            Id = ObjectId.GenerateNewId(),
+            CreatedUtc = new DateTime(2025, 6, 1, 12, 0, 0, DateTimeKind.Utc),
+            Payload = new TestPayload()
+        };
+
+        // Act
+        var document = item.ToBsonDocument();
+
+        // Assert
+        document.Contains(nameof(MongoQueueItem.NextAttemptUtc)).Should().BeFalse();
     }
 
     private static BsonDocument CreateReleasedShapeDocument()

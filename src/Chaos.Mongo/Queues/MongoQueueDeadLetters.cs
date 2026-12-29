@@ -57,7 +57,8 @@ internal sealed class MongoQueueDeadLetters<TPayload> : IMongoQueueDeadLetters<T
 
     /// <summary>
     /// Creates the update that turns a dead-lettered item into one that was never attempted. The lock fields need no
-    /// change, because <see cref="CreateDeadLetterFilter()"/> only matches items without a lock.
+    /// change, because <see cref="CreateDeadLetterFilter()"/> only matches items without a lock. An instance running 1.0
+    /// ignores <see cref="MongoQueueItem.NextAttemptUtc"/>, so an item it made terminal can still have one.
     /// </summary>
     private static UpdateDefinition<MongoQueueItem<TPayload>> CreateRequeueUpdate()
         => Builders<MongoQueueItem<TPayload>>.Update
@@ -66,7 +67,8 @@ internal sealed class MongoQueueDeadLetters<TPayload> : IMongoQueueDeadLetters<T
                                              .Set(x => x.IsTerminal, false)
                                              .Unset(x => x.ClosedUtc)
                                              .Unset(x => x.DeferredUtc)
-                                             .Unset(x => x.Error);
+                                             .Unset(x => x.Error)
+                                             .Unset(x => x.NextAttemptUtc);
 
     private IMongoCollection<MongoQueueItem<TPayload>> GetCollection()
         => _mongoHelper.Database.GetCollection<MongoQueueItem<TPayload>>(QueueDefinition.CollectionName);

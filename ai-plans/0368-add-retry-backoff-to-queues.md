@@ -10,25 +10,25 @@ This plan adds an opt-in exponential backoff to queues, with the API and formula
 
 ## Acceptance Criteria
 
-- [ ] With a backoff configured, a failed item is retried after the computed delay, even when the lease is much longer. A scheduled retry is never acquired before its delay has passed, also for delays with fractions of a millisecond and when other items wake the subscription earlier.
-- [ ] The delay is `initialDelay × 2^(AttemptCount − 1)`, capped at `maxDelay`, also for attempt counts whose uncapped delay would overflow. The retry budget is counted as before.
-- [ ] A handler failure, a handler that cannot be resolved and a payload that cannot be deserialized all use the backoff.
-- [ ] Other items are processed while a failed item waits, and waiting items alone don't make the subscription poll without a pause.
-- [ ] If the update that schedules the retry isn't applied, the item stays locked and is retried after the lease expires. If the lock has changed hands, the update changes nothing.
-- [ ] If the time of the next attempt is beyond what `DateTime` can represent, the item isn't unlocked and is retried after the lease expires, as without a backoff.
-- [ ] An abandoned attempt is recovered when its lease expires, regardless of any next-attempt time stored on the item.
-- [ ] `chaos.mongo.queue.lock.recovered` doesn't count a retry that the backoff scheduled.
-- [ ] A queue that has never used a backoff keeps its retry timing, stored documents and indexes.
-- [ ] After the backoff is removed from the configuration, an item that is already waiting is still retried at its stored time, and `IX_Queue_NextAttempt` stays. A failure after that is retried when the lease expires.
-- [ ] A delay of zero or less throws `ArgumentOutOfRangeException`, as in the outbox.
-- [ ] `MongoQueueDefinition` exposes the configured backoff.
-- [ ] Requeueing a dead-lettered item clears a stored next-attempt time.
-- [ ] With a backoff, a poll whose availability check finds nothing runs no sorted selection. The keys and documents read by the availability check and by the check for remaining items stay within the same fixed limit for a small and a large number of waiting items, also right after a large backlog. An integration test confirms both with the database profiler and passes on all three images of `MongoDbTestImages`.
-- [ ] `docs/queues.md` covers the option, how it relates to the lease, the rolling-upgrade behavior, the effect of removing it, the new index and `NextAttemptUtc`. `docs/production-checklist.md` and `docs/compatibility-policy.md` cover the new index.
-- [ ] Automated tests cover the behavior above.
-- [ ] `bash ./build.sh Test` passes, including the coverage gate.
-- [ ] `bash ./build.sh PackCheck` passes, including package validation against 1.0.0.
-- [ ] `dotnet build -c Release Chaos.Mongo.slnx` completes without warnings.
+- [x] With a backoff configured, a failed item is retried after the computed delay, even when the lease is much longer. A scheduled retry is never acquired before its delay has passed, also for delays with fractions of a millisecond and when other items wake the subscription earlier.
+- [x] The delay is `initialDelay × 2^(AttemptCount − 1)`, capped at `maxDelay`, also for attempt counts whose uncapped delay would overflow. The retry budget is counted as before.
+- [x] A handler failure, a handler that cannot be resolved and a payload that cannot be deserialized all use the backoff.
+- [x] Other items are processed while a failed item waits, and waiting items alone don't make the subscription poll without a pause.
+- [x] If the update that schedules the retry isn't applied, the item stays locked and is retried after the lease expires. If the lock has changed hands, the update changes nothing.
+- [x] If the time of the next attempt is beyond what `DateTime` can represent, the item isn't unlocked and is retried after the lease expires, as without a backoff.
+- [x] An abandoned attempt is recovered when its lease expires, regardless of any next-attempt time stored on the item.
+- [x] `chaos.mongo.queue.lock.recovered` doesn't count a retry that the backoff scheduled.
+- [x] A queue that has never used a backoff keeps its retry timing, stored documents and indexes.
+- [x] After the backoff is removed from the configuration, an item that is already waiting is still retried at its stored time, and `IX_Queue_NextAttempt` stays. A failure after that is retried when the lease expires.
+- [x] A delay of zero or less throws `ArgumentOutOfRangeException`, as in the outbox.
+- [x] `MongoQueueDefinition` exposes the configured backoff.
+- [x] Requeueing a dead-lettered item clears a stored next-attempt time.
+- [x] With a backoff, a poll whose availability check finds nothing runs no sorted selection. The keys and documents read by the availability check and by the check for remaining items stay within the same fixed limit for a small and a large number of waiting items, also right after a large backlog. An integration test confirms both with the database profiler and passes on all three images of `MongoDbTestImages`.
+- [x] `docs/queues.md` covers the option, how it relates to the lease, the rolling-upgrade behavior, the effect of removing it, the new index and `NextAttemptUtc`. `docs/production-checklist.md` and `docs/compatibility-policy.md` cover the new index.
+- [x] Automated tests cover the behavior above.
+- [x] `bash ./build.sh Test` passes, including the coverage gate.
+- [x] `bash ./build.sh PackCheck` passes, including package validation against 1.0.0.
+- [x] `dotnet build -c Release Chaos.Mongo.slnx` completes without warnings.
 
 ## Technical Details
 

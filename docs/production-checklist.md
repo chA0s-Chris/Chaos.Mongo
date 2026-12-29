@@ -27,12 +27,17 @@ sections instead of repeating them.
 
 | Collection | Index | Created |
 |---|---|---|
-| Every queue's collection | `IX_Queue_Processing`, which serves acquisition and the listing of dead-lettered items; `IX_Queue_ClosedUtc_TTL` while a retention period is configured | By the queue's subscription when it starts, through `WithAutoStartSubscription()` or `IMongoQueue<TPayload>.StartSubscriptionAsync` |
+| Every queue's collection | `IX_Queue_Processing`, which serves acquisition and the listing of dead-lettered items; `IX_Queue_NextAttempt` once a [retry backoff](queues.md#retry-backoff) is configured; `IX_Queue_ClosedUtc_TTL` while a retention period is configured | By the queue's subscription when it starts, through `WithAutoStartSubscription()` or `IMongoQueue<TPayload>.StartSubscriptionAsync` |
 | Your mapped collections | Whatever your migrations and configurators create | By your migrations and configurators |
 
 Grant each queue worker `createIndex` and `listIndexes` on its queue collection even when the indexes already
 exist. Reconciliation also needs `dropIndex` to remove obsolete or conflicting indexes and to remove the TTL
 index when immediate deletion is configured.
+
+`IX_Queue_NextAttempt` keeps polls cheap while many items wait for their retry. On an existing collection, the first start
+with a backoff builds it and waits for the build, which scans the whole collection and can delay startup. If you provision
+indexes separately, add it before you enable the backoff. Removing the backoff doesn't drop the index; drop it by hand once no
+instance uses the backoff. Enable the backoff only once every instance runs a version that supports it.
 
 **Retention**
 
@@ -49,9 +54,10 @@ only successfully processed items record.
 `chaos.mongo.queue.lock.recovered` increases when an acquisition recovers an expired or malformed lock, grants
 another attempt and finds no deferred-retry marker. Usually the previous attempt was abandoned: the process crashed,
 or a handler outlived its lease. A failed follow-up write of an attempt also leads to an increment if a later
-acquisition grants another attempt: the deferred-retry marker of a handled failure, the completion of a successful
-handler (which can then run again), or the lock release after a shutdown-caused cancellation. With no attempt left,
-that acquisition marks the item terminal instead. Each transition of an item to terminal increments
+acquisition grants another attempt: the deferred-retry marker of a handled failure, the update that schedules a retry
+with a backoff if it isn't applied, the completion of a successful handler (which can then run again), or the lock
+release after a shutdown-caused cancellation. With no attempt left, that acquisition marks the item terminal instead.
+A retry that the backoff scheduled is not counted. Each transition of an item to terminal increments
 `chaos.mongo.queue.processing.failed` with `queue.result` = `terminal`, but no instrument reports how many terminal
 documents have accumulated; check `IMongoQueueDeadLetters<TPayload>.CountAsync` as well. Requeueing old items raises
 `chaos.mongo.queue.processing.queue_age`, because it is measured from the item's creation.

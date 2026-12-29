@@ -75,8 +75,9 @@ If no collection name is specified, `IMongoQueueCollectionNameGenerator` derives
 `WithQueue` throws `ArgumentNullException` when `configure` is `null`, and `InvalidOperationException` when a queue for the same payload type is already registered, or when the configured queue has neither a handler type nor a handler factory, or both. Exceptions that builder methods throw inside `configure` propagate from `WithQueue`.
 
 `IMongoQueue<TPayload>.QueueDefinition` exposes the resolved configuration as a `MongoQueueDefinition`:
-`AutoStartSubscription`, `BatchSize`, `CollectionName`, `LockLeaseTime`, `MaxRetries`, `PayloadType` and
-`RetentionPeriod`. Use it to introspect a queue's effective settings at runtime, for example in
+`AutoStartSubscription`, `BatchSize`, `CollectionName`, `LockLeaseTime`, `MaxRetries`, `PayloadType`,
+`RetentionPeriod`, `RetryBackoffInitialDelay` and `RetryBackoffMaxDelay`. The two backoff delays are `null` unless a
+backoff is configured. Use it to introspect a queue's effective settings at runtime, for example in
 diagnostics or health checks.
 
 ### Builder options
@@ -90,9 +91,10 @@ diagnostics or health checks.
 | `WithoutAutoStartSubscription()` | Off | Restores the default: the application starts the subscription itself; see [Manual subscription control](#manual-subscription-control). |
 | `WithBatchSize(int)` | 1 | Must be greater than 0, otherwise `ArgumentOutOfRangeException`. Sets the maximum number of items fetched in each query. |
 | `WithCollectionName(string)` | Generated from the payload type | Throws `ArgumentNullException` for `null` and `ArgumentException` for an empty or blank name. |
-| `WithLockLeaseTime(TimeSpan)` | 5 minutes | Must be greater than zero, otherwise `ArgumentOutOfRangeException`. Determines when work abandoned by another subscriber becomes eligible for recovery. |
+| `WithLockLeaseTime(TimeSpan)` | 5 minutes | Must be greater than zero, otherwise `ArgumentOutOfRangeException`. Determines when work abandoned by another subscriber becomes eligible for recovery and, without a retry backoff, when a failed item is retried. |
 | `WithMaxRetries(int)` | Unlimited | Must be greater than 0, otherwise `ArgumentOutOfRangeException`. Sets the number of retries after the first delivery attempt. |
 | `WithNoRetry()` | Off | Disables retries: the item gets exactly one delivery attempt. |
+| `WithRetryBackoff(TimeSpan, TimeSpan)` | Off | Both delays must be greater than zero, otherwise `ArgumentOutOfRangeException`. Retries a failed item after an exponentially growing delay instead of after its lease; see [Retry backoff](#retry-backoff). |
 | `WithRetentionPeriod(TimeSpan)` | 1 hour | Must be greater than zero, otherwise `ArgumentOutOfRangeException`. Retains successful items for MongoDB TTL cleanup. |
 | `WithImmediateDelete()` | Off | Deletes successful items immediately instead of retaining them. |
 
@@ -101,6 +103,62 @@ A later call overrides an earlier one: `WithAutoStartSubscription()` and `Withou
 A configured `WithMaxRetries` value of `N` allows `N + 1` total delivery attempts before an item becomes terminal. A granted lock acquisition, not only a thrown handler exception, counts as a delivery attempt. `WithNoRetry()` allows exactly one attempt: the item becomes terminal only if that attempt fails or is abandoned, not merely by being acquired. A queue counts attempts like the transactional outbox's `WithMaxRetries`, but unlike the outbox it does not accept `0`: `WithMaxRetries(0)` throws `ArgumentOutOfRangeException`, and `WithNoRetry()` is the way to disable retries. In the outbox, `WithMaxRetries(0)` is valid and grants one attempt; see [Retries and Backoff](transactional-outbox.md#retries-and-backoff).
 
 Terminal failed items are excluded from TTL cleanup so they remain available for dead-letter handling; see [Dead-lettered items](#dead-lettered-items).
+
+## Retry backoff
+
+Without a backoff, a failed item stays locked until its lease expires, and only then is it retried. The lease therefore has to
+be longer than the slowest handler, but short enough for failed items to be retried soon. `WithRetryBackoff` separates the two:
+
+```csharp
+using Chaos.Mongo;
+
+services.AddMongo("mongodb://localhost:27017", "myDatabase")
+    .WithQueue<EmailMessage>(queue => queue
+        .WithPayloadHandler<EmailMessageHandler>()
+        .WithAutoStartSubscription()
+        .WithLockLeaseTime(TimeSpan.FromMinutes(30))
+        .WithMaxRetries(8)
+        .WithRetryBackoff(
+            initialDelay: TimeSpan.FromSeconds(5),
+            maxDelay: TimeSpan.FromMinutes(5)));
+```
+
+When an attempt fails and another one is allowed, the item is unlocked and its `NextAttemptUtc` is set. It is not retried
+before that time, and other items are processed in the meantime. The delay is `initialDelay × 2^(AttemptCount − 1)`, capped at
+`maxDelay`: 5, 10, 20 seconds and so on in the example. An `initialDelay` above `maxDelay` results in a constant delay of
+`maxDelay`. The outbox uses the same formula. A handler that throws, a handler that cannot be resolved and a payload that
+cannot be deserialized all use the backoff. The retry budget is counted as without a backoff.
+
+**The lease** should be chosen for the slowest handler only. A crash, or a handler that outlives its lease, is still recovered
+only after the lease. A failed item also waits for its lease in two cases: when the update that schedules the retry isn't
+applied, for example because the database cannot be reached, and when the time of the next attempt is beyond the range of
+`DateTime`. An extremely long delay can therefore lead to an early retry.
+
+**Timing:**
+
+- `NextAttemptUtc` is stored in full milliseconds, rounded up.
+- A due retry is found by polling. An idle subscription polls at least once per second, and a busy one gets to the item after
+  its current batch. Delays below a second are therefore not exact.
+- A due retry competes with other items in the order of the [prioritizer](#custom-payload-priority). The default prioritizer
+  orders by `Id`, so a due retry is selected before available items with a higher `Id`.
+
+**Rolling upgrades:** Enable the backoff only once every instance runs a version that supports it. An instance running 1.0
+ignores `NextAttemptUtc` and retries a waiting item immediately, which can use up a finite retry budget within a short time.
+
+**The index:** A subscription with a backoff also creates `IX_Queue_NextAttempt` when it starts; see
+[Queue items, services and indexes](#queue-items-services-and-indexes). On an existing collection, the first start with a
+backoff waits for the index build, which scans the whole collection. If you provision indexes separately, add the index before
+you enable the backoff.
+
+**Cost of a poll:** With a backoff, a poll first checks whether any item is available. If there is none, it reads only a few
+index keys, however many items are waiting. If there is one, selecting the next batch can read all waiting items or all
+available ones.
+
+**Removing the backoff** doesn't release items that are already waiting. They are retried at their stored time, and later
+failures wait for the lease again. Until the waiting items are retried, every poll can read all of them. The index stays,
+because other instances may still use the backoff. Once no instance does, you can drop it by hand.
+
+With `WithNoRetry()`, a backoff schedules no retries. An item that was already waiting becomes terminal at its stored time.
 
 ## Publish messages
 
@@ -359,6 +417,8 @@ The prioritizer is shared by registered queues, so provide a deterministic fallb
   (`AttemptCount == 2`); no further acquisition is needed or possible. Only an attempt that is abandoned instead
   of resolved — the process crashes or the handler hangs past the lease — leaves the item locked until the lease
   expires; the next reclaim then finds the existing count `2 > 1` and transitions the item straight to terminal.
+- After a resolved failure with attempts left, the item is retried when its lease expires, or after the delay of a
+  configured [retry backoff](#retry-backoff).
 - Successful items are retained for one hour by default and removed by a TTL index on `ClosedUtc`.
 - When a failure is handled, its exception message is stored in the item's `Error`, whether the item is retried or
   becomes terminal. The message describes the last failure, not the current state: it stays on an item that succeeds
@@ -418,7 +478,7 @@ public sealed class EmailDeadLetterService(IMongoQueueDeadLetters<EmailMessage> 
 | `ListAsync(afterId, limit)` | Returns one page, ordered by `Id`, without reading the payloads. Pass the last `Id` of a page to get the next one. |
 | `CountAsync()` | Counts the dead-lettered items. |
 | `GetAsync(id)` | Reads one item with its typed payload, or `null` if it isn't dead-lettered. If the payload cannot be deserialized, the driver's exception propagates. |
-| `RequeueAsync(id)`, `RequeueAllAsync()` | Make items available again with their full retry budget: `AttemptCount` starts at `0`, and `Error` is cleared. |
+| `RequeueAsync(id)`, `RequeueAllAsync()` | Make items available again with their full retry budget: `AttemptCount` starts at `0`, and `Error` and `NextAttemptUtc` are cleared. |
 | `DeleteAsync(id)`, `DeleteAllAsync()` | Delete items. |
 
 The non-generic `IMongoQueueDeadLetters` has every member except `GetAsync`. Resolve `IEnumerable<IMongoQueueDeadLetters>`
@@ -450,7 +510,7 @@ Keep these points in mind:
 
 Each queue item is stored as a `MongoQueueItem<TPayload>` document, which derives from the non-generic `MongoQueueItem`. The library writes these documents; application code can read them from the collection named by `IMongoQueue<TPayload>.QueueDefinition.CollectionName`:
 
-- `MongoQueueItem` holds the processing state: `Id` (an `ObjectId`), `CreatedUtc`, `AttemptCount`, `IsLocked` and `LockedUtc`, `DeferredUtc` (set when a failed attempt was deferred for a retry), `Error` (the message of the last handled failure), `IsClosed` and `ClosedUtc`, and `IsTerminal`.
+- `MongoQueueItem` holds the processing state: `Id` (an `ObjectId`), `CreatedUtc`, `AttemptCount`, `IsLocked` and `LockedUtc`, `DeferredUtc` (set when a failed item stays locked and is retried after its lease), `NextAttemptUtc` (set when a [retry backoff](#retry-backoff) scheduled the next attempt; the next acquisition clears it), `Error` (the message of the last handled failure), `IsClosed` and `ClosedUtc`, and `IsTerminal`.
 - `MongoQueueItem<TPayload>` adds `Payload` and `PayloadType`, the full name of the payload type.
 
 To work with terminal items, use [`IMongoQueueDeadLetters<TPayload>`](#dead-lettered-items). It lists them as the non-generic `MongoQueueItem`, so it also covers items whose payload cannot be deserialized.
@@ -462,11 +522,12 @@ Two services shape the queues and can be replaced:
 
 Both are registered with `TryAddSingleton`, so an application can register its own implementation before `AddMongo`, or after it with `AddSingleton`.
 
-The subscription manages two indexes on the queue collection:
+The subscription manages these indexes on the queue collection:
 
 | Index | Keys | Exists |
 |---|---|---|
 | `IX_Queue_Processing` | `{ IsClosed: 1, IsLocked: 1, LockedUtc: 1, IsTerminal: 1, _id: 1 }` | Always |
+| `IX_Queue_NextAttempt` | `{ IsClosed: 1, IsLocked: 1, NextAttemptUtc: 1, _id: 1 }` | Created with a [retry backoff](#retry-backoff), never dropped |
 | `IX_Queue_ClosedUtc_TTL` | `{ ClosedUtc: 1 }`, expiring after the retention period, with a partial filter for closed, non-terminal items | While a retention period is set; `WithImmediateDelete()` drops it |
 
 The subscription creates or updates these indexes when it starts, not through a configurator. `RunConfiguratorsOnStartup` and `IMongoConfiguratorRunner` therefore do not create them, and an application that only publishes to a queue never starts a subscription that would.
@@ -488,7 +549,7 @@ The instruments are:
 
 | Instrument | Type | Additional tags | Measures |
 |---|---|---|---|
-| `chaos.mongo.queue.lock.recovered` | Counter | None | Acquisitions that recovered an expired or malformed lock, granted another attempt and found no deferred-retry marker. Usually the previous attempt was abandoned (a crash, or a handler that outlived its lease); a failed follow-up write of an attempt also leads to an increment if a later acquisition grants another attempt: the deferred-retry marker of a handled failure, the completion of a successful handler (which can then run again), or the lock release after a shutdown-caused cancellation. With no attempt left, that acquisition marks the item terminal instead. |
+| `chaos.mongo.queue.lock.recovered` | Counter | None | Acquisitions that recovered an expired or malformed lock, granted another attempt and found no deferred-retry marker. Usually the previous attempt was abandoned (a crash, or a handler that outlived its lease); a failed follow-up write of an attempt also leads to an increment if a later acquisition grants another attempt: the deferred-retry marker of a handled failure, the update that schedules a retry with a [backoff](#retry-backoff) if it isn't applied, the completion of a successful handler (which can then run again), or the lock release after a shutdown-caused cancellation. With no attempt left, that acquisition marks the item terminal instead. A retry that the backoff scheduled is not counted. |
 | `chaos.mongo.queue.lock.recovery_age` | Histogram (s) | None | Age of the recovered lock, measured from `LockedUtc`, or from `CreatedUtc` when `LockedUtc` is missing. Recorded with every `chaos.mongo.queue.lock.recovered` increment. |
 | `chaos.mongo.queue.processing.duration` | Histogram (s) | `queue.cleanup_mode` | Time from the start of the successful attempt's lock acquisition until its item was closed or deleted. Recorded only for successful items. |
 | `chaos.mongo.queue.processing.failed` | Counter | `queue.result` | Failed processing. `retry`: a granted attempt failed in the handler, while resolving the handler or while reading the payload, and attempts remain. `terminal`: the item was marked terminal, either after its last allowed attempt failed or when a lock acquisition found its attempts exhausted; the latter records no lock recovery. An item that was requeued and becomes terminal again is counted again. |
@@ -500,6 +561,8 @@ The instruments are:
 
 - [Make handlers idempotent](#make-a-handler-idempotent) to tolerate at-least-once processing.
 - Select a lease that covers normal handler execution while permitting timely recovery.
+- Configure a [retry backoff](#retry-backoff) when failed items should be retried sooner than after the lease, or less and
+  less often while a dependency is down.
 - Use retry limits to prevent poison messages from cycling indefinitely.
 - Monitor queue age, failures, terminal items, and lock recovery.
 - Decide who reviews [dead-lettered items](#dead-lettered-items), and requeue or delete them.

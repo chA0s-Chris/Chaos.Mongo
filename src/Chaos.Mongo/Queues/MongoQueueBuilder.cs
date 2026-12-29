@@ -23,6 +23,8 @@ public sealed class MongoQueueBuilder<TPayload>
     private Func<IServiceProvider, IMongoQueuePayloadHandler<TPayload>>? _payloadHandlerFactory;
     private Type? _payloadHandlerType;
     private TimeSpan? _retentionPeriod = MongoDefaults.QueueRetentionPeriod;
+    private TimeSpan? _retryBackoffInitialDelay;
+    private TimeSpan? _retryBackoffMaxDelay;
 
     /// <summary>
     /// Initializes a new instance of the <see cref="MongoQueueBuilder{TPayload}"/> class.
@@ -99,6 +101,7 @@ public sealed class MongoQueueBuilder<TPayload>
     /// <remarks>
     /// The default lease time is <see cref="MongoDefaults.QueueLockLeaseTime"/>.
     /// Expired locks are eligible for reprocessing to preserve at-least-once delivery semantics.
+    /// Without <see cref="WithRetryBackoff"/>, a failed item also waits for its lease to expire before it is retried.
     /// </remarks>
     /// <param name="leaseTime">The lock lease time.</param>
     /// <returns>This builder instance for method chaining.</returns>
@@ -233,6 +236,43 @@ public sealed class MongoQueueBuilder<TPayload>
     }
 
     /// <summary>
+    /// Configures an exponential backoff for retries. An item whose attempt failed is unlocked and retried after
+    /// <c>initialDelay × 2^(AttemptCount − 1)</c>, capped at <paramref name="maxDelay"/>, instead of waiting for its lock
+    /// lease to expire.
+    /// </summary>
+    /// <remarks>
+    /// By default, no backoff is configured. The backoff doesn't change how many retries are allowed. The lock lease still
+    /// decides when an abandoned attempt is recovered, for example after a crash. An <paramref name="initialDelay"/> above
+    /// <paramref name="maxDelay"/> results in a constant delay of <paramref name="maxDelay"/>.
+    /// <para>
+    /// Enable the backoff only once every instance that processes the queue runs a version that supports it. Version 1.0
+    /// ignores the time of the next attempt and retries a waiting item immediately.
+    /// </para>
+    /// </remarks>
+    /// <param name="initialDelay">The delay before the first retry.</param>
+    /// <param name="maxDelay">The maximum delay before a retry.</param>
+    /// <returns>This builder instance for method chaining.</returns>
+    /// <exception cref="ArgumentOutOfRangeException">
+    /// Thrown when <paramref name="initialDelay"/> or <paramref name="maxDelay"/> is less than or equal to zero.
+    /// </exception>
+    public MongoQueueBuilder<TPayload> WithRetryBackoff(TimeSpan initialDelay, TimeSpan maxDelay)
+    {
+        if (initialDelay <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(initialDelay), "Initial delay must be greater than 0.");
+        }
+
+        if (maxDelay <= TimeSpan.Zero)
+        {
+            throw new ArgumentOutOfRangeException(nameof(maxDelay), "Max delay must be greater than 0.");
+        }
+
+        _retryBackoffInitialDelay = initialDelay;
+        _retryBackoffMaxDelay = maxDelay;
+        return this;
+    }
+
+    /// <summary>
     /// Configures the queue to not automatically start its subscription during application startup.
     /// </summary>
     /// <remarks>
@@ -291,6 +331,8 @@ public sealed class MongoQueueBuilder<TPayload>
             RetentionPeriod = _retentionPeriod,
             LockLeaseTime = _lockLeaseTime ?? MongoDefaults.QueueLockLeaseTime,
             MaxRetries = _maxRetries,
+            RetryBackoffInitialDelay = _retryBackoffInitialDelay,
+            RetryBackoffMaxDelay = _retryBackoffMaxDelay,
             PayloadType = _payloadType,
             BatchSize = _batchSize ?? MongoDefaults.QueueBatchSize,
             AutoStartSubscription = _autoStartSubscription ?? MongoDefaults.QueueAutoStartSubscription

@@ -163,6 +163,46 @@ public class MongoQueueBuilderTests
         queue.QueueDefinition.MaxRetries.Should().Be(0);
     }
 
+    [TestCase(5, 300)]
+    [TestCase(300, 5)]
+    public async Task RegisterQueue_WithRetryBackoff_UsesConfiguredDelays(Int32 initialDelaySeconds, Int32 maxDelaySeconds)
+    {
+        // Arrange
+        var services = CreateServices();
+        var builder = new MongoQueueBuilder<TestPayload>(services);
+        builder.WithCollectionName("test-queue");
+        builder.WithPayloadHandler<TestPayloadHandler>();
+        builder.WithRetryBackoff(TimeSpan.FromSeconds(initialDelaySeconds), TimeSpan.FromSeconds(maxDelaySeconds));
+
+        // Act
+        builder.RegisterQueue();
+        await using var serviceProvider = services.BuildServiceProvider();
+        var queue = serviceProvider.GetRequiredService<IMongoQueue<TestPayload>>();
+
+        // Assert
+        queue.QueueDefinition.RetryBackoffInitialDelay.Should().Be(TimeSpan.FromSeconds(initialDelaySeconds));
+        queue.QueueDefinition.RetryBackoffMaxDelay.Should().Be(TimeSpan.FromSeconds(maxDelaySeconds));
+    }
+
+    [Test]
+    public async Task RegisterQueue_WithoutRetryBackoff_ExposesNoDelays()
+    {
+        // Arrange
+        var services = CreateServices();
+        var builder = new MongoQueueBuilder<TestPayload>(services);
+        builder.WithCollectionName("test-queue");
+        builder.WithPayloadHandler<TestPayloadHandler>();
+
+        // Act
+        builder.RegisterQueue();
+        await using var serviceProvider = services.BuildServiceProvider();
+        var queue = serviceProvider.GetRequiredService<IMongoQueue<TestPayload>>();
+
+        // Assert
+        queue.QueueDefinition.RetryBackoffInitialDelay.Should().BeNull();
+        queue.QueueDefinition.RetryBackoffMaxDelay.Should().BeNull();
+    }
+
     [Test]
     public async Task RegisterQueue_WithRetentionPeriod_UsesConfiguredRetention()
     {
@@ -655,6 +695,35 @@ public class MongoQueueBuilderTests
         // Assert
         act.Should().ThrowExactly<ArgumentOutOfRangeException>()
            .WithMessage("Retention period must be greater than 0.*");
+    }
+
+    [TestCase(0L, 1L, "initialDelay")]
+    [TestCase(-1L, 1L, "initialDelay")]
+    [TestCase(1L, 0L, "maxDelay")]
+    [TestCase(1L, -1L, "maxDelay")]
+    public void WithRetryBackoff_DelayIsNotPositive_ThrowsArgumentOutOfRangeException(Int64 initialDelayTicks, Int64 maxDelayTicks, String expectedParameter)
+    {
+        // Arrange
+        var builder = new MongoQueueBuilder<TestPayload>(new ServiceCollection());
+
+        // Act
+        var act = () => builder.WithRetryBackoff(TimeSpan.FromTicks(initialDelayTicks), TimeSpan.FromTicks(maxDelayTicks));
+
+        // Assert
+        act.Should().ThrowExactly<ArgumentOutOfRangeException>().WithParameterName(expectedParameter);
+    }
+
+    [Test]
+    public void WithRetryBackoff_PositiveDelays_ReturnsBuilderForChaining()
+    {
+        // Arrange
+        var builder = new MongoQueueBuilder<TestPayload>(new ServiceCollection());
+
+        // Act
+        var result = builder.WithRetryBackoff(TimeSpan.FromTicks(1), TimeSpan.MaxValue);
+
+        // Assert
+        result.Should().BeSameAs(builder);
     }
 
     [Test]
