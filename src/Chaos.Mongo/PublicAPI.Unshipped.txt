@@ -1,4 +1,6 @@
 #nullable enable
+Chaos.Mongo.Queues.IMongoQueueContextPayloadHandler<TPayload>
+Chaos.Mongo.Queues.IMongoQueueContextPayloadHandler<TPayload>.HandlePayloadAsync(TPayload! payload, Chaos.Mongo.Queues.MongoQueueItemContext! context, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task!
 Chaos.Mongo.Queues.IMongoQueueDeadLetters
 Chaos.Mongo.Queues.IMongoQueueDeadLetters.CountAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
 Chaos.Mongo.Queues.IMongoQueueDeadLetters.DeleteAllAsync(System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<long>!
@@ -10,4 +12,14 @@ Chaos.Mongo.Queues.IMongoQueueDeadLetters.RequeueAsync(MongoDB.Bson.ObjectId id,
 Chaos.Mongo.Queues.IMongoQueueDeadLetters<TPayload>
 Chaos.Mongo.Queues.IMongoQueueDeadLetters<TPayload>.GetAsync(MongoDB.Bson.ObjectId id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.Queues.MongoQueueItem<TPayload!>?>!
 Chaos.Mongo.Queues.MongoQueueItem.Error.get -> string?
+Chaos.Mongo.Queues.MongoQueueItemContext
+Chaos.Mongo.Queues.MongoQueueItemContext.AttemptNumber.get -> long
+Chaos.Mongo.Queues.MongoQueueItemContext.AttemptNumber.init -> void
+Chaos.Mongo.Queues.MongoQueueItemContext.CreatedUtc.get -> System.DateTime
+Chaos.Mongo.Queues.MongoQueueItemContext.CreatedUtc.init -> void
+Chaos.Mongo.Queues.MongoQueueItemContext.IsLastAttempt.get -> bool
+Chaos.Mongo.Queues.MongoQueueItemContext.IsLastAttempt.init -> void
+Chaos.Mongo.Queues.MongoQueueItemContext.ItemId.get -> MongoDB.Bson.ObjectId
+Chaos.Mongo.Queues.MongoQueueItemContext.ItemId.init -> void
+Chaos.Mongo.Queues.MongoQueueItemContext.MongoQueueItemContext() -> void
 static Chaos.Mongo.Queues.MongoQueueItem.CreateTerminal<TPayload>(TPayload! payload, MongoDB.Bson.ObjectId? id = null, System.DateTime? createdUtc = null, long attemptCount = 1, string? error = null, System.DateTime? closedUtc = null) -> Chaos.Mongo.Queues.MongoQueueItem<TPayload!>!

@@ -1482,10 +1482,11 @@ public partial class MongoQueueSubscriptionTests
             _createdUtc = createdUtc;
         }
 
-        public Int64 AttemptCount { get; private set; }
+        public Int64 AttemptCount { get; set; }
         public DateTime? DeferredUtc { get; private set; }
         public BsonDocument? LastRetryFilter { get; private set; }
         public BsonDocument? LastRetryUpdate { get; private set; }
+        public TestPayload Payload { get; } = new();
 
         public ObjectId QueueItemId => _queueItemId;
         public Int32 TerminalTransitionCount { get; private set; }
@@ -1498,7 +1499,7 @@ public partial class MongoQueueSubscriptionTests
             {
                 Id = _queueItemId,
                 CreatedUtc = _createdUtc,
-                Payload = new TestPayload()
+                Payload = Payload
             };
             return Task.FromResult<IAsyncCursor<TProjection>>(new SingleItemAsyncCursor<TProjection>((TProjection)(Object)queueItem));
         }

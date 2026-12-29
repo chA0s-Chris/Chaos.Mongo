@@ -135,6 +135,36 @@ Pass a real `IMongoHelper` from an [integration test](#integration-tests-a-real-
 effect, such as an index, can only be observed on a real database; pass a hand-crafted
 [fake](#unit-tests-mocking-the-public-interfaces) when the migration's logic can be verified without one.
 
+## Testing a Queue Handler
+
+A [queue handler](queues.md#define-a-payload-and-handler) is a plain class, so a unit test creates it with its test doubles
+and calls it directly, without a queue or a database. For a handler that
+[reads the item ID and attempt number](queues.md#read-the-item-id-and-attempt-number), create the `MongoQueueItemContext`
+with an object initializer. All four properties are required:
+
+```csharp
+using Chaos.Mongo.Queues;
+using Microsoft.Extensions.Logging.Abstractions;
+using MongoDB.Bson;
+
+var handler = new EmailMessageHandler(failingEmailService, alertService, NullLogger<EmailMessageHandler>.Instance);
+var context = new MongoQueueItemContext
+{
+    ItemId = ObjectId.GenerateNewId(),
+    AttemptNumber = 3,
+    IsLastAttempt = true,
+    CreatedUtc = DateTime.UtcNow
+};
+
+var act = () => handler.HandlePayloadAsync(new EmailMessage { To = "ada@example.org" }, context);
+
+// Assert that act throws, so the item becomes dead-lettered, and that alertService was notified.
+```
+
+To test a repeated delivery, call the handler twice with the same `ItemId` and a higher `AttemptNumber`. A handler that
+[recognizes repeated deliveries in a transaction](queues.md#make-a-handler-idempotent) needs a real replica set for that, as
+described in [A Replica Set with Testcontainers](#a-replica-set-with-testcontainers).
+
 ## Testing Dead-Letter Code
 
 Code that manages [dead-lettered queue items](queues.md#dead-lettered-items) depends on `IMongoQueueDeadLetters<TPayload>`,
