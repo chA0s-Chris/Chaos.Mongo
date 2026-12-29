@@ -11,7 +11,13 @@ Chaos.Mongo.Queues.IMongoQueueDeadLetters.RequeueAllAsync(System.Threading.Cance
 Chaos.Mongo.Queues.IMongoQueueDeadLetters.RequeueAsync(MongoDB.Bson.ObjectId id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<bool>!
 Chaos.Mongo.Queues.IMongoQueueDeadLetters<TPayload>
 Chaos.Mongo.Queues.IMongoQueueDeadLetters<TPayload>.GetAsync(MongoDB.Bson.ObjectId id, System.Threading.CancellationToken cancellationToken = default(System.Threading.CancellationToken)) -> System.Threading.Tasks.Task<Chaos.Mongo.Queues.MongoQueueItem<TPayload!>?>!
+Chaos.Mongo.Queues.MongoQueueBuilder<TPayload>.WithRetryBackoff(System.TimeSpan initialDelay, System.TimeSpan maxDelay) -> Chaos.Mongo.Queues.MongoQueueBuilder<TPayload!>!
+Chaos.Mongo.Queues.MongoQueueDefinition.RetryBackoffInitialDelay.get -> System.TimeSpan?
+Chaos.Mongo.Queues.MongoQueueDefinition.RetryBackoffInitialDelay.init -> void
+Chaos.Mongo.Queues.MongoQueueDefinition.RetryBackoffMaxDelay.get -> System.TimeSpan?
+Chaos.Mongo.Queues.MongoQueueDefinition.RetryBackoffMaxDelay.init -> void
 Chaos.Mongo.Queues.MongoQueueItem.Error.get -> string?
+Chaos.Mongo.Queues.MongoQueueItem.NextAttemptUtc.get -> System.DateTime?
 Chaos.Mongo.Queues.MongoQueueItemContext
 Chaos.Mongo.Queues.MongoQueueItemContext.AttemptNumber.get -> long
 Chaos.Mongo.Queues.MongoQueueItemContext.AttemptNumber.init -> void

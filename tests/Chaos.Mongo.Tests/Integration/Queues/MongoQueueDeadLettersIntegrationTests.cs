@@ -241,8 +241,12 @@ public class MongoQueueDeadLettersIntegrationTests
     [Test]
     public async Task RequeueAsync_DeadLetteredItem_ResetsItToAnItemThatWasNeverAttempted()
     {
-        // Arrange
-        var document = CreateTerminalDocument(d => d["DeferredUtc"] = CreatedUtc.AddMinutes(1));
+        // Arrange: an instance running 1.0 keeps the time of the next attempt when it makes an item terminal
+        var document = CreateTerminalDocument(d =>
+        {
+            d["DeferredUtc"] = CreatedUtc.AddMinutes(1);
+            d["NextAttemptUtc"] = CreatedUtc.AddYears(100);
+        });
         await using var context = CreateContext();
         await context.InsertAsync([document]);
 

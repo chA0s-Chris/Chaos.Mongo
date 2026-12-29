@@ -37,7 +37,8 @@ public class MongoQueueItem
 
     /// <summary>
     /// Gets the UTC timestamp when a resolved failure (a thrown handler exception, a DI resolution failure, or a poison-payload
-    /// read failure) deferred this item's retry, left locked until its lease naturally expires. Distinguishes an
+    /// read failure) deferred this item's retry, left locked until its lease naturally expires. Not set when a configured
+    /// backoff unlocked the item and stored <see cref="NextAttemptUtc"/> instead. Distinguishes an
     /// ordinary, already-logged retry from a lock actually abandoned by a crash: only the latter should record
     /// <c>chaos.mongo.queue.lock.recovered</c> on its next reacquisition. Cleared whenever the next acquisition is
     /// granted, so a missing value (including on documents written before this property existed) behaves like a
@@ -90,6 +91,17 @@ public class MongoQueueItem
     /// </summary>
     [BsonIgnoreIfNull]
     public DateTime? LockedUtc { get; internal set; }
+
+    /// <summary>
+    /// Gets the UTC timestamp before which an unlocked item is not retried, or <c>null</c> if no retry is scheduled.
+    /// </summary>
+    /// <remarks>
+    /// Set when an attempt failed and the queue has a backoff, see
+    /// <see cref="MongoQueueBuilder{TPayload}.WithRetryBackoff"/>. The next acquisition clears it, and so does requeueing a
+    /// dead-lettered item. It has no effect on a locked item, which only becomes available when its lease expires.
+    /// </remarks>
+    [BsonIgnoreIfNull]
+    public DateTime? NextAttemptUtc { get; internal set; }
 
     /// <summary>
     /// Creates a dead-lettered queue item as <see cref="IMongoQueueDeadLetters"/> returns it, for tests of code that uses

@@ -1049,7 +1049,8 @@ public partial class MongoQueueSubscriptionTests
                "standalone", new BsonDocument(), new BsonDocument("code", 40573));
 
     private static MongoQueueSubscription<TestPayload> CreatePollingSubscription(ObservedPollingCollection collection,
-                                                                                 TimeProvider time, TimeSpan? lease = null, CapturingLogger? logger = null)
+                                                                                 TimeProvider time, TimeSpan? lease = null, CapturingLogger? logger = null,
+                                                                                 TimeSpan? retryBackoff = null)
     {
         var instance = DispatchProxy.Create(typeof(IMongoDatabase), typeof(SingleCollectionDatabase));
         ((SingleCollectionDatabase)instance).Collection = collection;
@@ -1060,7 +1061,9 @@ public partial class MongoQueueSubscriptionTests
                                       CollectionName = "test-queue",
                                       LockLeaseTime = lease ?? TimeSpan.FromSeconds(1),
                                       PayloadType = typeof(TestPayload),
-                                      BatchSize = 1
+                                      BatchSize = 1,
+                                      RetryBackoffInitialDelay = retryBackoff,
+                                      RetryBackoffMaxDelay = retryBackoff
                                   }, new SingleDatabaseMongoHelper(database), new StubPayloadHandlerFactory(() => Task.CompletedTask),
                                   new MongoQueuePayloadPrioritizer(), timeProvider: time, logger: logger);
     }
@@ -1274,12 +1277,14 @@ public partial class MongoQueueSubscriptionTests
     private sealed class ObservedPollingCollection : PollingQueueItemCollection
     {
         private Int32 _available;
+        private Int32 _countCount;
         private Int32 _disposedCursorCount;
         private Int32 _queryCount;
         private Int32 _watchCount;
         public ObservedPollingCollection() : base(ObjectId.GenerateNewId()) { }
         public TaskCompletionSource AllowOpen { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
         public Int32 CompletionCount { get; private set; }
+        public Int32 CountCount => Volatile.Read(ref _countCount);
         public Int32 DisposedCursorCount => Volatile.Read(ref _disposedCursorCount);
         public Boolean HoldOpen { get; init; }
         public Func<Int32, Exception?>? OpenFailure { get; set; }
@@ -1290,7 +1295,11 @@ public partial class MongoQueueSubscriptionTests
         public Int32 WatchCount => Volatile.Read(ref _watchCount);
 
         public override Task<Int64> CountDocumentsAsync(FilterDefinition<MongoQueueItem<TestPayload>> filter, CountOptions options,
-                                                        CancellationToken cancellationToken) => Task.FromResult((Int64)Volatile.Read(ref _available));
+                                                        CancellationToken cancellationToken)
+        {
+            Interlocked.Increment(ref _countCount);
+            return Task.FromResult((Int64)Volatile.Read(ref _available));
+        }
 
         public override Task<IAsyncCursor<TProjection>> FindAsync<TProjection>(FilterDefinition<MongoQueueItem<TestPayload>> filter,
                                                                                FindOptions<MongoQueueItem<TestPayload>, TProjection> options, CancellationToken cancellationToken)

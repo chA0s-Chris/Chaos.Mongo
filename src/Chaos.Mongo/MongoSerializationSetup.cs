@@ -116,6 +116,7 @@ internal static class MongoSerializationSetup
             cm.GetMemberMap(i => i.IsLocked).SetElementName(nameof(MongoQueueItem.IsLocked));
             cm.GetMemberMap(i => i.IsTerminal).SetElementName(nameof(MongoQueueItem.IsTerminal));
             cm.GetMemberMap(i => i.LockedUtc).SetElementName(nameof(MongoQueueItem.LockedUtc));
+            cm.GetMemberMap(i => i.NextAttemptUtc).SetElementName(nameof(MongoQueueItem.NextAttemptUtc));
         });
     }
 }

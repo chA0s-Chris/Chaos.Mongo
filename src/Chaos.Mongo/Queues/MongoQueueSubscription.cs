@@ -43,6 +43,7 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
     where TPayload : class
 {
     private const String ClosedItemTtlIndexName = "IX_Queue_ClosedUtc_TTL";
+    private const String NextAttemptIndexName = "IX_Queue_NextAttempt";
     private const String ProcessingIndexName = "IX_Queue_Processing";
     private readonly CancellationTokenSource _cancellationTokenSource = new();
     private readonly Object _gate = new();
@@ -98,6 +99,8 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
 
     /// <inheritdoc/>
     public Boolean IsActive => _isActive && !_isDisposed;
+
+    private Boolean HasRetryBackoff => _queueDefinition is { RetryBackoffInitialDelay: not null, RetryBackoffMaxDelay: not null };
 
     private static async Task AwaitIgnoringCancellationAsync(Task task)
     {
@@ -199,6 +202,11 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
                     "$$REMOVE",
                     $"${nameof(MongoQueueItem.DeferredUtc)}"
                 })
+            },
+            {
+                // Both outcomes end the wait for a scheduled retry. A granted attempt that is released at shutdown must be
+                // available immediately, and a terminal item has no next attempt.
+                nameof(MongoQueueItem.NextAttemptUtc), "$$REMOVE"
             }
         });
 
@@ -334,14 +342,75 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
         }
     }
 
+    /// <summary>
+    /// Computes when the item is retried after the failed attempt with the given number, with the same formula as the
+    /// outbox: the initial delay doubles with every attempt up to the maximum delay.
+    /// </summary>
+    /// <returns>
+    /// The time of the next attempt, or <c>null</c> if the item has to wait for its lock lease because no backoff is
+    /// configured or because <see cref="DateTime"/> cannot represent the time.
+    /// </returns>
+    private DateTime? ComputeNextAttemptUtc(Int64 attemptCount)
+    {
+        if (_queueDefinition is not { RetryBackoffInitialDelay: { } delay, RetryBackoffMaxDelay: { } maxDelay })
+        {
+            return null;
+        }
+
+        for (var attempt = 1L; attempt < attemptCount && delay < maxDelay; attempt++)
+        {
+            // Compared with half of the maximum, so the doubling cannot overflow.
+            delay = delay.Ticks > maxDelay.Ticks / 2 ? maxDelay : TimeSpan.FromTicks(delay.Ticks * 2);
+        }
+
+        if (delay > maxDelay)
+        {
+            delay = maxDelay;
+        }
+
+        var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
+        if (delay > DateTime.MaxValue - utcNow)
+        {
+            return null;
+        }
+
+        // A BSON date has millisecond precision, and the driver cuts off the rest. Rounding up keeps a poll from acquiring the
+        // item before its delay has passed.
+        var nextAttemptUtc = utcNow + delay;
+        var excessTicks = nextAttemptUtc.Ticks % TimeSpan.TicksPerMillisecond;
+        if (excessTicks == 0)
+        {
+            return nextAttemptUtc;
+        }
+
+        var missingTicks = TimeSpan.TicksPerMillisecond - excessTicks;
+        return missingTicks > DateTime.MaxValue.Ticks - nextAttemptUtc.Ticks ? null : nextAttemptUtc.AddTicks(missingTicks);
+    }
+
+    /// <summary>
+    /// Creates the filter for items that can be acquired now: unlocked items that don't wait for a scheduled retry, and
+    /// locked items whose lease has expired.
+    /// </summary>
+    /// <remarks>
+    /// <see cref="MongoQueueItem.NextAttemptUtc"/> only counts for unlocked items. An instance running 1.0 acquires a waiting
+    /// item without clearing the time, and the recovery of that lock must depend on the lease alone. The condition applies
+    /// without a configured backoff as well, because items can still be waiting when the backoff is removed.
+    /// </remarks>
     private FilterDefinition<MongoQueueItem<TPayload>> CreateAvailableQueueItemFilter()
     {
         var filterBuilder = Builders<MongoQueueItem<TPayload>>.Filter;
-        var lockExpiryUtc = _timeProvider.GetUtcNow().UtcDateTime - _queueDefinition.LockLeaseTime;
+        var utcNow = _timeProvider.GetUtcNow().UtcDateTime;
+        var lockExpiryUtc = utcNow - _queueDefinition.LockLeaseTime;
+
+        // The driver cuts off fractions of a millisecond towards the Unix epoch. Before 1970, that would move the current time
+        // forward and make a waiting item available before its next attempt is due.
+        var dueUtc = utcNow.AddTicks(-(utcNow.Ticks % TimeSpan.TicksPerMillisecond));
 
         return filterBuilder.Eq(x => x.IsClosed, false) &
                filterBuilder.Ne(x => x.IsTerminal, true) &
-               (filterBuilder.Eq(x => x.IsLocked, false) |
+               ((filterBuilder.Eq(x => x.IsLocked, false) &
+                 (filterBuilder.Eq(x => x.NextAttemptUtc, null) |
+                  filterBuilder.Lte(x => x.NextAttemptUtc, dueUtc))) |
                 (filterBuilder.Eq(x => x.IsLocked, true) &
                  (filterBuilder.Eq(x => x.LockedUtc, null) |
                   filterBuilder.Lt(x => x.LockedUtc, lockExpiryUtc))));
@@ -381,6 +450,26 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
         await DropLegacyProcessingIndexAsync(collection, cancellationToken);
 
         _logger.LogDebug("Ensured queue processing index for collection {CollectionName}", _queueDefinition.CollectionName);
+
+        // Lets the availability check skip any number of items that wait for their retry. A subscription without a backoff
+        // leaves an existing index alone, because other instances may still use the backoff.
+        if (HasRetryBackoff)
+        {
+            await collection.Indexes
+                            .CreateOneOrUpdateAsync(
+                                new CreateIndexModel<MongoQueueItem<TPayload>>(
+                                    Builders<MongoQueueItem<TPayload>>.IndexKeys
+                                                                      .Ascending(x => x.IsClosed)
+                                                                      .Ascending(x => x.IsLocked)
+                                                                      .Ascending(x => x.NextAttemptUtc)
+                                                                      .Ascending(x => x.Id),
+                                    new CreateIndexOptions<MongoQueueItem<TPayload>>
+                                    {
+                                        Name = NextAttemptIndexName
+                                    }),
+                                cancellationToken: cancellationToken);
+            _logger.LogDebug("Ensured queue next-attempt index for collection {CollectionName}", _queueDefinition.CollectionName);
+        }
 
         if (_queueDefinition.RetentionPeriod.HasValue)
         {
@@ -431,9 +520,10 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
     /// read failure) for the attempt the caller already knows was just granted. Unlike acquisition, a resolved
     /// failure never needs to increment <see cref="MongoQueueItem.AttemptCount"/> itself — that already happened
     /// atomically when this attempt was granted — so this method only decides, from the already-known
-    /// <paramref name="attemptCount"/>, whether to retry (the item stays locked and becomes available once its lock
-    /// lease expires; only a best-effort write records the failure) or to terminalize immediately via an
-    /// ownership-checked write.
+    /// <paramref name="attemptCount"/>, whether to retry or to terminalize immediately via an ownership-checked write.
+    /// With a backoff, a retry unlocks the item and stores the time of its next attempt, see
+    /// <see cref="ScheduleRetryAsync"/>. Without one, or if that time cannot be represented, the item stays locked and
+    /// becomes available once its lock lease expires; only a best-effort write records the failure.
     /// </summary>
     private async Task HandleFailedQueueItemAsync(IMongoCollection<MongoQueueItem<TPayload>> collection,
                                                   ObjectId queueItemId,
@@ -445,6 +535,12 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
         if (!IsLastAttempt(attemptCount))
         {
             MongoQueueDiagnostics.RecordProcessingFailed(_queueDefinition, "retry");
+            if (ComputeNextAttemptUtc(attemptCount) is { } nextAttemptUtc)
+            {
+                await ScheduleRetryAsync(collection, queueItemId, acquiredLockUtc, attemptCount, nextAttemptUtc, exception);
+                return;
+            }
+
             _logger.LogError(exception,
                              "Processing queue item {QueueItemId} with payload {PayloadType} failed on attempt {AttemptCount}. The item will be retried after the lock lease expires",
                              queueItemId,
@@ -499,6 +595,18 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
                          attemptCount,
                          _queueDefinition.MaxRetries!.Value);
     }
+
+    /// <summary>
+    /// Checks whether any item can be acquired now. Unlike the selection of a batch, this query has no sort order, so with
+    /// <see cref="NextAttemptIndexName"/> its cost doesn't depend on the number of items that wait for their retry.
+    /// </summary>
+    private async Task<Boolean> HasAvailableQueueItemsAsync(IMongoCollection<MongoQueueItem<TPayload>> collection, CancellationToken cancellationToken)
+        => await collection.CountDocumentsAsync(CreateAvailableQueueItemFilter(),
+                                                new CountOptions
+                                                {
+                                                    Limit = 1
+                                                },
+                                                cancellationToken) > 0;
 
     /// <summary>
     /// Decides whether the granted attempt with the given number is the last one this subscription's retry budget
@@ -630,7 +738,7 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
     /// <param name="cancellationToken">The cancellation token.</param>
     /// <remarks>
     /// The queue item is locked during processing and closed after processing has completed.
-    /// If the queue item is already closed or still within its lease, it is skipped.
+    /// If the queue item is already closed, still within its lease or waiting for its scheduled retry, it is skipped.
     /// </remarks>
     private async Task ProcessQueueItemAsync(IMongoCollection<MongoQueueItem<TPayload>> collection,
                                              ObjectId queueItemId,
@@ -858,16 +966,19 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
         var leaseRecoveryWakeInterval = _queueDefinition.LockLeaseTime < MongoQueueSubscriptionDefaults.MaxLeaseRecoveryWakeInterval
             ? _queueDefinition.LockLeaseTime
             : MongoQueueSubscriptionDefaults.MaxLeaseRecoveryWakeInterval;
-        var countOptions = new CountOptions
-        {
-            Limit = 1
-        };
 
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
                 _ = await WaitForSignalOrIntervalAsync(leaseRecoveryWakeInterval, cancellationToken);
+
+                // With many items waiting for their retry, the sorted selection can read all of them. The server may also
+                // keep using such a plan after the backlog is gone, so idle polls must not run the selection at all.
+                if (HasRetryBackoff && !await HasAvailableQueueItemsAsync(collection, cancellationToken))
+                {
+                    continue;
+                }
 
                 var queueItemIds = await collection.Find(CreateAvailableQueueItemFilter())
                                                    .Sort(sortDefinition)
@@ -887,8 +998,7 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
                 }
 
                 // check if there are unprocessed items left so we don't wait
-                var count = await collection.CountDocumentsAsync(CreateAvailableQueueItemFilter(), countOptions, cancellationToken);
-                if (count > 0)
+                if (await HasAvailableQueueItemsAsync(collection, cancellationToken))
                 {
                     _signalSemaphore.Release();
                 }
@@ -1041,6 +1151,60 @@ internal class MongoQueueSubscription<TPayload> : IMongoQueueSubscription<TPaylo
 
         // Every caller may have abandoned its wait, so the operation observes its own fault.
         _ = operation.Task.Exception;
+    }
+
+    /// <summary>
+    /// Unlocks an item whose attempt failed and stores the time of its next attempt. If the write isn't applied, the item
+    /// stays locked and is retried after its lock lease expires.
+    /// </summary>
+    /// <remarks>
+    /// The write doesn't use the subscription's token, so a handler that fails while the subscription stops doesn't leave its
+    /// item locked for the whole lease. <see cref="MongoQueueItem.DeferredUtc"/> stays unset, because it marks items that are
+    /// still locked after a handled failure.
+    /// </remarks>
+    private async Task ScheduleRetryAsync(IMongoCollection<MongoQueueItem<TPayload>> collection,
+                                          ObjectId queueItemId,
+                                          DateTime acquiredLockUtc,
+                                          Int64 attemptCount,
+                                          DateTime nextAttemptUtc,
+                                          Exception exception)
+    {
+        _logger.LogError(exception,
+                         "Processing queue item {QueueItemId} with payload {PayloadType} failed on attempt {AttemptCount}. The next attempt is due at {NextAttemptUtc}",
+                         queueItemId,
+                         typeof(TPayload).FullName,
+                         attemptCount,
+                         nextAttemptUtc.ToString("O", CultureInfo.InvariantCulture));
+
+        try
+        {
+            using var gracePeriodCts = new CancellationTokenSource(MongoQueueSubscriptionDefaults.CompletionGraceTimeout);
+            var result = await collection.UpdateOneAsync(
+                CreateLockOwnershipFilter(queueItemId, acquiredLockUtc),
+                Builders<MongoQueueItem<TPayload>>.Update
+                                                  .Set(x => x.NextAttemptUtc, nextAttemptUtc)
+                                                  .Set(x => x.Error, exception.Message)
+                                                  .Set(x => x.IsLocked, false)
+                                                  .Unset(x => x.LockedUtc),
+                cancellationToken: gracePeriodCts.Token);
+
+            // An unacknowledged write reports no count.
+            if (result is { IsAcknowledged: true, ModifiedCount: 0 })
+            {
+                _logger.LogWarning("Skipping the scheduled retry for queue item {QueueItemId} with payload {PayloadType} because lock ownership changed",
+                                   queueItemId,
+                                   typeof(TPayload).FullName);
+            }
+        }
+        catch (Exception e)
+        {
+            // The server may have applied the write even though it reported an error, for example when the reply was lost.
+            _logger.LogWarning(e,
+                               "The retry of queue item {QueueItemId} with payload {PayloadType} may not have been scheduled; "
+                               + "in that case, the item will be retried after the lock lease expires",
+                               queueItemId,
+                               typeof(TPayload).FullName);
+        }
     }
 
     /// <summary>
