@@ -6,10 +6,10 @@ namespace Chaos.Mongo.EventStore.Errors;
 /// Base exception for event store errors.
 /// </summary>
 /// <remarks>
-/// When a stream causes an append to fail, the event store sets <see cref="AggregateType"/> and
-/// <see cref="AggregateId"/> on the exception before it reaches the caller. This includes a
-/// <see cref="MongoEventValidationException"/> thrown by <see cref="Event{TAggregate}.Execute"/>, which must therefore
-/// throw a new instance each time.
+/// When a stream causes an append or a rebuild of its derived data to fail, the event store sets
+/// <see cref="AggregateType"/> and <see cref="AggregateId"/> on the exception before it reaches the caller. This
+/// includes a <see cref="MongoEventValidationException"/> thrown by <see cref="Event{TAggregate}.Execute"/>, which must
+/// therefore throw a new instance each time.
 /// </remarks>
 public class MongoEventStoreException : Exception
 {
@@ -25,13 +25,13 @@ public class MongoEventStoreException : Exception
         : base(message, innerException) { }
 
     /// <summary>
-    /// Gets the identifier of the aggregate whose stream caused the append to fail.
+    /// Gets the identifier of the aggregate whose stream caused the append or rebuild to fail.
     /// </summary>
     /// <value>
     /// <c>null</c> for a <see cref="MongoConcurrencyIndexMissingException"/>, which concerns a store rather than a
-    /// stream, for errors raised outside an append, for example while reading or verifying events, and for exceptions
-    /// thrown by an <c>onBeforeCommit</c> callback that does not set it. The latter includes errors that occur while a
-    /// personal data erasure changes the stored events.
+    /// stream, for errors raised outside an append or rebuild, for example while reading or verifying events, and for
+    /// exceptions thrown by an <c>onBeforeCommit</c> callback that does not set it. The latter includes errors that
+    /// occur while a personal data erasure changes the stored events.
     /// </value>
     public Guid? AggregateId
     {
@@ -40,12 +40,12 @@ public class MongoEventStoreException : Exception
     }
 
     /// <summary>
-    /// Gets the type of the aggregate whose stream or store caused the append to fail.
+    /// Gets the type of the aggregate whose stream or store caused the append or rebuild to fail.
     /// </summary>
     /// <value>
-    /// <c>null</c> for errors raised outside an append, for example while reading or verifying events, and for exceptions
-    /// thrown by an <c>onBeforeCommit</c> callback that does not set it. The latter includes errors that occur while a
-    /// personal data erasure changes the stored events.
+    /// <c>null</c> for errors raised outside an append or rebuild, for example while reading or verifying events, and
+    /// for exceptions thrown by an <c>onBeforeCommit</c> callback that does not set it. The latter includes errors that
+    /// occur while a personal data erasure changes the stored events.
     /// </value>
     public Type? AggregateType
     {

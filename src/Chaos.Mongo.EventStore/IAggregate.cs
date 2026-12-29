@@ -14,6 +14,10 @@ public interface IAggregate
     /// <summary>
     /// Gets or sets the UTC timestamp of when the aggregate was created.
     /// </summary>
+    /// <remarks>
+    /// The event store sets it with the first append. <see cref="Event{TAggregate}.Execute"/> should not assign it: a
+    /// later replay from the first event starts with the stored value and cannot tell an assigned one from the original.
+    /// </remarks>
     DateTime CreatedUtc { get; set; }
 
     /// <summary>

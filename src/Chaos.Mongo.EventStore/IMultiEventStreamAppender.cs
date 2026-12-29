@@ -31,10 +31,11 @@ public interface IMultiEventStreamAppender
     ///     stream chooses between store-assigned and explicit versions.
     ///     </para>
     ///     <para>
-    ///     When all versions in the batch are store-assigned, a concurrent commit to one stream makes the append reload
-    ///     all streams, check their expected revisions, execute all events again and retry. The number of retries is the
-    ///     lowest <see cref="MongoEventStoreOptions{TAggregate}.MaxAppendRetries"/> of the participating stores. When they
-    ///     are exhausted, the append throws <see cref="MongoConcurrencyException"/>. When any stream uses explicit
+    ///     When all versions in the batch are store-assigned, a concurrent commit to one stream, or a rebuild of its
+    ///     read model with <see cref="IDerivedDataRebuilder{TAggregate}"/>, makes the append reload all streams, check
+    ///     their expected revisions, execute all events again and retry. The number of retries is the lowest
+    ///     <see cref="MongoEventStoreOptions{TAggregate}.MaxAppendRetries"/> of the participating stores. When they are
+    ///     exhausted, the append throws <see cref="MongoConcurrencyException"/>. When any stream uses explicit
     ///     versions, a conflict ends the append immediately. A stream that changes while its earlier events are sealed
     ///     for integrity protection also ends the append without a retry.
     ///     </para>
@@ -97,8 +98,8 @@ public interface IMultiEventStreamAppender
     /// </exception>
     /// <exception cref="MongoConcurrencyException">
     /// Thrown when an expected revision does not match, when an explicit version was already committed, when a stream
-    /// changes concurrently during pre-append integrity sealing, and when a concurrent commit causes a conflict in a
-    /// batch with explicit versions or after the retries are exhausted.
+    /// changes concurrently during pre-append integrity sealing, and when a concurrent commit or rebuild causes a
+    /// conflict in a batch with explicit versions or after the retries are exhausted.
     /// </exception>
     /// <exception cref="MongoDuplicateEventException">
     /// Thrown when an event with the same ID already exists in its store, or repeats within the batch in one store.

@@ -118,7 +118,7 @@ internal sealed class DerivedDataVerifier<TAggregate> where TAggregate : class, 
             (null, _) when storedReadModel is not null => ReadModelStatus.Differs,
             (null, false) => ReadModelStatus.Matches,
             (null, true) => ReadModelStatus.Missing,
-            _ => DocumentsMatch(WithIdFirst(replay.State), readModel, replay.Version, replay.Revision) ? ReadModelStatus.Matches : ReadModelStatus.Differs
+            _ => DocumentsMatch(WithIdFirst(replay.State), WithoutRebuildMarker(readModel), replay.Version, replay.Revision) ? ReadModelStatus.Matches : ReadModelStatus.Differs
         };
 
         var hashes = new Dictionary<Int64, Byte[]>();
@@ -227,12 +227,9 @@ internal sealed class DerivedDataVerifier<TAggregate> where TAggregate : class, 
     /// </summary>
     private static DateTime StoredCreationTime(BsonDocument? readModel, IEnumerable<BsonDocument> checkpoints)
     {
-        var createdUtcElement = ElementNameOf(nameof(IAggregate.CreatedUtc));
         var stateElement = CheckpointElement(nameof(CheckpointDocument<TAggregate>.State));
         var source = readModel ?? checkpoints.Select(checkpoint => checkpoint.GetValue(stateElement, BsonNull.Value)).OfType<BsonDocument>().FirstOrDefault();
-        return source?.GetValue(createdUtcElement, BsonNull.Value) is BsonDateTime { IsValidDateTime: true } createdUtc
-            ? createdUtc.ToUniversalTime()
-            : default;
+        return (source is null ? null : StoredAggregateState<TAggregate>.ReadCreatedUtc(source)) ?? default;
     }
 
     /// <summary>
@@ -291,6 +288,22 @@ internal sealed class DerivedDataVerifier<TAggregate> where TAggregate : class, 
         var reordered = new BsonDocument(id);
         reordered.AddRange(document.Elements.Where(element => element.Name != "_id"));
         return reordered;
+    }
+
+    /// <summary>
+    /// Removes the marker that a rebuild adds to the read model. An element of that name which belongs to the
+    /// application is compared like every other one.
+    /// </summary>
+    private static BsonDocument WithoutRebuildMarker(BsonDocument readModel)
+    {
+        if (!RebuildMarker<TAggregate>.IsSupported || !readModel.Contains(RebuildMarker<TAggregate>.ElementName))
+        {
+            return readModel;
+        }
+
+        var unmarked = new BsonDocument(readModel.Elements);
+        unmarked.Remove(RebuildMarker<TAggregate>.ElementName);
+        return unmarked;
     }
 
     /// <summary>

@@ -103,6 +103,13 @@ public static class MongoBuilderExtensions
         // Register IAggregateRepository<TAggregate>
         builder.Services.AddScoped<IAggregateRepository<TAggregate>, MongoAggregateRepository<TAggregate>>();
 
+        // Register IDerivedDataRebuilder<TAggregate>
+        builder.Services.AddSingleton<IDerivedDataRebuilder<TAggregate>>(sp => new DerivedDataRebuilder<TAggregate>(
+                                                                             sp.GetRequiredService<IMongoHelper>(),
+                                                                             options,
+                                                                             sp.GetService<ILogger<DerivedDataRebuilder<TAggregate>>>() ??
+                                                                             NullLogger<DerivedDataRebuilder<TAggregate>>.Instance));
+
         if (options.IntegrityProtectionEnabled)
         {
             GetOrAddSingleton<ProtectedStreamRegistry>(builder.Services).Add(new ProtectedStreamType<TAggregate>(options));

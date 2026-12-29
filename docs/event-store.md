@@ -35,6 +35,8 @@ Event sourcing capabilities for MongoDB, built on top of `Chaos.Mongo`.
   - [Optimistic Concurrency](#optimistic-concurrency)
   - [Idempotency](#idempotency)
 - [Reconstructing Past States](#reconstructing-past-states)
+- [Rebuilding Read Models and Checkpoints](#rebuilding-read-models-and-checkpoints)
+  - [Rebuilding All Aggregates](#rebuilding-all-aggregates)
 - [Documents Written Before Revisions](#documents-written-before-revisions)
 - [Transactional Outbox Pattern](#transactional-outbox-pattern)
 - [Tamper Evidence](#tamper-evidence)
@@ -59,6 +61,7 @@ dotnet add package Chaos.Mongo.EventStore
   protected by the unique compound index on `(AggregateId, Version)`
 - **Idempotency**: Duplicate event detection via unique event IDs
 - **Checkpoints**: Optional periodic snapshots to speed up aggregate reconstruction
+- **Rebuilds**: Repair a read model and its checkpoints from the events, for example after a fix in `Execute`
 - **Transactional Callbacks**: Execute additional operations (e.g., outbox messages) within the same transaction
 - **Multi-Stream Appends**: Change several aggregates, of one or several event stores, in one transaction
 
@@ -215,6 +218,15 @@ applied; see [Stream Position and Revision](#stream-position-and-revision). Both
 On first append, `MongoEventStore` sets the new read model's `CreatedUtc` to `DateTime.UtcNow`.
 When `MongoAggregateRepository` replays without a checkpoint it starts with `events[0].CreatedUtc`
 instead. These times can differ.
+
+Do not assign `CreatedUtc` in `Execute`. The value is stored like other state, but a later replay from the first event
+starts with the stored value and cannot tell it from the original creation time. This has effects on:
+
+- a [rebuild](#rebuilding-read-models-and-checkpoints), where values that earlier events derive from `CreatedUtc` can
+  change.
+- [derived data verification](tamper-evidence.md#repairing-derived-data), which can report such values as differing.
+- a [personal data erasure](tamper-evidence.md#erasing-personal-data), which cannot reliably remove a date that `Execute`
+  took from personal data.
 
 ### Events
 
@@ -391,7 +403,8 @@ public interface IAggregateRepository<TAggregate> where TAggregate : class, IAgg
 - **`GetAtVersionAsync`**: Reconstructs aggregate state at a specific stream position (uses checkpoints if available and skips observational events)
 - **`GetAtRevisionAsync`**: Reconstructs aggregate state at a specific revision; see [Reconstructing Past States](#reconstructing-past-states)
 - **`Collection`**: Direct access to the MongoDB collection for advanced queries. Queries through it bypass the
-  [legacy revision normalization](#documents-written-before-revisions).
+  [legacy revision normalization](#documents-written-before-revisions). Change your own fields only with field updates,
+  and expect the additional element `_rebuildId` after a [rebuild](#rebuilding-read-models-and-checkpoints).
 
 ## Configuration
 
@@ -416,7 +429,7 @@ services.AddMongo("mongodb://localhost:27017", "myDatabase")
 | Lifetime | Registrations |
 |---|---|
 | Scoped | `IEventStore<TAggregate>`, `IAggregateRepository<TAggregate>`, one `IMultiEventStreamAppender` for all stores and, with protection, `IPersonalDataEraser<TAggregate>` |
-| Singleton | `MongoEventStoreOptions<TAggregate>` and, with protection, `IEventStoreIntegrity<TAggregate>`. Anchoring or verification adds `IAnchorVerifier` and `IAnchorLeafReader`. |
+| Singleton | `MongoEventStoreOptions<TAggregate>`, `IDerivedDataRebuilder<TAggregate>` and, with protection, `IEventStoreIntegrity<TAggregate>`. Anchoring or verification adds `IAnchorVerifier` and `IAnchorLeafReader`. |
 | Transient | `IMongoConfigurator` per store and for anchoring |
 | Hosted | Sealing sweep per protected aggregate unless disabled, plus one anchoring service per module with `WithIntegrityAnchoring` |
 
@@ -890,15 +903,16 @@ If the revision check runs and the supplied revision differs from the current re
 ### Store-Assigned Versions
 
 When every event's `Version` is `0`, the event store assigns sequential positions after the stream head and writes them
-back to the events. If another writer commits to the same stream concurrently — either a position is taken before the
-transaction commits, or a state change is committed between reading the stream head and the read model — the append:
+back to the events. A conflict occurs if another writer takes a position before the transaction commits, if a state
+change is committed between reading the stream head and the read model, or if the read model is
+[rebuilt](#rebuilding-read-models-and-checkpoints) or removed after it was loaded. The append then:
 
 1. reloads the stream head and the read model and waits for a consistent pair,
 2. re-checks `expectedRevision` against the fresh state,
 3. executes the events again against the fresh aggregate, and
 4. retries the transaction.
 
-Both kinds of conflict share one bound on the additional attempts after the first, configured with
+All kinds of conflict share one bound on the additional attempts after the first, configured with
 `WithMaxAppendRetries(int)` (default 3). Setting it to `0` disables these optimistic-concurrency retries.
 The driver's transaction retries are independent of this setting. When the bound is exhausted, the append throws
 `MongoConcurrencyException` naming the bound, and the events' versions are reset to `0` so the same instances can be
@@ -947,13 +961,16 @@ before the insert runs.
 
 Before executing the events, the append also checks that the read model's revision matches the revision of the stream
 head (see above). For explicit versions, a mismatch fails the append; store-assigned appends reload and retry instead.
+The same applies if the read model is [rebuilt](#rebuilding-read-models-and-checkpoints) or removed between loading and
+replacing it.
 
 **Handling Concurrency Conflicts with Explicit Versions:**
 
 The explicit `Version` only protects the position; it does not detect a writer that changed the aggregate's state
 *after* this attempt loaded it but *before* the next position was read. Passing the loaded aggregate's `Revision` as
 `expectedRevision` closes that gap, so a concurrent state change still fails the append and triggers a retry with
-fresh state, instead of silently overwriting it:
+fresh state, instead of silently overwriting it. A rebuild of the read model does not change the revision and is not
+detected this way; see [Rebuilding Read Models and Checkpoints](#rebuilding-read-models-and-checkpoints).
 
 ```csharp
 using Chaos.Mongo.EventStore;
@@ -1095,6 +1112,126 @@ db.Orders_Checkpoints.updateMany(
 Checkpoints are a derived cache, so dropping the checkpoint collection is an alternative; new checkpoints are written as
 appends cross the interval.
 
+## Rebuilding Read Models and Checkpoints
+
+Every append starts from the stored read model. After a correction in `Execute`, stored read models and checkpoints
+therefore keep the old result, and without its read model a stream accepts no further events.
+`IDerivedDataRebuilder<TAggregate>` repairs both. It is registered for every event store and replays the stream from
+its first event:
+
+```csharp
+using Chaos.Mongo.EventStore;
+
+public sealed class OrderRepair(IDerivedDataRebuilder<OrderAggregate> rebuilder)
+{
+    public Task<OrderAggregate?> RepairAsync(Guid orderId, CancellationToken cancellationToken = default)
+        => rebuilder.RebuildAsync(orderId, cancellationToken);
+}
+```
+
+`RebuildAsync` replaces the read model and the state of all existing checkpoints in one transaction and returns the
+rebuilt aggregate. It returns `null` if the aggregate has no events, no read model and no checkpoints. The stored
+states do not have to be readable. Events are never changed, missing checkpoints are not created, and existing ones
+are rebuilt even if checkpoints are disabled now.
+
+**Before you start.** Rebuild only after every application instance runs the new `Execute` code. Older instances keep
+writing the old state, and instances with a release before this feature also overwrite a rebuild without noticing. If a
+rebuild ran too early, run it again. For protected stores, [verify the stream
+first](tamper-evidence.md#repairing-derived-data).
+
+**What is reset.** The read model contains only what the replay produces, so fields that the application writes outside
+`Execute` are reset. `CreatedUtc` is the exception: the replay starts with the value of the read model. If that cannot
+be read, it uses the value of the earliest checkpoint with a readable one, and then the `CreatedUtc` of the first event.
+`Execute` [should not assign](#aggregates) `CreatedUtc`.
+
+**Concurrent appends.** Appends can continue during a rebuild. If a rebuild commits after an append has loaded the read
+model, the append is rolled back. It then retries like after any other [conflict](#store-assigned-versions), or throws
+`MongoConcurrencyException` when the batch contains explicit versions or its retries are used up. Appends that contain
+only observational events are not affected.
+
+A rebuild does not change the revision, so `expectedRevision` does not detect it. An event whose content was copied from
+state loaded before the rebuild can write the old values back, and an observational event can pass a check against the
+old state. Load aggregates again after a rebuild, and pause appends that depend on the repaired fields while it runs.
+
+**Limits.** The replay must finish within the server's transaction lifetime, 60 seconds by default
+(`transactionLifetimeLimitSeconds`). The driver repeats a rebuild that exceeds this limit or conflicts with an append,
+for up to about two minutes. Rebuild long streams while they receive few appends. The events are not held in memory,
+only the versions and creation times of the existing checkpoints.
+
+**Failures.** A rebuild that fails before its commit changes nothing:
+
+| Exception | Cause |
+|---|---|
+| `MongoEventStoreException` | Events are missing. See below. |
+| `InvalidOperationException` | The aggregate's class map does not ignore unknown elements, collects them in an extra-elements member or maps a member to `_rebuildId`, or the aggregate has a custom serializer that is not based on a class map. |
+| Exceptions from `Execute` | They propagate unchanged, except that a `MongoEventStoreException` names the [affected stream](#affected-stream). |
+
+The rebuild detects missing events by gaps in the revisions, by a last event that records a different revision than the
+replay reaches, by a checkpoint without a state-changing event at its version, and by a read model that is ahead of the
+events. It also fails if a state-changing event has a version below 1, or if a read model or checkpoint exists without
+any state-changing event. If the read model or checkpoint itself is wrong, delete it and rebuild again. Missing
+observational events are not detected, because they do not affect the result.
+
+If the driver cannot confirm the commit, for example after a lost connection, the rebuild may have been applied.
+Repeating it is safe, unless `Execute` calculates `CreatedUtc` from its previous value.
+
+**The `_rebuildId` element.** A rebuilt read model carries the reserved element `_rebuildId` until the next append that
+changes the aggregate. Appends use it to notice the rebuild.
+
+- Other readers of the collection must ignore unknown elements.
+- A strict schema on the collection must allow `_rebuildId` before you use a rebuild.
+- Change your own fields in a read model with field updates. Replacing the document removes the element, so an
+  append that is running can overwrite the rebuilt state.
+- Derived data verification of earlier releases reports a rebuilt read model as differing while it carries the element.
+
+### Rebuilding All Aggregates
+
+After a change to `Execute`, `RebuildAllAsync` rebuilds every aggregate that has events, also those without a read model.
+It works while you enumerate it and reports each aggregate as soon as it is finished:
+
+```csharp
+using Chaos.Mongo.EventStore;
+using Microsoft.Extensions.Logging;
+
+public sealed class OrderStoreRepair(IDerivedDataRebuilder<OrderAggregate> rebuilder, ILogger<OrderStoreRepair> logger)
+{
+    public async Task RepairAsync(Guid? afterOrderId = null, CancellationToken cancellationToken = default)
+    {
+        await foreach (var result in rebuilder.RebuildAllAsync(afterOrderId, cancellationToken))
+        {
+            if (result.Succeeded)
+                logger.LogInformation("Rebuilt order {OrderId}", result.AggregateId);
+            else
+                logger.LogError(result.Error, "Could not rebuild order {OrderId}", result.AggregateId);
+        }
+    }
+}
+```
+
+The aggregates are rebuilt one after the other, each in its own transaction and under the conditions described above.
+
+**Failures.** An aggregate that cannot be rebuilt is reported with its `Error` and keeps its stored data. The run then
+continues with the next one. This includes missing events, a rebuild that takes too long and every exception from
+`Execute`. Fix the cause and repeat these aggregates with `RebuildAsync`.
+
+Errors that affect the whole store end the run with an exception: a lost connection, no available server, a missing
+permission, and a class map that rules out a rebuild. A commit whose outcome is unknown or whose write concern is not met
+also ends the run. The rebuild of that aggregate may have been applied, although it is not reported. If an error
+ends the run during the rebuild of an aggregate, the ID of that aggregate is logged.
+
+**Resuming.** Store the last reported `AggregateId`, and pass it as `afterAggregateId` to continue a run that was
+cancelled or ended early. `null` starts from the beginning. The aggregates are visited in the order of their stored IDs.
+A resumed run:
+
+- does not repeat failures that were already reported.
+- does not visit aggregates created in the meantime whose ID comes before the given one. New aggregates only need a
+  rebuild if an older instance wrote them.
+- can repeat a rebuild that was finished but not yet reported.
+
+**What is not visited.** Read models and checkpoints without any events are neither changed nor reported. Events whose
+`AggregateId` is not stored as the event store writes it are skipped, because the event store does not find them either.
+A warning is logged if the value has the same BSON type as the IDs of the store.
+
 ## Documents Written Before Revisions
 
 Events, read models and checkpoints stored before `Revision` existed lack the element and would deserialize with
@@ -1104,9 +1241,9 @@ exactly these documents. Such streams contain only state-changing events, so eve
 source is `_id.Version`).
 
 The normalization is in memory only; no migration is needed and stored event documents are never rewritten. Adding an
-element would change the bytes of sealed events and break their hash chain. Read models and checkpoints gain the
-element as soon as a later append replaces or writes them. Direct queries through `IAggregateRepository.Collection` or
-the raw collections bypass the normalization and see `Revision` 0 for documents that were not rewritten since.
+element would change the bytes of sealed events and break their hash chain. Read models and checkpoints gain the element
+as soon as a later append or a rebuild replaces or writes them. Direct queries through `IAggregateRepository.Collection`
+or the raw collections bypass the normalization and see `Revision` 0 for documents that were not rewritten since.
 
 ## Transactional Outbox Pattern
 
@@ -1157,6 +1294,9 @@ the MongoDB 8 client-level `bulkWrite` across these namespaces with `WithBulkWri
 | `ReadModelCollectionName` | `{prefix}` | `find`, `insert`, `update` for upserts |
 | `MongoEventStoreOptions<TAggregate>.CheckpointCollectionName` when enabled | `{prefix}_Checkpoints` | `find`, `insert` |
 
+A [rebuild](#rebuilding-read-models-and-checkpoints) needs `find` on the events, `find`, `insert` and `update` on the read
+model, and `find` and `update` on the checkpoint collection, even when checkpoints are disabled.
+
 By default, the first append also requires `createIndex` on the events collection. Without that
 permission, the index check fails with `MongoConcurrencyIndexMissingException`. Configurators need
 `createIndex` and, to reconcile conflicts, `listIndexes` and `dropIndex` on the collections they manage.
@@ -1183,13 +1323,13 @@ See [tamper-evidence roles](tamper-evidence.md#mongodb-roles) for the sweep, anc
 
 | Exception                       | Cause                                                                                                  | Recommended Action                    |
 |---------------------------------|--------------------------------------------------------------------------------------------------------|---------------------------------------|
-| `MongoConcurrencyException`     | `expectedRevision` does not match; with explicit versions, a concurrent commit; with store-assigned versions, conflicts beyond the retry bound | Reload aggregate and retry            |
+| `MongoConcurrencyException`     | `expectedRevision` does not match; with explicit versions, a concurrent commit; with store-assigned versions, conflicts beyond the retry bound. A [rebuild](#rebuilding-read-models-and-checkpoints) during the append counts as a conflict | Reload aggregate and retry            |
 | `MongoConcurrencyIndexMissingException` | The unique concurrency index could not be verified or created: the connection lacks `createIndex` on the events collection, or an index with that name already exists with different keys or options | Grant `createIndex`, provision the index out-of-band and set `WithoutConcurrencyIndexVerification()`, or reconcile the conflicting index |
 | `MongoDuplicateEventException` | An ID is already stored or repeats within the batch. One duplicate rejects the whole batch, leaving all new events unwritten. With store-assigned versions, the stored-ID check runs before `expectedRevision` validation and before the transaction. A collision during insertion rolls back the transaction. | Confirm the same operation committed before suppressing the exception. |
 | `MongoEventValidationException` | Event preconditions not met, or an observational event has no preceding state-changing event          | Fix the event data or aggregate state |
-| `MongoEventStoreException` | Events exist but the read model is missing, or a [protection operation failed](tamper-evidence.md#exception-handling) | Restore the missing state or investigate the integrity failure. |
+| `MongoEventStoreException` | Events exist but the read model is missing, a [rebuild](#rebuilding-read-models-and-checkpoints) found that events are missing, or a [protection operation failed](tamper-evidence.md#exception-handling) | Rebuild the missing read model, restore the missing events, or investigate the integrity failure. |
 | `NotSupportedException` | Bulk-write append on MongoDB before 8.0 | Disable the optimization or upgrade. |
-| `InvalidOperationException` | Invalid registration, a multi-stream batch with an aggregate type that has no registered event store, or an unreadable `buildInfo` server version during bulk-write detection | Check [registration](#registration-errors) and server compatibility. |
+| `InvalidOperationException` | Invalid registration, a multi-stream batch with an aggregate type that has no registered event store, an unreadable `buildInfo` server version during bulk-write detection, or an aggregate mapping that [rules out a rebuild](#rebuilding-read-models-and-checkpoints) | Check [registration](#registration-errors) and server compatibility. |
 | `ArgumentOutOfRangeException` | Invalid builder limit | Check the interval and retry count. |
 | `ArgumentException`             | Invalid input (empty events, mixed aggregates, mixed unset and explicit versions, versions below 1, version gaps, non-sequential batches, a `PersonalDataErased<TAggregate>` event not created by the eraser, an event type not registered via `WithEvent<TEvent>()`, an empty multi-stream batch, or a stream added to it twice) | Fix caller code                       |
 
@@ -1220,15 +1360,16 @@ catch (MongoEventValidationException ex)
 
 ### Affected Stream
 
-When an append fails, `MongoEventStoreException` and its subclasses name the stream that caused the error in two
-properties. They are set for single and multi-stream appends:
+When an append or a [rebuild](#rebuilding-read-models-and-checkpoints) fails, `MongoEventStoreException` and its
+subclasses name the stream that caused the error in two properties. They are set for single and multi-stream appends:
 
 | Situation | `AggregateType` | `AggregateId` |
 |---|---|---|
 | Error caused by a stream, including a `MongoEventValidationException` thrown by `Execute` and the final `MongoConcurrencyException` after the retries are exhausted | Set | Set |
 | `MongoConcurrencyIndexMissingException`, which concerns the whole store | Set | `null` |
 | Exception thrown by `onBeforeCommit`, including errors that occur while a personal data erasure changes the stored events | `null` unless the callback sets it | `null` unless the callback sets it |
-| Error outside an append, for example while reading or verifying events | `null` | `null` |
+| Error during a rebuild, including a `MongoEventStoreException` thrown by `Execute` | Set | Set |
+| Error outside an append or rebuild, for example while reading or verifying events | `null` | `null` |
 
 An exception thrown by `onBeforeCommit` propagates unchanged. Other exceptions from `Execute` do too. The
 `ArgumentException`s for invalid events name the aggregate type and ID in their message. For an empty event list there

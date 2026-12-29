@@ -119,6 +119,57 @@ public class RestrictedRoleIntegrationTests
         (await eventsCollection.CountDocumentsAsync(FilterDefinition<BsonDocument>.Empty)).Should().Be(0);
     }
 
+    [Test]
+    public async Task RebuildAllAsync_CommitWithUnknownOutcome_EndsRun()
+    {
+        await ResetEventsCollectionWithElevatedConnectionAsync();
+        await using var serviceProvider = CreateElevatedServiceProvider();
+        await serviceProvider.GetRequiredService<IMongoConfiguratorRunner>().RunConfiguratorsAsync();
+        var store = serviceProvider.GetRequiredService<IEventStore<OrderAggregate>>();
+        await store.AppendEventsAsync([CreateOrder(Guid.NewGuid())]);
+        await store.AppendEventsAsync([CreateOrder(Guid.NewGuid())]);
+
+        // The driver neither knows the outcome of a commit that exceeded its time limit nor repeats it.
+        await serviceProvider.GetRequiredService<IMongoHelper>().Client.GetDatabase("admin").RunCommandAsync<BsonDocument>(new BsonDocument
+        {
+            { "configureFailPoint", "failCommand" },
+            { "mode", new BsonDocument("times", 1) },
+            {
+                "data", new BsonDocument
+                {
+                    {
+                        "failCommands", new BsonArray
+                        {
+                            "commitTransaction"
+                        }
+                    },
+                    { "errorCode", 50 }
+                }
+            }
+        });
+        var rebuilder = serviceProvider.GetRequiredService<IDerivedDataRebuilder<OrderAggregate>>();
+
+        var act = () => rebuilder.RebuildAllAsync().ToListAsync().AsTask();
+
+        (await act.Should().ThrowAsync<MongoException>())
+            .Which.HasErrorLabel("UnknownTransactionCommitResult").Should().BeTrue();
+        (await rebuilder.RebuildAllAsync().ToListAsync()).Should().HaveCount(2).And.OnlyContain(r => r.Succeeded);
+    }
+
+    [Test]
+    public async Task RebuildAllAsync_MissingPermission_EndsRun()
+    {
+        await ProvisionConcurrencyIndexWithElevatedConnectionAsync();
+        await using var serviceProvider = CreateApplicationServiceProvider(true);
+        await serviceProvider.GetRequiredService<IEventStore<OrderAggregate>>().AppendEventsAsync([CreateOrder(Guid.NewGuid())]);
+        var rebuilder = serviceProvider.GetRequiredService<IDerivedDataRebuilder<OrderAggregate>>();
+
+        // The role can read the events, but not the checkpoints.
+        var act = () => rebuilder.RebuildAllAsync().ToListAsync().AsTask();
+
+        (await act.Should().ThrowAsync<MongoCommandException>()).Which.Code.Should().Be(13);
+    }
+
     private static OrderCreatedEvent CreateOrder(Guid aggregateId)
         => new()
         {
@@ -161,21 +212,22 @@ public class RestrictedRoleIntegrationTests
                .BuildServiceProvider();
     }
 
+    private ServiceProvider CreateElevatedServiceProvider()
+        => new ServiceCollection()
+           .AddLogging()
+           .AddMongo(BuildMongoUrl(RootUsername, RootPassword, "admin"), configure: options =>
+           {
+               options.DefaultDatabase = DatabaseName;
+               options.RunConfiguratorsOnStartup = false;
+           })
+           .WithEventStore<OrderAggregate>(es => es.WithEvent<OrderCreatedEvent>("OrderCreated")
+                                                   .WithCollectionPrefix("Orders"))
+           .Services
+           .BuildServiceProvider();
+
     private async Task ProvisionConcurrencyIndexWithElevatedConnectionAsync()
     {
-        var url = BuildMongoUrl(RootUsername, RootPassword, "admin");
-        await using var serviceProvider = new ServiceCollection()
-                                          .AddLogging()
-                                          .AddMongo(url, configure: options =>
-                                          {
-                                              options.DefaultDatabase = DatabaseName;
-                                              options.RunConfiguratorsOnStartup = false;
-                                          })
-                                          .WithEventStore<OrderAggregate>(es => es.WithEvent<OrderCreatedEvent>("OrderCreated")
-                                                                                  .WithCollectionPrefix("Orders"))
-                                          .Services
-                                          .BuildServiceProvider();
-
+        await using var serviceProvider = CreateElevatedServiceProvider();
         await serviceProvider.GetRequiredService<IMongoConfiguratorRunner>().RunConfiguratorsAsync();
     }
 

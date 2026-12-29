@@ -20,11 +20,11 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     ///     Their versions are either all left unset (<c>0</c>) or all set explicitly.
     ///     </para>
     ///     <para>
-    ///     Store-assigned versions: when every version is <c>0</c>, the event store assigns sequential
-    ///     versions after the stream's highest version and writes them back to the events. If another writer
-    ///     commits to the stream concurrently, the append reloads the stream and the read model, re-checks
-    ///     <paramref name="expectedRevision"/>, executes the events again against the fresh aggregate and retries,
-    ///     up to <see cref="MongoEventStoreOptions{TAggregate}.MaxAppendRetries"/> additional times.
+    ///     Store-assigned versions: when every version is <c>0</c>, the event store assigns sequential versions after
+    ///     the stream's highest version and writes them back to the events. If another writer commits to the stream
+    ///     concurrently, or a rebuild replaces the read model, the append reloads the stream and the read model,
+    ///     re-checks <paramref name="expectedRevision"/>, executes the events again against the fresh aggregate and
+    ///     retries, up to <see cref="MongoEventStoreOptions{TAggregate}.MaxAppendRetries"/> additional times.
     ///     <see cref="Event{TAggregate}.Execute"/> and <paramref name="onBeforeCommit"/> may therefore run more than
     ///     once and must be deterministic. If the append throws, the store-assigned versions are reset to <c>0</c>.
     ///     </para>
@@ -83,7 +83,8 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     /// <param name="expectedRevision">
     /// The aggregate revision the caller prepared the events against, or <c>null</c> to skip the check. When
     /// supplied and different from the aggregate's current revision, the append fails before anything is executed
-    /// or persisted. Observational events appended concurrently do not change the revision.
+    /// or persisted. Observational events appended concurrently do not change the revision, and neither does a rebuild
+    /// of the read model with <see cref="IDerivedDataRebuilder{TAggregate}"/>.
     /// </param>
     /// <param name="onBeforeCommit">
     /// An optional callback invoked within the transaction before commit. Receives the session handle, the aggregate
@@ -110,12 +111,12 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     /// an observational event has no preceding state-changing event.
     /// </exception>
     /// <exception cref="MongoConcurrencyException">
-    /// Thrown when <paramref name="expectedRevision"/> does not match the aggregate's revision, when the first
-    /// explicit event version is stale and none of the supplied event IDs are stored, or when the stream changes
-    /// concurrently during pre-append integrity sealing. A concurrent state change between reading the stream and the
-    /// read model, or a duplicate-key write error on the <c>AggregateId_with_Version_Unique</c> index, raises this
-    /// exception immediately for explicit versions or after <see cref="MongoEventStoreOptions{TAggregate}.MaxAppendRetries"/>
-    /// is exhausted for store-assigned versions.
+    /// Thrown when <paramref name="expectedRevision"/> does not match the aggregate's revision, when the first explicit
+    /// event version is stale and none of the supplied event IDs are stored, or when the stream changes concurrently
+    /// during pre-append integrity sealing. A concurrent state change between reading the stream and the read model, a
+    /// read model that was rebuilt or removed after it was loaded, or a duplicate-key write error on the
+    /// <c>AggregateId_with_Version_Unique</c> index, raises this exception immediately for explicit versions or after
+    /// <see cref="MongoEventStoreOptions{TAggregate}.MaxAppendRetries"/> is exhausted for store-assigned versions.
     /// </exception>
     /// <exception cref="MongoDuplicateEventException">
     /// Thrown when an event with the same ID already exists. Never retried.
@@ -127,9 +128,10 @@ public interface IEventStore<TAggregate> where TAggregate : class, IAggregate, n
     /// can cause a conflict.
     /// </exception>
     /// <exception cref="MongoEventStoreException">
-    /// Thrown when the stream contains events but the aggregate's read model is missing, or when the integrity
-    /// chain cannot be continued, for example because a predecessor is missing, stored integrity data is malformed,
-    /// or the unsealed prefix exceeds one sealing chunk.
+    /// Thrown when the stream contains events but the aggregate's read model is missing, which
+    /// <see cref="IDerivedDataRebuilder{TAggregate}"/> repairs, or when the integrity chain cannot be continued, for
+    /// example because a predecessor is missing, stored integrity data is malformed, or the unsealed prefix exceeds one
+    /// sealing chunk.
     /// </exception>
     /// <exception cref="NotSupportedException">
     /// Thrown when bulk-write optimization is enabled and the MongoDB server is older than 8.0.

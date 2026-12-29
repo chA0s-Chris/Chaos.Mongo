@@ -20,7 +20,10 @@ public interface IPersonalDataEraser<TAggregate> where TAggregate : class, IAggr
     /// <remarks>
     /// Event <c>Execute</c> implementations must handle <c>null</c> in marked members; an <c>Execute</c> that throws
     /// aborts the erasure. The rebuilt read model and checkpoints hold only what replay produces, so read-model fields
-    /// written outside <c>Execute</c> are reset.
+    /// written outside <c>Execute</c> are reset. If the read model is missing, rebuild it first
+    /// with <see cref="IDerivedDataRebuilder{TAggregate}"/>. <c>Execute</c> must not derive
+    /// <see cref="IAggregate.CreatedUtc"/> from personal data: a replay can start with the stored value, so the erasure
+    /// cannot reliably remove it.
     /// </remarks>
     /// <param name="aggregateId">The aggregate identifier.</param>
     /// <param name="request">The selection and the reference to record.</param>
@@ -30,7 +33,7 @@ public interface IPersonalDataEraser<TAggregate> where TAggregate : class, IAggr
     /// <exception cref="ArgumentNullException">Thrown when <paramref name="request"/> is <c>null</c>.</exception>
     /// <exception cref="Errors.MongoEventStoreException">
     /// Thrown when the request cannot be fulfilled, for example because a
-    /// requested version does not exist.
+    /// requested version does not exist or the read model is missing.
     /// </exception>
     /// <exception cref="Errors.MongoConcurrencyException">Thrown when the stream changed concurrently.</exception>
     Task<IReadOnlyList<PersonalDataErasureEntry>> ErasePersonalDataAsync(Guid aggregateId, ErasureRequest request, CancellationToken cancellationToken = default);
