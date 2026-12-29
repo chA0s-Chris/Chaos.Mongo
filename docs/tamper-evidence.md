@@ -561,6 +561,9 @@ differing data. Proceed in this order:
 2. Find the cause of the difference, and keep a copy of the affected documents if it is unclear.
 3. Rebuild the aggregate and run `VerifyDerivedDataAsync` again.
 
+The same applies to [`RebuildAllAsync`](event-store.md#rebuilding-all-aggregates), which replaces the derived data of all
+streams. Verify them before you start it.
+
 After a rebuild of a stream with an intact chain, the derived data is consistent, also if personal data was erased. The
 exception is an `Execute` that [assigns `CreatedUtc`](event-store.md#aggregates): `CreationTimeConsistent` can then be
 `false`, and values that other events derive from `CreatedUtc` can be reported as differing. Both can also occur after

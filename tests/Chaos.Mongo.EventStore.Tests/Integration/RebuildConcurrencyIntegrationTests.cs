@@ -6,6 +6,7 @@ using Chaos.Mongo.EventStore.Errors;
 using Chaos.Mongo.EventStore.Integrity;
 using FluentAssertions;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging.Abstractions;
 using MongoDB.Bson;
 using MongoDB.Bson.Serialization;
 using MongoDB.Bson.Serialization.Serializers;
@@ -217,7 +218,9 @@ public class RebuildConcurrencyIntegrationTests
         var rebuilder = GetRebuilder(context);
         var attempts = 0;
         rebuilder.EventsReplayed = ct => ++attempts == 1
-            ? new DerivedDataRebuilder<LedgerAggregate>(context.MongoHelper, context.Options).RebuildAsync(aggregateId, ct)
+            ? new DerivedDataRebuilder<LedgerAggregate>(context.MongoHelper,
+                                                        context.Options,
+                                                        NullLogger<DerivedDataRebuilder<LedgerAggregate>>.Instance).RebuildAsync(aggregateId, ct)
             : Task.CompletedTask;
 
         await rebuilder.RebuildAsync(aggregateId);
