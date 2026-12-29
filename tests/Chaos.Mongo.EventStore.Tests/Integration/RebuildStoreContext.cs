@@ -5,6 +5,7 @@ namespace Chaos.Mongo.EventStore.Tests.Integration;
 using Chaos.Mongo.Configuration;
 using Chaos.Mongo.TestSupport;
 using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
 using NUnit.Framework;
@@ -18,8 +19,9 @@ internal sealed class RebuildStoreContext<TAggregate> : IAsyncDisposable
 {
     private readonly ServiceProvider _serviceProvider;
 
-    private RebuildStoreContext(ServiceProvider serviceProvider)
+    private RebuildStoreContext(ServiceProvider serviceProvider, CapturingLogger<DerivedDataRebuilder<TAggregate>> logger)
     {
+        Logger = logger;
         _serviceProvider = serviceProvider;
         Database = serviceProvider.GetRequiredService<IMongoHelper>().Database;
         Options = serviceProvider.GetRequiredService<MongoEventStoreOptions<TAggregate>>();
@@ -30,6 +32,8 @@ internal sealed class RebuildStoreContext<TAggregate> : IAsyncDisposable
     public IMongoDatabase Database { get; }
 
     public IMongoCollection<BsonDocument> Events => Database.GetCollection<BsonDocument>(Options.EventsCollectionName);
+
+    public CapturingLogger<DerivedDataRebuilder<TAggregate>> Logger { get; }
 
     public MongoEventStoreOptions<TAggregate> Options { get; }
 
@@ -58,7 +62,9 @@ internal sealed class RebuildStoreContext<TAggregate> : IAsyncDisposable
         {
             ReadPreference = readPreference
         }.ToMongoUrl();
+        var logger = new CapturingLogger<DerivedDataRebuilder<TAggregate>>();
         var serviceProvider = new ServiceCollection()
+                              .AddSingleton<ILogger<DerivedDataRebuilder<TAggregate>>>(logger)
                               .AddMongo(url, configure: options =>
                               {
                                   options.DefaultDatabase = databaseName ?? TestDatabases.NewName("RebuildTestDb");
@@ -75,7 +81,7 @@ internal sealed class RebuildStoreContext<TAggregate> : IAsyncDisposable
                               .Services
                               .BuildServiceProvider();
 
-        var context = new RebuildStoreContext<TAggregate>(serviceProvider);
+        var context = new RebuildStoreContext<TAggregate>(serviceProvider, logger);
         foreach (var configurator in serviceProvider.GetServices<IMongoConfigurator>())
         {
             await configurator.ConfigureAsync(serviceProvider.GetRequiredService<IMongoHelper>());

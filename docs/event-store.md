@@ -36,6 +36,7 @@ Event sourcing capabilities for MongoDB, built on top of `Chaos.Mongo`.
   - [Idempotency](#idempotency)
 - [Reconstructing Past States](#reconstructing-past-states)
 - [Rebuilding Read Models and Checkpoints](#rebuilding-read-models-and-checkpoints)
+  - [Rebuilding All Aggregates](#rebuilding-all-aggregates)
 - [Documents Written Before Revisions](#documents-written-before-revisions)
 - [Transactional Outbox Pattern](#transactional-outbox-pattern)
 - [Tamper Evidence](#tamper-evidence)
@@ -1182,6 +1183,54 @@ changes the aggregate. Appends use it to notice the rebuild.
 - Change your own fields in a read model with field updates. Replacing the document removes the element, so an
   append that is running can overwrite the rebuilt state.
 - Derived data verification of earlier releases reports a rebuilt read model as differing while it carries the element.
+
+### Rebuilding All Aggregates
+
+After a change to `Execute`, `RebuildAllAsync` rebuilds every aggregate that has events, also those without a read model.
+It works while you enumerate it and reports each aggregate as soon as it is finished:
+
+```csharp
+using Chaos.Mongo.EventStore;
+using Microsoft.Extensions.Logging;
+
+public sealed class OrderStoreRepair(IDerivedDataRebuilder<OrderAggregate> rebuilder, ILogger<OrderStoreRepair> logger)
+{
+    public async Task RepairAsync(Guid? afterOrderId = null, CancellationToken cancellationToken = default)
+    {
+        await foreach (var result in rebuilder.RebuildAllAsync(afterOrderId, cancellationToken))
+        {
+            if (result.Succeeded)
+                logger.LogInformation("Rebuilt order {OrderId}", result.AggregateId);
+            else
+                logger.LogError(result.Error, "Could not rebuild order {OrderId}", result.AggregateId);
+        }
+    }
+}
+```
+
+The aggregates are rebuilt one after the other, each in its own transaction and under the conditions described above.
+
+**Failures.** An aggregate that cannot be rebuilt is reported with its `Error` and keeps its stored data. The run then
+continues with the next one. This includes missing events, a rebuild that takes too long and every exception from
+`Execute`. Fix the cause and repeat these aggregates with `RebuildAsync`.
+
+Errors that affect the whole store end the run with an exception: a lost connection, no available server, a missing
+permission, and a class map that rules out a rebuild. A commit whose outcome is unknown or whose write concern is not met
+also ends the run. The rebuild of that aggregate may have been applied, although it is not reported. If an error
+ends the run during the rebuild of an aggregate, the ID of that aggregate is logged.
+
+**Resuming.** Store the last reported `AggregateId`, and pass it as `afterAggregateId` to continue a run that was
+cancelled or ended early. `null` starts from the beginning. The aggregates are visited in the order of their stored IDs.
+A resumed run:
+
+- does not repeat failures that were already reported.
+- does not visit aggregates created in the meantime whose ID comes before the given one. New aggregates only need a
+  rebuild if an older instance wrote them.
+- can repeat a rebuild that was finished but not yet reported.
+
+**What is not visited.** Read models and checkpoints without any events are neither changed nor reported. Events whose
+`AggregateId` is not stored as the event store writes it are skipped, because the event store does not find them either.
+A warning is logged if the value has the same BSON type as the IDs of the store.
 
 ## Documents Written Before Revisions
 

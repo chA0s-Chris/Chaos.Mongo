@@ -3,20 +3,27 @@
 namespace Chaos.Mongo.EventStore;
 
 using Chaos.Mongo.EventStore.Errors;
+using Microsoft.Extensions.Logging;
 using MongoDB.Bson;
 using MongoDB.Driver;
+using System.Runtime.CompilerServices;
 
 /// <inheritdoc/>
 internal sealed class DerivedDataRebuilder<TAggregate> : IDerivedDataRebuilder<TAggregate> where TAggregate : class, IAggregate, new()
 {
+    private readonly ILogger<DerivedDataRebuilder<TAggregate>> _logger;
     private readonly IMongoHelper _mongoHelper;
     private readonly MongoEventStoreOptions<TAggregate> _options;
     private readonly DerivedDataReplay<TAggregate> _replay;
 
-    public DerivedDataRebuilder(IMongoHelper mongoHelper, MongoEventStoreOptions<TAggregate> options)
+    public DerivedDataRebuilder(IMongoHelper mongoHelper,
+                                MongoEventStoreOptions<TAggregate> options,
+                                ILogger<DerivedDataRebuilder<TAggregate>> logger)
     {
         ArgumentNullException.ThrowIfNull(mongoHelper);
         ArgumentNullException.ThrowIfNull(options);
+        ArgumentNullException.ThrowIfNull(logger);
+        _logger = logger;
         _mongoHelper = mongoHelper;
         _options = options;
         _replay = new DerivedDataReplay<TAggregate>(mongoHelper, options);
@@ -73,6 +80,22 @@ internal sealed class DerivedDataRebuilder<TAggregate> : IDerivedDataRebuilder<T
         }
     }
 
+    /// <summary>
+    /// Gets a value indicating whether an exception is the given one or was wrapped around it.
+    /// </summary>
+    private static Boolean IsCausedBy(Exception exception, Exception? cause)
+    {
+        for (var current = exception; current is not null; current = current.InnerException)
+        {
+            if (ReferenceEquals(current, cause))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private IMongoCollection<Event<TAggregate>> GetEventsCollection()
         => _mongoHelper.Database.GetCollection<Event<TAggregate>>(_options.EventsCollectionName);
 
@@ -100,7 +123,10 @@ internal sealed class DerivedDataRebuilder<TAggregate> : IDerivedDataRebuilder<T
     /// <summary>
     /// Makes one attempt inside the transaction. The driver repeats it after a conflict, so everything is read again.
     /// </summary>
-    private async Task<TAggregate?> RebuildAsync(IClientSessionHandle session, Guid aggregateId, CancellationToken cancellationToken)
+    private async Task<TAggregate?> RebuildAsync(IClientSessionHandle session,
+                                                 Guid aggregateId,
+                                                 Action<Exception>? onExecuteError,
+                                                 CancellationToken cancellationToken)
     {
         var head = await StreamHead.ReadAsync(GetEventsCollection(), aggregateId, cancellationToken, session);
         using var readModel = await ReadReadModelAsync(session, aggregateId, cancellationToken);
@@ -129,8 +155,9 @@ internal sealed class DerivedDataRebuilder<TAggregate> : IDerivedDataRebuilder<T
                                   toVersion: null,
                                   checkpoints,
                                   @event => CreateCheckpointUpdate(aggregate, @event),
-                                  true,
-                                  cancellationToken);
+                                  requireEveryRevision: true,
+                                  cancellationToken,
+                                  onExecuteError);
         EnsureComplete(aggregateId, head, aggregate, readModel);
 
         if (EventsReplayed is not null)
@@ -140,6 +167,57 @@ internal sealed class DerivedDataRebuilder<TAggregate> : IDerivedDataRebuilder<T
 
         await WriteReadModelAsync(session, aggregateId, aggregate, cancellationToken);
         return aggregate;
+    }
+
+    private async Task<TAggregate?> RebuildAsync(Guid aggregateId, Action<Exception>? onExecuteError, CancellationToken cancellationToken)
+    {
+        try
+        {
+            // Set explicitly, so the settings of the client do not apply: a transaction can only read from the primary.
+            var transactionOptions = new TransactionOptions(ReadConcern.Snapshot, ReadPreference.Primary);
+            return await _mongoHelper.ExecuteInTransactionAsync((_, session, token) => RebuildAsync(session, aggregateId, onExecuteError, token),
+                                                                transactionOptions,
+                                                                cancellationToken);
+        }
+        catch (MongoEventStoreException ex)
+        {
+            ex.SetStream(typeof(TAggregate), aggregateId);
+            throw;
+        }
+    }
+
+    /// <summary>
+    /// Rebuilds one aggregate of a run. Only a requested cancellation and errors that affect the whole store propagate.
+    /// </summary>
+    private async Task<DerivedDataRebuildResult> RebuildInRunAsync(Guid aggregateId, CancellationToken cancellationToken)
+    {
+        Exception? executeError = null;
+        try
+        {
+            await RebuildAsync(aggregateId, error => executeError = error, cancellationToken);
+            return new DerivedDataRebuildResult
+            {
+                AggregateId = aggregateId
+            };
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (IsCausedBy(ex, executeError) || !StoreWideError.Matches(ex))
+        {
+            return new DerivedDataRebuildResult
+            {
+                AggregateId = aggregateId,
+                Error = ex
+            };
+        }
+        catch (Exception)
+        {
+            // The exception propagates, but it does not always name the aggregate.
+            _logger.LogError("The rebuild of all aggregates ended with an error at aggregate {AggregateId}", aggregateId);
+            throw;
+        }
     }
 
     private async Task WriteReadModelAsync(IClientSessionHandle session, Guid aggregateId, TAggregate aggregate, CancellationToken cancellationToken)
@@ -159,21 +237,38 @@ internal sealed class DerivedDataRebuilder<TAggregate> : IDerivedDataRebuilder<T
     }
 
     /// <inheritdoc/>
+    public async IAsyncEnumerable<DerivedDataRebuildResult> RebuildAllAsync(Guid? afterAggregateId = null,
+                                                                            [EnumeratorCancellation] CancellationToken cancellationToken = default)
+    {
+        RebuildMarker<TAggregate>.EnsureSupported();
+        var streamIds = new StoredStreamIds<TAggregate>(_mongoHelper.Database, _options.EventsCollectionName);
+        var position = afterAggregateId is { } after ? streamIds.Write(after) : null;
+        while (true)
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            position = await streamIds.FindNextAsync(position, cancellationToken);
+            if (position is null)
+            {
+                yield break;
+            }
+
+            if (!streamIds.TryRead(position, out var aggregateId))
+            {
+                _logger.LogWarning("Skipped events in collection {CollectionName} during a rebuild, because their aggregate identifier " +
+                                   "{StoredAggregateId} is not stored as the event store writes it",
+                                   _options.EventsCollectionName,
+                                   position);
+                continue;
+            }
+
+            yield return await RebuildInRunAsync(aggregateId, cancellationToken);
+        }
+    }
+
+    /// <inheritdoc/>
     public async Task<TAggregate?> RebuildAsync(Guid aggregateId, CancellationToken cancellationToken = default)
     {
         RebuildMarker<TAggregate>.EnsureSupported();
-        try
-        {
-            // Set explicitly, so the settings of the client do not apply: a transaction can only read from the primary.
-            var transactionOptions = new TransactionOptions(ReadConcern.Snapshot, ReadPreference.Primary);
-            return await _mongoHelper.ExecuteInTransactionAsync((_, session, token) => RebuildAsync(session, aggregateId, token),
-                                                                transactionOptions,
-                                                                cancellationToken);
-        }
-        catch (MongoEventStoreException ex)
-        {
-            ex.SetStream(typeof(TAggregate), aggregateId);
-            throw;
-        }
+        return await RebuildAsync(aggregateId, null, cancellationToken);
     }
 }

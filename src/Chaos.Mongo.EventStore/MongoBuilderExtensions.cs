@@ -106,7 +106,9 @@ public static class MongoBuilderExtensions
         // Register IDerivedDataRebuilder<TAggregate>
         builder.Services.AddSingleton<IDerivedDataRebuilder<TAggregate>>(sp => new DerivedDataRebuilder<TAggregate>(
                                                                              sp.GetRequiredService<IMongoHelper>(),
-                                                                             options));
+                                                                             options,
+                                                                             sp.GetService<ILogger<DerivedDataRebuilder<TAggregate>>>() ??
+                                                                             NullLogger<DerivedDataRebuilder<TAggregate>>.Instance));
 
         if (options.IntegrityProtectionEnabled)
         {

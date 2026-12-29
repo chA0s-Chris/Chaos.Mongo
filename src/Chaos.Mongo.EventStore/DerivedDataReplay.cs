@@ -98,6 +98,10 @@ internal sealed class DerivedDataReplay<TAggregate> where TAggregate : class, IA
     /// <param name="createCheckpointUpdate">Creates the update of a checkpoint from the event at its version.</param>
     /// <param name="requireEveryRevision">Whether a gap in the revisions of the replayed events is an error.</param>
     /// <param name="cancellationToken">A cancellation token.</param>
+    /// <param name="onExecuteError">
+    /// Receives an exception thrown by <see cref="Event{TAggregate}.Execute"/> before it propagates, so the caller can
+    /// tell it from an error of the driver.
+    /// </param>
     /// <exception cref="MongoEventStoreException">
     /// Thrown when an event has a version below 1, when a checkpoint has no state-changing event at its version, or when
     /// a revision is missing although <paramref name="requireEveryRevision"/> is set.
@@ -109,7 +113,8 @@ internal sealed class DerivedDataReplay<TAggregate> where TAggregate : class, IA
                                   IReadOnlyList<StoredCheckpoint> checkpoints,
                                   Func<Event<TAggregate>, UpdateDefinition<CheckpointDocument<TAggregate>>> createCheckpointUpdate,
                                   Boolean requireEveryRevision,
-                                  CancellationToken cancellationToken)
+                                  CancellationToken cancellationToken,
+                                  Action<Exception>? onExecuteError = null)
     {
         var aggregateId = aggregate.Id;
         var filter = CreateReplayFilter(aggregateId) & Builders<Event<TAggregate>>.Filter.Gte(e => e.Version, fromVersion);
@@ -151,7 +156,16 @@ internal sealed class DerivedDataReplay<TAggregate> where TAggregate : class, IA
                         $"{previousRevision + 1}, so events are missing and the derived data cannot be rebuilt.");
                 }
 
-                @event.Execute(aggregate);
+                try
+                {
+                    @event.Execute(aggregate);
+                }
+                catch (Exception ex)
+                {
+                    onExecuteError?.Invoke(ex);
+                    throw;
+                }
+
                 aggregate.Version = @event.Version;
                 aggregate.Revision = @event.Revision;
 

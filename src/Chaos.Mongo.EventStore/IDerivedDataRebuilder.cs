@@ -19,6 +19,41 @@ using Chaos.Mongo.EventStore.Errors;
 public interface IDerivedDataRebuilder<TAggregate> where TAggregate : class, IAggregate, new()
 {
     /// <summary>
+    /// Rebuilds every aggregate that has events, one after the other, as <see cref="RebuildAsync"/> does. The work is
+    /// done while the result is enumerated, and each aggregate is reported once it is finished.
+    /// </summary>
+    /// <remarks>
+    ///     <para>
+    ///     An aggregate that cannot be rebuilt is reported with its error, keeps its stored data, and does not stop the
+    ///     run. This includes every exception thrown by <see cref="Event{TAggregate}.Execute"/>. Errors that affect the
+    ///     whole store end the run with an exception: a lost connection, no available server, a missing permission, and a
+    ///     commit whose outcome is unknown or whose write concern is not met.
+    ///     </para>
+    ///     <para>
+    ///     To continue a run that ended early, pass the last reported
+    ///     <see cref="DerivedDataRebuildResult.AggregateId"/>. The aggregates are visited in the order of their stored
+    ///     identifiers. The continued run does not repeat reported errors, and does not visit aggregates created in the
+    ///     meantime whose identifier comes before the given one. It can repeat the rebuild of an aggregate that was
+    ///     finished but not yet reported.
+    ///     </para>
+    ///     <para>
+    ///     Read models and checkpoints without any events are neither changed nor reported. Events whose aggregate
+    ///     identifier is not stored as the event store writes it are skipped, with a warning in the log if the value has
+    ///     the same BSON type.
+    ///     </para>
+    /// </remarks>
+    /// <param name="afterAggregateId">
+    /// The identifier to continue after, which does not have to exist, or <c>null</c> to start with the first aggregate.
+    /// </param>
+    /// <param name="cancellationToken">A cancellation token. The aggregates rebuilt so far stay rebuilt.</param>
+    /// <returns>One result for each visited aggregate.</returns>
+    /// <exception cref="InvalidOperationException">
+    /// Thrown when the enumeration starts and the mapping of the aggregate rules out a rebuild, for the same reasons as
+    /// in <see cref="RebuildAsync"/>.
+    /// </exception>
+    IAsyncEnumerable<DerivedDataRebuildResult> RebuildAllAsync(Guid? afterAggregateId = null, CancellationToken cancellationToken = default);
+
+    /// <summary>
     /// Replays all events of a stream and replaces its read model and the state of its existing checkpoints in one
     /// transaction. Neither of them has to exist or to be readable. Events are never changed.
     /// </summary>

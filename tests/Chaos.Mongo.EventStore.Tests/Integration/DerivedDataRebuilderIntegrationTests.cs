@@ -6,8 +6,6 @@ using Chaos.Mongo.EventStore.Errors;
 using Chaos.Mongo.TestSupport;
 using FluentAssertions;
 using MongoDB.Bson;
-using MongoDB.Bson.Serialization;
-using MongoDB.Bson.Serialization.Serializers;
 using MongoDB.Driver;
 using NUnit.Framework;
 using Testcontainers.MongoDb;
@@ -27,7 +25,7 @@ public class DerivedDataRebuilderIntegrationTests
     public async Task GetMongoDbContainer()
     {
         _container = await MongoDbTestContainer.StartContainerAsync();
-        RegisterMappings();
+        RebuildMappings.Register();
     }
 
     [TearDown]
@@ -301,7 +299,7 @@ public class DerivedDataRebuilderIntegrationTests
     public async Task RebuildAsync_MappingWithStringIdsAndOtherElementNames_FindsAndReplacesStoredData()
     {
         var context = await CreateMappedContextAsync<StringIdAggregate, StringIdCountedEvent>();
-        var aggregateId = Guid.NewGuid();
+        var aggregateId = Guid.CreateVersion7();
         for (var count = 0; count < 2; count++)
         {
             await context.Store.AppendEventsAsync([
@@ -538,53 +536,6 @@ public class DerivedDataRebuilderIntegrationTests
 
     private static Task<BsonDocument> ReadReadModelAsync(RebuildStoreContext<TallyAggregate> context)
         => context.ReadModels.Find(FilterDefinition<BsonDocument>.Empty).SingleAsync();
-
-    /// <summary>
-    /// Registers the class maps of the aggregates with a mapping of their own. Class maps are process-wide, and no other
-    /// fixture uses these types.
-    /// </summary>
-    private static void RegisterMappings()
-    {
-        // Building a class map makes the driver cache its default Guid serializer for the whole process, so the one of the
-        // event store must be registered first.
-        MongoEventStoreSerializationSetup.EnsureGuidSerializer();
-        var guidAsString = new GuidSerializer(BsonType.String);
-        RegisterAggregate<StringIdAggregate>(true, cm =>
-        {
-            cm.MapIdMember(a => a.Id).SetSerializer(guidAsString);
-            cm.GetMemberMap(a => a.CreatedUtc).SetElementName("created");
-            cm.GetMemberMap(a => a.Revision).SetElementName("rev");
-            cm.GetMemberMap(a => a.Version).SetElementName("ver");
-        });
-        BsonClassMap.TryRegisterClassMap<Event<StringIdAggregate>>(cm =>
-        {
-            cm.AutoMap();
-            cm.SetIgnoreExtraElements(true);
-            cm.SetIsRootClass(true);
-            cm.MapIdMember(e => e.Id).SetSerializer(new GuidSerializer(GuidRepresentation.Standard));
-            cm.GetMemberMap(e => e.AggregateId).SetSerializer(guidAsString);
-        });
-
-        BsonClassMap.TryRegisterClassMap<MappedAggregate>(cm =>
-        {
-            cm.AutoMap();
-            cm.MapIdMember(a => a.Id).SetSerializer(new GuidSerializer(GuidRepresentation.Standard));
-        });
-        RegisterAggregate<StrictAggregate>(false);
-        RegisterAggregate<CapturingAggregate>(false);
-        RegisterAggregate<OwnMarkerAggregate>(true);
-        RegisterAggregate<CustomSerializerAggregate>(true);
-        BsonSerializer.TryRegisterSerializer(new CustomAggregateSerializer());
-    }
-
-    private static void RegisterAggregate<TAggregate>(Boolean ignoreExtraElements, Action<BsonClassMap<TAggregate>>? configure = null)
-        where TAggregate : ICountingAggregate
-        => BsonClassMap.TryRegisterClassMap<TAggregate>(cm =>
-        {
-            cm.AutoMap();
-            cm.SetIgnoreExtraElements(ignoreExtraElements);
-            configure?.Invoke(cm);
-        });
 
     private static Task SetCreatedUtcAsync(IMongoCollection<BsonDocument> collection, BsonDocument filter, String field, DateTime value, Boolean readable)
         => collection.UpdateOneAsync(filter, Builders<BsonDocument>.Update.Set(field, readable ? (BsonValue)value : "unreadable"));

@@ -28,12 +28,12 @@ The work stays one issue because both operations share the replay and the protec
 
 ### Layer 2: All aggregates
 
-- [ ] Rebuilding all aggregates of a store includes those without a read model and reports one result for each aggregate it visits while it runs.
-- [ ] An aggregate that cannot be rebuilt is reported with its error and keeps its stored data, and the run continues with the next one.
-- [ ] A run can be cancelled, and a later run can continue after the last reported aggregate.
-- [ ] An error that affects the whole store, such as a lost connection, a missing permission or an unsuitable aggregate mapping, ends the run with an exception instead of being reported for every aggregate. So does a commit whose outcome is unknown.
-- [ ] `docs/event-store.md` covers rebuilding all aggregates, including progress, failures and resuming.
-- [ ] Automated tests cover the behavior above. On the complete stack, package validation against 1.0.0 passes, the Release build has no warnings and `bash ./build.sh Test` passes, including the coverage gate.
+- [x] Rebuilding all aggregates of a store includes those without a read model and reports one result for each aggregate it visits while it runs.
+- [x] An aggregate that cannot be rebuilt is reported with its error and keeps its stored data, and the run continues with the next one.
+- [x] A run can be cancelled, and a later run can continue after the last reported aggregate.
+- [x] An error that affects the whole store, such as a lost connection, a missing permission or an unsuitable aggregate mapping, ends the run with an exception instead of being reported for every aggregate. So does a commit whose outcome is unknown.
+- [x] `docs/event-store.md` covers rebuilding all aggregates, including progress, failures and resuming.
+- [x] Automated tests cover the behavior above. On the complete stack, package validation against 1.0.0 passes, the Release build has no warnings and `bash ./build.sh Test` passes, including the coverage gate.
 
 ## Technical Details
 
@@ -113,7 +113,7 @@ public sealed class DerivedDataRebuildResult
 
 - The run finds the streams in stored ID order through the events collection, one indexed lookup per stream as in the sealing sweep. `SealingSweepQueries<TAggregate>` and `StoredAggregateId` assume standard UUIDs, but an unprotected store can map the ID differently. The run therefore reads and compares IDs with the active event serializer. The lookup reads from the primary and only visits IDs of the BSON type that the mapping writes. An ID that the mapping would write differently is logged and skipped, because the store cannot find its events either.
 - Each aggregate has its own transaction. Documents whose aggregate ID cannot be read are logged and skipped. Read models and checkpoints without any events are neither visited nor reported, which the documentation says.
-- These errors propagate and end the run: cancellation, connection failures, server selection timeouts, missing permissions, an unsuitable aggregate mapping, and a commit whose outcome is still unknown after the driver's retries. Every other error becomes the result of its aggregate, including one that exceeds the transaction lifetime.
+- These errors propagate and end the run: cancellation, connection failures, server selection timeouts, missing permissions, an unsuitable aggregate mapping, and a commit whose write concern is not met or whose outcome is still unknown after the driver's retries. Every other error becomes the result of its aggregate, including one that exceeds the transaction lifetime.
 - The origin of an error decides, not only its type. An exception that `Execute` throws always belongs to its aggregate, even if it is a `TimeoutException` like the driver's server selection timeout. Only a cancellation that the caller requested ends the run in every case.
 - A resumed run starts after the given ID. It does not visit streams created before that ID in the meantime, does not repeat reported failures, and may repeat a rebuild that was committed but not yet reported. The documentation covers this and how to repeat a failure with `RebuildAsync`.
 
