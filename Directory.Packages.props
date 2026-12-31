@@ -21,10 +21,13 @@
          System.IO.Hashing                                    8.0.0  XxHash3
          System.Security.Cryptography.Pkcs                    8.0.2  GHSA-846f-f764-76mx and GHSA-2fmv-rv2c-59x7 affect 8.0.0-8.0.1;
                                                                      the 6.0 and 7.0 lines never received a fix
-         MongoDB.Driver                                       3.9.0  older 3.x releases depend on a vulnerable Snappier
-                                                                     (GHSA-pggp-6c3x-2xmx, < 3.8.1) or SharpCompress
-                                                                     (GHSA-6c8g-7p36-r338, < 3.9.0); ClientBulkWriteException
-                                                                     alone would allow 3.1.0
+         MongoDB.Driver                                       3.14.1 drivers 3.7.0 to 3.12.0 don't retry a transaction after a
+                                                                     write conflict when MongoClientSettings come from the
+                                                                     constructor (CSHARP-6257, fixed in 3.13.0). 3.13.0 is not
+                                                                     enough, because 3.14.0 fixes CVE-2026-126839 and
+                                                                     CVE-2026-126982, and 3.14.1 fixes CVE-2026-129936,
+                                                                     CVE-2026-129937 and CVE-2026-129938. NuGet audit doesn't
+                                                                     report these CVEs yet
 
        NuGet audit checks these versions and their transitive dependencies on every restore, and
        Release builds treat its warnings as errors. Advisories stop listing a release line once it is
@@ -37,7 +40,7 @@
     <PackageVersion Include="Microsoft.Extensions.Logging.Abstractions" Version="8.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Options" Version="8.0.0" />
     <PackageVersion Include="Microsoft.Extensions.Options.ConfigurationExtensions" Version="2.1.0" />
-    <PackageVersion Include="MongoDB.Driver" Version="3.9.0" />
+    <PackageVersion Include="MongoDB.Driver" Version="3.14.1" />
     <PackageVersion Include="System.IO.Hashing" Version="8.0.0" />
     <PackageVersion Include="System.Security.Cryptography.Pkcs" Version="8.0.2" />
   </ItemGroup>

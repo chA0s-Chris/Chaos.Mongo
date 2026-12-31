@@ -10,12 +10,12 @@ With driver 3.9.0 to 3.12.0, transactions are not retried after a write conflict
 
 ## Acceptance Criteria
 
-- [ ] The `Chaos.Mongo` package that `PackCheck` creates declares `MongoDB.Driver` 3.14.1 as its minimum for both target frameworks. The other packages still get the driver only through their dependency on `Chaos.Mongo`.
-- [ ] `ExecuteInTransactionAsync` retries and commits after a real write conflict when a custom `IMongoClientSettingsFactory` creates the settings with the `MongoClientSettings` constructor. An integration test covers this. With driver 3.9.0 the same test fails after one attempt with a `TimeoutException` caused by the `WriteConflict`.
-- [ ] The reason for the minimum in `Directory.Packages.props` names the retry fix and the vulnerabilities, and says why a lower version is not enough.
-- [ ] `docs/requirements.md` states the new minimum and its reasons. It links the driver's [upgrade guide](https://www.mongodb.com/docs/drivers/csharp/current/reference/upgrade/v3/) and the release notes for 3.13.0, 3.14.0 and 3.14.1, and names the behavior changes applications should review: stricter input checks and changed update rendering (3.13.0), stricter allowed-type checks (3.14.0), and redacted connection strings and stricter connection string checks (3.14.1). It also says how to get the unredacted connection string, and that `MongoDB.Driver.Encryption` 3.14.0, which this minimum doesn't require, removes the encryption previews and what applications on MongoDB 8.2 or 8.3 then need.
-- [ ] The introduction of `docs/requirements.md` no longer presents the requirements as those of Chaos.Mongo 1.0, whose driver minimum was 3.9.0.
-- [ ] The Release build has no warnings, and the complete test suite passes with the new minimum and with the latest tested driver.
+- [x] The `Chaos.Mongo` package that `PackCheck` creates declares `MongoDB.Driver` 3.14.1 as its minimum for both target frameworks. The other packages still get the driver only through their dependency on `Chaos.Mongo`.
+- [x] `ExecuteInTransactionAsync` retries and commits after a real write conflict when a custom `IMongoClientSettingsFactory` creates the settings with the `MongoClientSettings` constructor. An integration test covers this. With driver 3.9.0 the same test fails after one attempt with a `TimeoutException` caused by the `WriteConflict`.
+- [x] The reason for the minimum in `Directory.Packages.props` names the retry fix and the vulnerabilities, and says why a lower version is not enough.
+- [x] `docs/requirements.md` states the new minimum and its reasons. It links the driver's [upgrade guide](https://www.mongodb.com/docs/drivers/csharp/current/reference/upgrade/v3/) and the release notes for 3.13.0, 3.14.0 and 3.14.1, and names the behavior changes applications should review: stricter input checks and changed update rendering (3.13.0), stricter allowed-type checks (3.14.0), and redacted connection strings and stricter connection string checks (3.14.1). It also says how to get the unredacted connection string, and that `MongoDB.Driver.Encryption` 3.14.0, which this minimum doesn't require, removes the encryption previews and what applications on MongoDB 8.2 or 8.3 then need.
+- [x] The introduction of `docs/requirements.md` no longer presents the requirements as those of Chaos.Mongo 1.0, whose driver minimum was 3.9.0.
+- [x] The Release build has no warnings, and the complete test suite passes with the new minimum and with the latest tested driver.
 
 ## Technical Details
 

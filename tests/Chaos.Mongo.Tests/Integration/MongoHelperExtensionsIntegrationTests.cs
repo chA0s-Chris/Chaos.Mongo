@@ -368,6 +368,77 @@ public class MongoHelperExtensionsIntegrationTests
         currentCounter.Should().Be(42);
     }
 
+    [Test]
+    public async Task ExecuteInTransactionAsync_WriteConflictWithConstructorSettings_RetriesAndCommits()
+    {
+        // Arrange
+        var url = MongoUrl.Create(_container.GetConnectionString());
+        var uniqueDbName = TestDatabases.NewName("ExecuteInTransactionDb");
+
+        await using var serviceProvider = new ServiceCollection()
+                                          .AddSingleton<IMongoClientSettingsFactory, ConstructorSettingsFactory>()
+                                          .AddMongo(url, configure: options =>
+                                          {
+                                              options.DefaultDatabase = uniqueDbName;
+                                              options.AddMapping<Counter>("Counters");
+                                          })
+                                          .Services
+                                          .BuildServiceProvider();
+
+        var mongoHelper = serviceProvider.GetRequiredService<IMongoHelper>();
+        var counters = mongoHelper.GetCollection<Counter>();
+        var increment = Builders<Counter>.Update.Inc(x => x.Value, 1);
+
+        await counters.InsertOneAsync(new Counter
+        {
+            Id = "Test",
+            Value = 42
+        });
+
+        var attempts = 0;
+
+        // Act
+        await mongoHelper.ExecuteInTransactionAsync(async (_, session, token) =>
+        {
+            attempts++;
+
+            // The read pins the transaction's snapshot, so the write outside the session conflicts with the update below.
+            await counters.Find(session, x => x.Id == "Test").FirstAsync(token);
+
+            if (attempts == 1)
+            {
+                await counters.UpdateOneAsync(x => x.Id == "Test", increment, cancellationToken: token);
+            }
+
+            await counters.UpdateOneAsync(session, x => x.Id == "Test", increment, cancellationToken: token);
+        });
+
+        // Assert
+        attempts.Should().Be(2);
+
+        var counter = await counters.Find(x => x.Id == "Test").FirstAsync();
+        counter.Value.Should().Be(44);
+    }
+
+    /// <summary>
+    /// Creates the settings with the <see cref="MongoClientSettings"/> constructor. Settings from
+    /// <see cref="MongoClientSettings.FromUrl"/>, and clones of them, don't show the driver bug CSHARP-6257.
+    /// </summary>
+    private sealed class ConstructorSettingsFactory : IMongoClientSettingsFactory
+    {
+        public MongoClientSettings CreateMongoClientSettings(MongoUrl url)
+        {
+            var fromUrl = MongoClientSettings.FromUrl(url);
+            return new MongoClientSettings
+            {
+                Servers = fromUrl.Servers,
+                Credential = fromUrl.Credential,
+                DirectConnection = fromUrl.DirectConnection,
+                ReplicaSetName = fromUrl.ReplicaSetName
+            };
+        }
+    }
+
     private class Counter
     {
         [BsonId]
