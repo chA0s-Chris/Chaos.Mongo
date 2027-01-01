@@ -78,6 +78,10 @@ await using var container = new MongoDbBuilder("mongo:8.0")
     // MongoDB 8.x images crash on Linux kernels newer than 6.19 unless rseq is pinned.
     // See https://jira.mongodb.org/browse/SERVER-121912
     .WithEnvironment("GLIBC_TUNABLES", "glibc.pthread.rseq=1")
+    // Keeps the mongosh that Testcontainers runs out of /data/db, the image's default HOME. It runs while the
+    // entrypoint still changes the owner of all files there. When mongosh deletes one of its lock files
+    // at that moment, the entrypoint fails and the container stops before mongod starts.
+    .WithEnvironment("HOME", "/tmp")
     .Build();
 
 await container.StartAsync();
