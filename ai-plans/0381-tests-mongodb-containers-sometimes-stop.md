@@ -10,11 +10,11 @@ With `HOME` outside `/data/db`, this `mongosh` no longer touches the files that 
 
 ## Acceptance Criteria
 
-- [ ] Every MongoDB container that the test projects start runs with `HOME=/tmp`: the four `MongoDbTestContainer` classes and the container in `RestrictedRoleIntegrationTests`.
-- [ ] A comment at each setting names the race between the entrypoint and the `mongosh` that Testcontainers runs during the start, so that the setting isn't removed as unnecessary.
-- [ ] The implementer provokes the race on all three images in `MongoDbTestImages` by creating and deleting files in `$HOME/.mongodb/mongosh` while a container with root credentials starts, at least five times per image and `HOME` value. With the image's default `HOME`, at least one container across the three images stops because a file disappeared while the entrypoint processed it. With `HOME=/tmp`, all containers start.
-- [ ] The implementer checks a running container of each of the five changed builders: no file below `/data/db` belongs to root, and the `mongosh` files of Testcontainers are in `/tmp/.mongodb`. For comparison, in one container with the default `HOME`, root owns files in `/data/db/.mongodb`.
-- [ ] The complete test suite passes on all three images.
+- [x] Every MongoDB container that the test projects start runs with `HOME=/tmp`: the four `MongoDbTestContainer` classes and the container in `RestrictedRoleIntegrationTests`.
+- [x] A comment at each setting names the race between the entrypoint and the `mongosh` that Testcontainers runs during the start, so that the setting isn't removed as unnecessary.
+- [x] The implementer provokes the race on all three images in `MongoDbTestImages` by creating and deleting files in `$HOME/.mongodb/mongosh` while a container with root credentials starts, at least five times per image and `HOME` value. With the image's default `HOME`, at least one container across the three images stops because a file disappeared while the entrypoint processed it. With `HOME=/tmp`, all containers start.
+- [x] The implementer checks a running container of each of the five changed builders: no file below `/data/db` belongs to root, and the `mongosh` files of Testcontainers are in `/tmp/.mongodb`. For comparison, in one container with the default `HOME`, root owns files in `/data/db/.mongodb`.
+- [x] The complete test suite passes on all three images.
 
 ## Technical Details
 

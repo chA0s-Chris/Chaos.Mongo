@@ -36,6 +36,10 @@ public static class MongoDbTestContainer
                         // MongoDB 8.x images crash on Linux kernels newer than 6.19 unless rseq is
                         // pinned. See https://jira.mongodb.org/browse/SERVER-121912
                         .WithEnvironment("GLIBC_TUNABLES", "glibc.pthread.rseq=1")
+                        // Keeps the mongosh that Testcontainers runs out of /data/db, the image's default HOME. It runs while the
+                        // entrypoint still changes the owner of all files there. When mongosh deletes one of its lock files
+                        // at that moment, the entrypoint fails and the container stops before mongod starts.
+                        .WithEnvironment("HOME", "/tmp")
                         // Keeps the data files in memory: every write on the replica set is journaled and synced to
                         // disk, which made the EventStore suite almost three times slower on a volume.
                         .WithTmpfsMount("/data/db")

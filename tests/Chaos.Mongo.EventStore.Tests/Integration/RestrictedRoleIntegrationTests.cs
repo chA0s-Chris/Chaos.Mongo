@@ -41,6 +41,10 @@ public class RestrictedRoleIntegrationTests
                      .WithReplicaSet()
                      .WithCommand("--setParameter", "enableTestCommands=1")
                      .WithEnvironment("GLIBC_TUNABLES", "glibc.pthread.rseq=1")
+                     // Keeps the mongosh that Testcontainers runs out of /data/db, the image's default HOME. It runs while the
+                     // entrypoint still changes the owner of all files there. When mongosh deletes one of its lock files
+                     // at that moment, the entrypoint fails and the container stops before mongod starts.
+                     .WithEnvironment("HOME", "/tmp")
                      .WithCreateParameterModifier(parameters =>
                      {
                          parameters.HostConfig ??= new HostConfig();
