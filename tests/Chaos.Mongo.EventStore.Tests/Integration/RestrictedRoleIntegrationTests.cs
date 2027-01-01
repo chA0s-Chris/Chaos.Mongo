@@ -16,8 +16,8 @@ using Testcontainers.MongoDb;
 /// <summary>
 /// Covers appends on a connection authenticated as the documented "Application" role, which is granted only
 /// <c>insert</c> and <c>find</c> on the events collection and therefore cannot create the concurrency index
-/// itself. This needs its own authenticated container; the shared <see cref="MongoDbTestContainer"/> runs without
-/// authentication.
+/// itself. The role and its user are created in a separate container, which keeps them out of the shared
+/// <see cref="MongoDbTestContainer"/>, where tests connect as the root user that Testcontainers creates by default.
 /// </summary>
 [Category("Integration")]
 public class RestrictedRoleIntegrationTests
@@ -41,6 +41,10 @@ public class RestrictedRoleIntegrationTests
                      .WithReplicaSet()
                      .WithCommand("--setParameter", "enableTestCommands=1")
                      .WithEnvironment("GLIBC_TUNABLES", "glibc.pthread.rseq=1")
+                     // Keeps the mongosh that Testcontainers runs out of /data/db, the image's default HOME. It runs while the
+                     // entrypoint still changes the owner of all files there. When mongosh deletes one of its lock files
+                     // at that moment, the entrypoint fails and the container stops before mongod starts.
+                     .WithEnvironment("HOME", "/tmp")
                      .WithCreateParameterModifier(parameters =>
                      {
                          parameters.HostConfig ??= new HostConfig();
