@@ -88,7 +88,7 @@ public class IntegrityAnchoringCollectionPrefixIntegrationTests
     private static async Task RunUntilAsync(AnchoringRun run, Func<Task<Boolean>> isDone)
     {
         var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (!await isDone())
+        while (!await isDone.Invoke())
         {
             if (DateTime.UtcNow > deadline)
             {

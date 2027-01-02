@@ -92,7 +92,7 @@ internal static class GridFSSerializationSetup
             (pinned && memberMap.IgnoreIfDefault) ||
             (omittedWhenNull && (!memberMap.IgnoreIfNull || memberMap.IsRequired || memberMap.DefaultValue is not null)) ||
             memberMap.ShouldSerializeMethod is not null ||
-            (serializerMatches is not null && !serializerMatches(memberMap.GetSerializer())))
+            (serializerMatches is not null && !serializerMatches.Invoke(memberMap.GetSerializer())))
         {
             throw Mismatch(classMap.ClassType, $"member '{memberName}' must be mapped to the element '{elementName}'" +
                                                (pinned ? " with IgnoreIfDefault disabled," : String.Empty) +

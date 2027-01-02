@@ -205,7 +205,7 @@ public class MongoQueueItemContextIntegrationTests
     private static async Task WaitUntilAsync(Func<Task<Boolean>> condition)
     {
         using var timeout = new CancellationTokenSource(Timeout);
-        while (!await condition())
+        while (!await condition.Invoke())
         {
             await Task.Delay(50, timeout.Token);
         }
@@ -290,7 +290,7 @@ public class MongoQueueItemContextIntegrationTests
 
                 if (_noRecordFound is not null)
                 {
-                    await _noRecordFound();
+                    await _noRecordFound.Invoke();
                 }
 
                 await processedItems.InsertOneAsync(session, new ProcessedQueueItem
@@ -322,7 +322,7 @@ public class MongoQueueItemContextIntegrationTests
         private readonly Func<MongoQueueItemContext, CancellationToken, Task> _handle;
 
         public RecordingHandler(Func<MongoQueueItemContext, Task> handle)
-            : this((context, _) => handle(context)) { }
+            : this((context, _) => handle.Invoke(context)) { }
 
         public RecordingHandler(Func<MongoQueueItemContext, CancellationToken, Task> handle) => _handle = handle;
 
@@ -331,7 +331,7 @@ public class MongoQueueItemContextIntegrationTests
         public Task HandlePayloadAsync(PaymentReceived payload, MongoQueueItemContext context, CancellationToken cancellationToken = default)
         {
             _contexts.Writer.TryWrite(context);
-            return _handle(context, cancellationToken);
+            return _handle.Invoke(context, cancellationToken);
         }
     }
 }

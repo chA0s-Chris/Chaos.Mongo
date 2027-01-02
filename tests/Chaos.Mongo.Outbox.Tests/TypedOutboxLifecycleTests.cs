@@ -325,7 +325,7 @@ internal class LifecycleCollection : DispatchProxy
         {
             Interlocked.Increment(ref _indexCalls);
             if (BeforeIndex is { } beforeIndex)
-                await beforeIndex(token);
+                await beforeIndex.Invoke(token);
         };
     }
 
@@ -375,7 +375,7 @@ internal class LifecycleIndexes : DispatchProxy
     private async Task<String> CreateIndexAsync(CancellationToken token)
     {
         if (OnIndex is { } onIndex)
-            await onIndex(token);
+            await onIndex.Invoke(token);
         return "Index";
     }
 }
@@ -410,19 +410,19 @@ internal sealed class CapturingOutboxLogger : ILogger
         _scopes = scopes;
     }
 
-    public IDisposable BeginScope<TState>(TState state) where TState : notnull => _scopes().Push(state);
+    public IDisposable BeginScope<TState>(TState state) where TState : notnull => _scopes.Invoke().Push(state);
     public Boolean IsEnabled(LogLevel logLevel) => true;
 
     public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, String> formatter)
     {
         var values = new List<KeyValuePair<String, Object?>>();
-        _scopes().ForEachScope((scope, list) =>
+        _scopes.Invoke().ForEachScope((scope, list) =>
         {
             if (scope is IEnumerable<KeyValuePair<String, Object?>> scopePairs)
                 list.AddRange(scopePairs);
         }, values);
         if (state is IEnumerable<KeyValuePair<String, Object?>> pairs)
             values.AddRange(pairs);
-        _capture.Entries.Add((_category, logLevel, formatter(state, exception), values));
+        _capture.Entries.Add((_category, logLevel, formatter.Invoke(state, exception), values));
     }
 }

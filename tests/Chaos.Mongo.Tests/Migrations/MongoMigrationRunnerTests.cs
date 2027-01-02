@@ -1609,7 +1609,7 @@ public class MongoMigrationRunnerTests
     private static async Task WaitForAsync(Func<Boolean> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(10);
-        while (!condition() && DateTime.UtcNow < deadline)
+        while (!condition.Invoke() && DateTime.UtcNow < deadline)
         {
             await Task.Delay(5);
         }
@@ -1816,7 +1816,7 @@ public class MongoMigrationRunnerTests
         {
             if (_onFind is not null)
             {
-                await _onFind(cancellationToken);
+                await _onFind.Invoke(cancellationToken);
             }
 
             IReadOnlyList<TProjection> projected;
@@ -1923,7 +1923,7 @@ public class MongoMigrationRunnerTests
             _insertedItems.Add(document);
             if (_onInsert is not null)
             {
-                await _onInsert(cancellationToken);
+                await _onInsert.Invoke(cancellationToken);
             }
         }
 
@@ -1932,7 +1932,7 @@ public class MongoMigrationRunnerTests
             _insertedItems.Add(document);
             if (_onInsert is not null)
             {
-                await _onInsert(cancellationToken);
+                await _onInsert.Invoke(cancellationToken);
             }
         }
 
@@ -1942,7 +1942,7 @@ public class MongoMigrationRunnerTests
             _insertedItems.Add(document);
             if (_onInsert is not null)
             {
-                await _onInsert(cancellationToken);
+                await _onInsert.Invoke(cancellationToken);
             }
         }
 
@@ -2053,7 +2053,7 @@ public class MongoMigrationRunnerTests
             ApplyCallCount++;
             if (_applyAsync is not null)
             {
-                await _applyAsync(mongoHelper, session, cancellationToken);
+                await _applyAsync.Invoke(mongoHelper, session, cancellationToken);
             }
         }
     }
@@ -2297,7 +2297,7 @@ public class MongoMigrationRunnerTests
         {
             if (_onStartSession is not null)
             {
-                await _onStartSession();
+                await _onStartSession.Invoke();
             }
 
             var session = new FakeClientSession(this);
@@ -2410,7 +2410,7 @@ public class MongoMigrationRunnerTests
         public IMongoCollection<TDocument> GetCollection<TDocument>(MongoCollectionSettings? settings = null) => throw new NotSupportedException();
 
         public Task<IMongoLock?> TryAcquireLockAsync(String lockName, TimeSpan? leaseTime = null, CancellationToken cancellationToken = default) =>
-            _tryAcquireLockAsync(lockName, leaseTime, cancellationToken);
+            _tryAcquireLockAsync.Invoke(lockName, leaseTime, cancellationToken);
     }
 
     /// <summary>
@@ -2437,7 +2437,7 @@ public class MongoMigrationRunnerTests
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception, Func<TState, Exception?, String> formatter)
         {
             _inner.Log(logLevel, eventId, state, exception, formatter);
-            if (_matches(formatter(state, exception)))
+            if (_matches.Invoke(formatter.Invoke(state, exception)))
             {
                 Signal.TrySetResult();
             }

@@ -1203,7 +1203,7 @@ public sealed class ActionDisposable : IDisposable
         _dispose = dispose;
     }
 
-    public void Dispose() => _dispose();
+    public void Dispose() => _dispose.Invoke();
 }
 
 /// <summary>
@@ -1220,5 +1220,5 @@ public sealed class DelegatePublisher : IOutboxPublisher
     }
 
     public Task PublishAsync(OutboxMessage message, CancellationToken cancellationToken = default)
-        => _publish(message, cancellationToken);
+        => _publish.Invoke(message, cancellationToken);
 }

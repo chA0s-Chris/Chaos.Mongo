@@ -122,7 +122,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             await ChunksRaw.DeleteManyAsync(session, CreateSerializedIdFilter<BsonDocument>(GridFSWireFormat.ChunkFilesIdElement, idValue), deleteOptions, CancellationToken.None)
                            .ConfigureAwait(false);
             if (ReplaceHook is { } hook)
-                await hook(GridFSReplaceStep.AfterOldChunksDeleted, CancellationToken.None).ConfigureAwait(false);
+                await hook.Invoke(GridFSReplaceStep.AfterOldChunksDeleted, CancellationToken.None).ConfigureAwait(false);
 
             // Each chunk is moved by its own update command on the full { files_id, n }. A sharded chunks collection needs
             // the full shard key to change it, and allows only one such change per command when the chunk moves to another
@@ -236,7 +236,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             Int32 count;
             try
             {
-                count = await read(buffer.AsMemory(buffered), cancellationToken).ConfigureAwait(false);
+                count = await read.Invoke(buffer.AsMemory(buffered), cancellationToken).ConfigureAwait(false);
             }
             catch
             {
@@ -316,7 +316,7 @@ internal partial class GridFSBucket<TMetadata, TFileId>
             }
 
             if (ReplaceHook is { } hook)
-                await hook(GridFSReplaceStep.StagingInsert, cancellationToken).ConfigureAwait(false);
+                await hook.Invoke(GridFSReplaceStep.StagingInsert, cancellationToken).ConfigureAwait(false);
 
             await ChunksRaw.InsertManyAsync(session, batch, cancellationToken: cancellationToken).ConfigureAwait(false);
             insertedAny = true;

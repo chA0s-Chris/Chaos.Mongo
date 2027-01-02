@@ -15,7 +15,7 @@ internal sealed class ScriptedOutboxPublisher : IOutboxPublisher
     public Func<OutboxMessage, CancellationToken, Task> Handler { get; set; } = (_, _) => Task.CompletedTask;
 
     public Task PublishAsync(OutboxMessage message, CancellationToken cancellationToken = default)
-        => Handler(message, cancellationToken);
+        => Handler.Invoke(message, cancellationToken);
 }
 
 /// <summary>
@@ -64,7 +64,7 @@ internal class MetricsOutboxCollection : DispatchProxy
                 return Task.FromResult<IAsyncCursor<OutboxMessage>>(new ProcessingFilterCursor(Message));
             case "FindOneAndUpdateAsync":
                 ClaimAttempted.TrySetResult();
-                return Task.FromResult(Claim(Message));
+                return Task.FromResult(Claim.Invoke(Message));
             case "UpdateOneAsync" when args is [_, _, _, CancellationToken token]:
                 var call = Interlocked.Increment(ref _updateCalls);
                 UpdateStarted.TrySetResult();
@@ -73,7 +73,7 @@ internal class MetricsOutboxCollection : DispatchProxy
                     UpdatesReached.TrySetResult();
                 }
 
-                return Update(call, token);
+                return Update.Invoke(call, token);
             default:
                 throw new NotSupportedException(targetMethod.Name);
         }

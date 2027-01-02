@@ -148,7 +148,7 @@ public sealed class MongoEventStoreBuilder<TAggregate> where TAggregate : class,
             Options.PersonalDataMarks[typeof(TEvent)] = marks;
         }
 
-        configure(new EventRegistrationBuilder<TAggregate, TEvent>(marks));
+        configure.Invoke(new EventRegistrationBuilder<TAggregate, TEvent>(marks));
         return this;
     }
 

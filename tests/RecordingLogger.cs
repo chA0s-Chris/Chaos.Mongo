@@ -37,7 +37,7 @@ public sealed class RecordingLogger<TCategory> : ILogger<TCategory>
                             Exception? exception,
                             Func<TState, Exception?, String> formatter)
     {
-        var entry = new RecordedLogEntry(logLevel, formatter(state, exception), exception);
+        var entry = new RecordedLogEntry(logLevel, formatter.Invoke(state, exception), exception);
         Entries.Enqueue(entry);
         OnLog?.Invoke(entry);
     }

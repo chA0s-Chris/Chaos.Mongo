@@ -492,7 +492,7 @@ public class OutboxFailedMessagesIntegrationTests
         {
             foreach (var outbox in AllOutboxes())
             {
-                await Documents(outbox).InsertManyAsync(createDocuments());
+                await Documents(outbox).InsertManyAsync(createDocuments.Invoke());
             }
         }
 

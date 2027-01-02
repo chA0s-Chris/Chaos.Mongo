@@ -48,7 +48,7 @@ internal static class GenericAwareTypeNameFormatter
             return FormatClosedGenericName(type, baseName);
         }
 
-        return baseName(type);
+        return baseName.Invoke(type);
     }
 
     private static String FormatClosedGenericName(Type type, Func<Type, String> baseName)
@@ -72,7 +72,7 @@ internal static class GenericAwareTypeNameFormatter
 
         foreach (var level in levels)
         {
-            var levelName = isOutermostLevel ? baseName(level) : level.Name;
+            var levelName = isOutermostLevel ? baseName.Invoke(level) : level.Name;
             var levelArgumentCount = level.GetGenericArguments().Length;
 
             if (!isOutermostLevel)

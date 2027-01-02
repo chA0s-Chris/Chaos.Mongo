@@ -1034,7 +1034,7 @@ public class IntegrityAnchoringIntegrationTests
     private static async Task RunUntilAsync(AnchoringRun run, Func<AnchoringRunResult, Task<Boolean>> isDone)
     {
         var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (!await isDone(await run.RunAsync()))
+        while (!await isDone.Invoke(await run.RunAsync()))
         {
             if (DateTime.UtcNow > deadline)
             {
@@ -1048,7 +1048,7 @@ public class IntegrityAnchoringIntegrationTests
     private static async Task WaitUntilAsync(Func<Task<Boolean>> condition, TimeSpan? timeout = null, Boolean failOnTimeout = true)
     {
         var deadline = DateTime.UtcNow + (timeout ?? TimeSpan.FromSeconds(15));
-        while (!await condition())
+        while (!await condition.Invoke())
         {
             if (DateTime.UtcNow > deadline)
             {

@@ -70,7 +70,7 @@ internal sealed class MultiEventStreamAppender : IMultiEventStreamAppender
 
         await _engine.AppendAsync(
             streams,
-            onBeforeCommit is null ? null : (session, helper, ct) => onBeforeCommit(session, MultiEventStreamAppendResult.Create(streams), helper, ct),
+            onBeforeCommit is null ? null : (session, helper, ct) => onBeforeCommit.Invoke(session, MultiEventStreamAppendResult.Create(streams), helper, ct),
             cancellationToken);
 
         return MultiEventStreamAppendResult.Create(streams);

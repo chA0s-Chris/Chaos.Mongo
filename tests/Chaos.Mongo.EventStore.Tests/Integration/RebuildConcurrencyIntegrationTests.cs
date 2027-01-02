@@ -145,11 +145,11 @@ public class RebuildConcurrencyIntegrationTests
             (await context.ReadRawCheckpointsAsync(aggregateId)).Should().BeEmpty();
 
             // Repeating the append starts from the rebuilt state.
-            (await act()).Memos.Should().Equal(DefaultMemo, "appended");
+            (await act.Invoke()).Memos.Should().Equal(DefaultMemo, "appended");
         }
         else
         {
-            (await act()).Memos.Should().Equal(DefaultMemo, "appended");
+            (await act.Invoke()).Memos.Should().Equal(DefaultMemo, "appended");
             attempts.Should().Be(2);
         }
 

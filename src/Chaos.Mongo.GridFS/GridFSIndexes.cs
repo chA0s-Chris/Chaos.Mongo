@@ -171,7 +171,7 @@ internal sealed class GridFSIndexes
                     { "getMore", cursorId },
                     { "collection", collectionName }
                 };
-                var response = await runCommand(getMore, cancellationToken).ConfigureAwait(false);
+                var response = await runCommand.Invoke(getMore, cancellationToken).ConfigureAwait(false);
                 cursor = response["cursor"].AsBsonDocument;
                 cursorId = cursor["id"].AsInt64;
                 batchName = "nextBatch";
@@ -202,7 +202,7 @@ internal sealed class GridFSIndexes
         };
         try
         {
-            await runCommand(command, cleanup.Token).ConfigureAwait(false);
+            await runCommand.Invoke(command, cleanup.Token).ConfigureAwait(false);
         }
         catch (Exception exception)
         {
@@ -270,7 +270,7 @@ internal sealed class GridFSIndexes
         var filesIndexes = await ListIndexesAsync(_files, cancellationToken).ConfigureAwait(false);
         var chunksIndexes = await ListChunksIndexesAsync(cancellationToken).ConfigureAwait(false);
         if (CheckHook is { } hook)
-            await hook(cancellationToken).ConfigureAwait(false);
+            await hook.Invoke(cancellationToken).ConfigureAwait(false);
 
         var hasFilesIndex = filesIndexes.Exists(index => MatchesKeys(index, FilesIndexKeys));
         if (createMissing && !hasFilesIndex)

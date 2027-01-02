@@ -58,7 +58,7 @@ public class MultiEventStreamAppendIntegrationTests
 
         var exception = (await act.Should().ThrowAsync<MongoConcurrencyException>()).Which;
         AssertNamesStream<LedgerAggregate>(exception, ledgerId);
-        attempts().Should().Be(1);
+        attempts.Invoke().Should().Be(1);
         entry.Version.Should().Be(0);
         change.Version.Should().Be(2);
         (await CountAccountEventsAsync(accountId)).Should().Be(1);
@@ -245,7 +245,7 @@ public class MultiEventStreamAppendIntegrationTests
 
         var exception = (await act.Should().ThrowAsync<MongoConcurrencyException>().WithMessage("*after 1 retries*")).Which;
         AssertNamesStream<LedgerAggregate>(exception, ledgerId);
-        attempts().Should().Be(2);
+        attempts.Invoke().Should().Be(2);
         entry.Version.Should().Be(0);
         change.Version.Should().Be(0);
     }

@@ -333,7 +333,7 @@ public class TamperEvidenceVectorGenerator
             }
         }, cancellationToken: CancellationToken.None);
 
-        foreach (var entry in await buildTimestamps(anchorDigest))
+        foreach (var entry in await buildTimestamps.Invoke(anchorDigest))
         {
             var tokenHash = await evidence.StoreAsync(entry.Token, CancellationToken.None);
             var certificateChainHashes = new List<Byte[]>();
@@ -541,7 +541,7 @@ public class TamperEvidenceVectorGenerator
             // Every scenario gets its own small, dedicated leaf stream (never verified as an actual stream): the
             // point of these anchors is their stored timestamp entries, not their leaves.
             var leafAggregateId = new Guid(SHA256.HashData([.. "TrustVector"u8, (Byte)(++nextLeafAggregateId)]).AsSpan(0, 16));
-            await InsertSyntheticAnchorAsync(context, evidence, leafAggregateId, async digest => [await buildTimestamp(digest)]);
+            await InsertSyntheticAnchorAsync(context, evidence, leafAggregateId, async digest => [await buildTimestamp.Invoke(digest)]);
         }
 
         async Task AddTrustPathScenarioAsync(Func<TrustPathVectorFixtures.Scenario> build)
@@ -550,7 +550,7 @@ public class TamperEvidenceVectorGenerator
             // twice (for example once to read its name/roots ahead of the real digest and once for the token
             // itself) would record a chain and trusted roots belonging to an unrelated set of certificates than the
             // one the token actually resolves to.
-            var scenario = build();
+            var scenario = build.Invoke();
             await AddScenarioAsync(scenario.Name,
                                    scenario.TrustedRoots,
                                    digest =>

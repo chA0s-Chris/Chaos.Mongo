@@ -396,7 +396,7 @@ internal sealed class FencingTestMigration : IMongoMigration
 
         if (_afterWrite is not null)
         {
-            await _afterWrite(session, cancellationToken);
+            await _afterWrite.Invoke(session, cancellationToken);
         }
     }
 }
@@ -471,14 +471,14 @@ internal sealed class HookedLock : ITransactionFencedLock
     {
         if (_helper.BeforeEnsureHeld is { } before)
         {
-            await before(session, cancellationToken);
+            await before.Invoke(session, cancellationToken);
         }
 
         var held = await _inner.TryEnsureHeldAsync(session, cancellationToken);
 
         if (_helper.AfterEnsureHeld is { } after)
         {
-            await after(session, held, cancellationToken);
+            await after.Invoke(session, held, cancellationToken);
         }
 
         return held;

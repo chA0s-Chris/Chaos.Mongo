@@ -839,7 +839,7 @@ public class TrustedChainValidationTests
 
         if (weakIntermediate)
         {
-            AssertRejectedByLinkPolicy(() => act(), signer, intermediate, root, "a token received at anchoring is held to the same link policy as a stored one");
+            AssertRejectedByLinkPolicy(() => act.Invoke(), signer, intermediate, root, "a token received at anchoring is held to the same link policy as a stored one");
         }
         else
         {

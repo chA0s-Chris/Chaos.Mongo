@@ -163,7 +163,7 @@ internal sealed class AnchorEvidenceStore
     {
         try
         {
-            return decode();
+            return decode.Invoke();
         }
         catch (Exception ex) when (ex is KeyNotFoundException or InvalidCastException or InvalidOperationException or FormatException or OverflowException or
                                          NotSupportedException or DecoderFallbackException)

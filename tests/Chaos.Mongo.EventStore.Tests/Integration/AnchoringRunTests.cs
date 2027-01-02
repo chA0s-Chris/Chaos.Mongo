@@ -810,7 +810,7 @@ public class AnchoringRunTests
     private static async Task RunUntilAsync(AnchoringRun run, Func<AnchoringRunResult, Task<Boolean>> isDone)
     {
         var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (!await isDone(await run.RunAsync()))
+        while (!await isDone.Invoke(await run.RunAsync()))
         {
             if (DateTime.UtcNow > deadline)
             {
@@ -900,6 +900,6 @@ public class AnchoringRunTests
             => _inner.GetRevocationListsAsync(certificateChain, issuedNotBeforeUtc, cancellationToken);
 
         public async Task<TimestampToken> TimestampAsync(ReadOnlyMemory<Byte> digest, HashAlgorithmName algorithm, CancellationToken cancellationToken)
-            => _change(await _inner.TimestampAsync(digest, algorithm, cancellationToken));
+            => _change.Invoke(await _inner.TimestampAsync(digest, algorithm, cancellationToken));
     }
 }

@@ -157,7 +157,7 @@ internal sealed record RevokedCertificate(
     private static T ReadSingle<T>(ReadOnlyMemory<Byte> value, Func<AsnReader, T> read)
     {
         var reader = new AsnReader(value, AsnEncodingRules.DER);
-        var result = read(reader);
+        var result = read.Invoke(reader);
         reader.ThrowIfNotEmpty();
         return result;
     }

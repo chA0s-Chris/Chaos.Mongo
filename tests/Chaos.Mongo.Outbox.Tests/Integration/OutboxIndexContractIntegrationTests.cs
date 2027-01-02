@@ -279,7 +279,7 @@ public class OutboxIndexContractIntegrationTests
         {
             while (!cts.Token.IsCancellationRequested)
             {
-                if (condition())
+                if (condition.Invoke())
                 {
                     return;
                 }

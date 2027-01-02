@@ -690,7 +690,7 @@ public class ChangeStreamAnchorCandidateSourceTests
         while (true)
         {
             var batch = await source.ReadBatchAsync(maxCandidates, CancellationToken.None);
-            if (isComplete(batch))
+            if (isComplete.Invoke(batch))
             {
                 return batch;
             }

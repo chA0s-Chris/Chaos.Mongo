@@ -124,7 +124,7 @@ internal static class MongoEventStoreSerializationSetup
         var classMap = new BsonClassMap(classType, baseClassMap);
         classMap.AutoMap();
         classMap.SetIgnoreExtraElements(true);
-        configure(classMap);
+        configure.Invoke(classMap);
         builtClassMaps.Add(classMap);
     }
 

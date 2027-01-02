@@ -272,7 +272,7 @@ internal sealed class CompletenessChecker<TAggregate> where TAggregate : class, 
     {
         try
         {
-            return read();
+            return read.Invoke();
         }
         catch (Exception ex) when (IsReadError(ex))
         {

@@ -207,7 +207,7 @@ public sealed class IntegrityAnchoringBuilder
     /// Creates the configured authorities.
     /// </summary>
     internal IReadOnlyList<ITimestampAuthority> CreateAuthorities(IServiceProvider serviceProvider)
-        => _authorities.Select(factory => factory(serviceProvider)).ToList();
+        => _authorities.Select(factory => factory.Invoke(serviceProvider)).ToList();
 
     /// <summary>
     /// Throws when the configuration cannot anchor.

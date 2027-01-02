@@ -84,7 +84,7 @@ public class OutboxFailedMessagesTests
     {
         var services = new ServiceCollection();
         services.AddLogging();
-        configure(services.AddMongo(MongoUrl.Create("mongodb://localhost"), "unused"));
+        configure.Invoke(services.AddMongo(MongoUrl.Create("mongodb://localhost"), "unused"));
         return services.BuildServiceProvider(new ServiceProviderOptions
         {
             ValidateScopes = true

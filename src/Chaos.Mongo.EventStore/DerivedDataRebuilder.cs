@@ -162,7 +162,7 @@ internal sealed class DerivedDataRebuilder<TAggregate> : IDerivedDataRebuilder<T
 
         if (EventsReplayed is not null)
         {
-            await EventsReplayed(cancellationToken);
+            await EventsReplayed.Invoke(cancellationToken);
         }
 
         await WriteReadModelAsync(session, aggregateId, aggregate, cancellationToken);

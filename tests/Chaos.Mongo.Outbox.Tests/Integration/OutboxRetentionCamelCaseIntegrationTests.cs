@@ -172,7 +172,7 @@ public class OutboxRetentionCamelCaseIntegrationTests
         {
             while (!cts.Token.IsCancellationRequested)
             {
-                if (await condition())
+                if (await condition.Invoke())
                 {
                     return;
                 }

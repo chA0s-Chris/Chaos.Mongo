@@ -367,7 +367,7 @@ public class CrlDistributionPointsTests
         using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0)))
         using (writer.PushSequence(new Asn1Tag(TagClass.ContextSpecific, 0)))
         {
-            writeGeneralNames(writer);
+            writeGeneralNames.Invoke(writer);
         }
     }
 

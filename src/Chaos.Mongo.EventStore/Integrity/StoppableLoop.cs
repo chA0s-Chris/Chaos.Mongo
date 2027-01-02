@@ -120,7 +120,7 @@ internal sealed class StoppableLoop
     {
         try
         {
-            await run(cancellationToken);
+            await run.Invoke(cancellationToken);
             completion.SetResult();
         }
         catch (Exception ex)

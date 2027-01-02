@@ -155,7 +155,7 @@ internal sealed class MongoAggregateRepository<TAggregate> : IAggregateRepositor
         }
 
         // Load the state-changing events from the checkpoint (or the beginning) up to the target
-        var targetFilter = await createTargetFilterAsync(fromVersion, cancellationToken);
+        var targetFilter = await createTargetFilterAsync.Invoke(fromVersion, cancellationToken);
         var events = await EventsCollection
                            .Find(Builders<Event<TAggregate>>.Filter.Eq(e => e.AggregateId, aggregateId) &
                                  Builders<Event<TAggregate>>.Filter.Gte(e => e.Version, fromVersion) &

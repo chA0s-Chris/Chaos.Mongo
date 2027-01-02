@@ -343,7 +343,7 @@ public class DerivedDataRebuilderIntegrationTests
         var aggregate = await context.Rebuilder.RebuildAsync(aggregateId);
 
         Proven(aggregate).Total.Should().Be(60);
-        (await append()).Total.Should().Be(100);
+        (await append.Invoke()).Total.Should().Be(100);
     }
 
     [Test]

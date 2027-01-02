@@ -124,7 +124,7 @@ public partial class MongoQueueSubscriptionTests
         services.AddMongo(MongoUrl.Create("mongodb://localhost:27017"), "unused")
                 .WithQueue<TestPayload>(queue =>
                 {
-                    registerHandler(queue);
+                    registerHandler.Invoke(queue);
                     _ = maxRetries switch
                     {
                         null => queue,

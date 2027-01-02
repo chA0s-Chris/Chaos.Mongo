@@ -725,6 +725,6 @@ public class MongoHostedServiceTests
 
         public RecordingMigrationRunner(Func<CancellationToken, Task<MongoMigrationResult>> runMigrationsAsync) => _runMigrationsAsync = runMigrationsAsync;
 
-        public Task<MongoMigrationResult> RunMigrationsAsync(CancellationToken cancellationToken = default) => _runMigrationsAsync(cancellationToken);
+        public Task<MongoMigrationResult> RunMigrationsAsync(CancellationToken cancellationToken = default) => _runMigrationsAsync.Invoke(cancellationToken);
     }
 }

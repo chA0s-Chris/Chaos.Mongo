@@ -882,7 +882,7 @@ public class IntegritySealingIntegrationTests
         while (DateTime.UtcNow < deadline)
         {
             beforeEachCheck?.Invoke();
-            if (await condition())
+            if (await condition.Invoke())
             {
                 return;
             }

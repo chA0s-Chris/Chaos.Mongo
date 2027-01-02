@@ -8,11 +8,11 @@ This repository prefers to invoke delegates explicitly, `configure.Invoke(builde
 
 ## Acceptance Criteria
 
-- [ ] `CODESTYLE.md` states in its section `Repository-Specific Rules` that delegates (`Func<…>`, `Action<…>`, custom delegate types and events) are invoked with `.Invoke(...)`, that null-conditional calls use `?.Invoke(...)`, and that methods and local functions are still called directly. It shows one example of the explicit form and the direct form it replaces.
-- [ ] No direct delegate invocation remains in `src/`, `tests/` or `benchmarks/`. The implementer verifies this with a semantic check based on Roslyn symbols that covers every project of `Chaos.Mongo.slnx` for all its target frameworks.
-- [ ] The implementer compares the compiled method bodies of the four libraries under `src/`, built in Release for both target frameworks, before and after the change, and they are identical.
-- [ ] Apart from `.Invoke` at the converted calls and whitespace and line breaks that the code cleanup changes because of it, no C# code changes.
-- [ ] The Release build of the solution has no warnings, and the complete test suite passes.
+- [x] `CODESTYLE.md` states in its section `Repository-Specific Rules` that delegates (`Func<…>`, `Action<…>`, custom delegate types and events) are invoked with `.Invoke(...)`, that null-conditional calls use `?.Invoke(...)`, and that methods and local functions are still called directly. It shows one example of the explicit form and the direct form it replaces.
+- [x] No direct delegate invocation remains in `src/`, `tests/` or `benchmarks/`. The implementer verifies this with a semantic check based on Roslyn symbols that covers every project of `Chaos.Mongo.slnx` for all its target frameworks.
+- [x] The implementer compares the compiled method bodies of the four libraries under `src/`, built in Release for both target frameworks, before and after the change, and they are identical.
+- [x] Apart from `.Invoke` at the converted calls and whitespace and line breaks that the code cleanup changes because of it, no C# code changes.
+- [x] The Release build of the solution has no warnings, and the complete test suite passes.
 
 ## Technical Details
 

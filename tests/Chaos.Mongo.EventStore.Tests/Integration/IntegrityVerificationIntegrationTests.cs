@@ -96,41 +96,41 @@ public class IntegrityVerificationIntegrationTests
         switch (change)
         {
             case "delete":
-                await anchors.DeleteOneAsync(bySequence(1));
+                await anchors.DeleteOneAsync(bySequence.Invoke(1));
                 break;
             case "root":
-                await anchors.UpdateOneAsync(bySequence(2), Builders<BsonDocument>.Update.Set("MerkleRoot", new BsonBinaryData(new Byte[32])));
+                await anchors.UpdateOneAsync(bySequence.Invoke(2), Builders<BsonDocument>.Update.Set("MerkleRoot", new BsonBinaryData(new Byte[32])));
                 break;
             case "previous":
-                await anchors.UpdateOneAsync(bySequence(2), Builders<BsonDocument>.Update.Set("PreviousDigest", new BsonBinaryData(new Byte[32])));
+                await anchors.UpdateOneAsync(bySequence.Invoke(2), Builders<BsonDocument>.Update.Set("PreviousDigest", new BsonBinaryData(new Byte[32])));
                 break;
             case "unset":
-                await anchors.UpdateOneAsync(bySequence(1), Builders<BsonDocument>.Update.Unset("MerkleRoot"));
+                await anchors.UpdateOneAsync(bySequence.Invoke(1), Builders<BsonDocument>.Update.Unset("MerkleRoot"));
                 break;
             case "status":
                 // Hides the anchor's leaves from stream verification, which only uses completed anchors.
-                await anchors.UpdateOneAsync(bySequence(1), Builders<BsonDocument>.Update.Set(AnchorStore.StatusField, nameof(AnchorStatus.AwaitingTimestamp)));
+                await anchors.UpdateOneAsync(bySequence.Invoke(1), Builders<BsonDocument>.Update.Set(AnchorStore.StatusField, nameof(AnchorStatus.AwaitingTimestamp)));
                 break;
             case "sequenceNull":
-                await anchors.UpdateOneAsync(bySequence(2), Builders<BsonDocument>.Update.Set(AnchorStore.SequenceField, BsonNull.Value));
+                await anchors.UpdateOneAsync(bySequence.Invoke(2), Builders<BsonDocument>.Update.Set(AnchorStore.SequenceField, BsonNull.Value));
                 break;
             case "timestamp":
-                await anchors.UpdateOneAsync(bySequence(2), Builders<BsonDocument>.Update.Set("Timestamps.0.TimestampUtc", "yesterday"));
+                await anchors.UpdateOneAsync(bySequence.Invoke(2), Builders<BsonDocument>.Update.Set("Timestamps.0.TimestampUtc", "yesterday"));
                 break;
             case "statusNumber":
-                await anchors.UpdateOneAsync(bySequence(2), Builders<BsonDocument>.Update.Set(AnchorStore.StatusField, "2"));
+                await anchors.UpdateOneAsync(bySequence.Invoke(2), Builders<BsonDocument>.Update.Set(AnchorStore.StatusField, "2"));
                 break;
             case "leafCountInt64":
-                await anchors.UpdateOneAsync(bySequence(2), Builders<BsonDocument>.Update.Set("LeafCount", (Int64)1));
+                await anchors.UpdateOneAsync(bySequence.Invoke(2), Builders<BsonDocument>.Update.Set("LeafCount", (Int64)1));
                 break;
             case "anchorId":
-                var anchor = await anchors.Find(bySequence(2)).SingleAsync();
-                await anchors.DeleteOneAsync(bySequence(2));
+                var anchor = await anchors.Find(bySequence.Invoke(2)).SingleAsync();
+                await anchors.DeleteOneAsync(bySequence.Invoke(2));
                 anchor["_id"] = new BsonBinaryData(anchor["_id"].AsGuid.ToByteArray(), BsonBinarySubType.Binary);
                 await anchors.InsertOneAsync(anchor);
                 break;
             default:
-                await anchors.UpdateOneAsync(bySequence(2), Builders<BsonDocument>.Update.Set("FormatVersion", 2));
+                await anchors.UpdateOneAsync(bySequence.Invoke(2), Builders<BsonDocument>.Update.Set("FormatVersion", 2));
                 break;
         }
 

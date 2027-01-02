@@ -107,7 +107,7 @@ public static class MongoBuilderExtensions
         }
 
         var outboxBuilder = new OutboxBuilder();
-        configure(outboxBuilder);
+        configure.Invoke(outboxBuilder);
         outboxBuilder.Validate();
         var options = outboxBuilder.Build(identity);
         var conflict = registrations.FirstOrDefault(r => String.Equals(r.Options.CollectionName, options.CollectionName, StringComparison.Ordinal));

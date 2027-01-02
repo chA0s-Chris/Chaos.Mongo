@@ -22,6 +22,6 @@ internal sealed class GridFSBucketConfigurator : IMongoConfigurator
     public Task ConfigureAsync(IMongoHelper helper, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(helper);
-        return _ensureIndexesAsync(cancellationToken);
+        return _ensureIndexesAsync.Invoke(cancellationToken);
     }
 }

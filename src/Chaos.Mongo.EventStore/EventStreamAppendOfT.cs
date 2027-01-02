@@ -79,7 +79,7 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
 
         if (AfterStreamHeadRead is not null)
         {
-            await AfterStreamHeadRead(cancellationToken);
+            await AfterStreamHeadRead.Invoke(cancellationToken);
         }
 
         // A store-assigned append always gets a fresh position, so a retry can never be detected by position
@@ -97,7 +97,7 @@ internal sealed class EventStreamAppend<TAggregate> : EventStreamAppend
         var aggregate = await LoadAggregateAsync(cancellationToken);
         if (AfterReadModelRead is not null)
         {
-            await AfterReadModelRead(cancellationToken);
+            await AfterReadModelRead.Invoke(cancellationToken);
         }
 
         if (aggregate.Revision != _head.Revision)

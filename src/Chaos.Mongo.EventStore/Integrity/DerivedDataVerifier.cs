@@ -70,7 +70,7 @@ internal sealed class DerivedDataVerifier<TAggregate> where TAggregate : class, 
         var stream = await _streams.VerifyStreamAsync(aggregateId, session, cancellationToken);
         if (StreamVerified is { } streamVerified)
         {
-            await streamVerified();
+            await streamVerified.Invoke();
         }
 
         if (!stream.IsIntact)
