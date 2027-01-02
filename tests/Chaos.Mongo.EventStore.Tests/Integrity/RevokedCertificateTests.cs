@@ -182,7 +182,7 @@ public class RevokedCertificateTests
                         {
                             using (writer.PushSequence())
                             {
-                                entry(writer);
+                                entry.Invoke(writer);
                             }
                         }
                     }

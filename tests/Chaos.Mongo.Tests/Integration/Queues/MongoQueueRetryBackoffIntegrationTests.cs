@@ -542,7 +542,7 @@ public class MongoQueueRetryBackoffIntegrationTests
         public DelegatingPayloadHandler(Func<BackoffPayload, Int64, CancellationToken, Task> handle) => _handle = handle;
 
         public Task HandlePayloadAsync(BackoffPayload payload, MongoQueueItemContext context, CancellationToken cancellationToken = default)
-            => payload.Value.StartsWith("other", StringComparison.Ordinal) ? Task.CompletedTask : _handle(payload, context.AttemptNumber, cancellationToken);
+            => payload.Value.StartsWith("other", StringComparison.Ordinal) ? Task.CompletedTask : _handle.Invoke(payload, context.AttemptNumber, cancellationToken);
     }
 
     private sealed class QueueContext : IAsyncDisposable
@@ -630,7 +630,7 @@ public class MongoQueueRetryBackoffIntegrationTests
                                                                             Builders<BsonDocument>.Filter.Eq("ns", $"{_database.DatabaseNamespace.DatabaseName}.{CollectionName}"))
                                                                         .Sort(new BsonDocument("$natural", 1))
                                                                         .ToListAsync(cancellationToken);
-                return predicate(operations) ? operations : null;
+                return predicate.Invoke(operations) ? operations : null;
             });
 
         public Task<BsonDocument> WaitForTestedItemAsync(Func<BsonDocument, Boolean> predicate) => WaitForItemAsync(TestedValue, predicate);
@@ -642,7 +642,7 @@ public class MongoQueueRetryBackoffIntegrationTests
             using var timeout = new CancellationTokenSource(Timeout);
             while (true)
             {
-                if (await readAsync(timeout.Token) is { } result)
+                if (await readAsync.Invoke(timeout.Token) is { } result)
                 {
                     return result;
                 }
@@ -655,7 +655,7 @@ public class MongoQueueRetryBackoffIntegrationTests
             => PollAsync(async cancellationToken =>
             {
                 var document = await Documents.Find(CreateValueFilter(value)).SingleOrDefaultAsync(cancellationToken);
-                return document is not null && predicate(document) ? document : null;
+                return document is not null && predicate.Invoke(document) ? document : null;
             });
 
         public ValueTask DisposeAsync() => _serviceProvider.DisposeAsync();

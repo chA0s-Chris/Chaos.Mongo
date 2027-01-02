@@ -801,7 +801,7 @@ public partial class MongoQueueSubscriptionTests
 
         public TokenAwarePayloadHandler(Func<CancellationToken, Task> handle) => _handle = handle;
 
-        public Task HandlePayloadAsync(TestPayload payload, CancellationToken cancellationToken = default) => _handle(cancellationToken);
+        public Task HandlePayloadAsync(TestPayload payload, CancellationToken cancellationToken = default) => _handle.Invoke(cancellationToken);
     }
 
     /// <summary>
@@ -816,7 +816,7 @@ public partial class MongoQueueSubscriptionTests
         public async Task<IMongoQueueSubscription<TPayload>> CreateAndRunAsync<TPayload>(MongoQueueDefinition queueDefinition,
                                                                                          CancellationToken cancellationToken = default)
             where TPayload : class
-            => (IMongoQueueSubscription<TPayload>)(Object)await _create(cancellationToken);
+            => (IMongoQueueSubscription<TPayload>)(Object)await _create.Invoke(cancellationToken);
     }
 
     /// <summary>

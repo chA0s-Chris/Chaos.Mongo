@@ -26,7 +26,7 @@ internal sealed class CapturingLogger<TCategory> : ILogger<TCategory>
                             Exception? exception,
                             Func<TState, Exception?, String> formatter)
     {
-        var message = formatter(state, exception);
+        var message = formatter.Invoke(state, exception);
         Entries.Enqueue((logLevel, message));
         OnLog?.Invoke(logLevel, message);
     }

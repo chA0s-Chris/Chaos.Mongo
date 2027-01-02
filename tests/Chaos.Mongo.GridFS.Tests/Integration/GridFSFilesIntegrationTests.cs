@@ -160,8 +160,8 @@ public class GridFSFilesIntegrationTests
         file.Id.Should().Be(id);
         chunk.FilesId.Should().Be(id);
         chunk.Data.Should().Equal(1, 2, 3);
-        rawFile["_id"].Should().Be(expectedStoredId(id));
-        rawChunk["files_id"].Should().Be(expectedStoredId(id));
+        rawFile["_id"].Should().Be(expectedStoredId.Invoke(id));
+        rawChunk["files_id"].Should().Be(expectedStoredId.Invoke(id));
         rawChunk["data"].AsBsonBinaryData.SubType.Should().Be(BsonBinarySubType.Binary);
     }
 

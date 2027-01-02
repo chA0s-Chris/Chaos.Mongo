@@ -178,7 +178,7 @@ internal sealed class DerivedDataReplay<TAggregate> where TAggregate : class, IA
                 {
                     await GetCheckpointCollection().UpdateOneAsync(session,
                                                                    new BsonDocument("_id", checkpoints[nextCheckpoint].Id),
-                                                                   createCheckpointUpdate(@event),
+                                                                   createCheckpointUpdate.Invoke(@event),
                                                                    cancellationToken: cancellationToken);
                 }
             }

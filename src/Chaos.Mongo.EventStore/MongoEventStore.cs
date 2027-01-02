@@ -73,7 +73,7 @@ internal sealed class MongoEventStore<TAggregate> : IEventStore<TAggregate>
 
         await _engine.AppendAsync(
             [stream],
-            onBeforeCommit is null ? null : (session, helper, ct) => onBeforeCommit(session, stream.Aggregate, helper, ct),
+            onBeforeCommit is null ? null : (session, helper, ct) => onBeforeCommit.Invoke(session, stream.Aggregate, helper, ct),
             cancellationToken);
 
         return stream.Aggregate;

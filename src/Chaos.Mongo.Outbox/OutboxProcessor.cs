@@ -63,7 +63,7 @@ internal sealed class OutboxProcessor : IOutboxProcessor
     {
         try
         {
-            action();
+            action.Invoke();
             return null;
         }
         catch (Exception ex)

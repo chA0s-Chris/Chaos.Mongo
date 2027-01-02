@@ -74,7 +74,7 @@ public class BulkWriteOptimizationIntegrationTests
             return;
         }
 
-        await firstAppend();
+        await firstAppend.Invoke();
 
         var act = () => _eventStore.AppendEventsAsync(
         [
@@ -139,7 +139,7 @@ public class BulkWriteOptimizationIntegrationTests
             return;
         }
 
-        var aggregate = await append();
+        var aggregate = await append.Invoke();
 
         aggregate.Version.Should().Be(3);
         aggregate.Status.Should().Be("Completed");
@@ -196,7 +196,7 @@ public class BulkWriteOptimizationIntegrationTests
             return;
         }
 
-        await firstAppend();
+        await firstAppend.Invoke();
 
         var eventsCollection = _mongoHelper.Database.GetCollection<Event<OrderAggregate>>("Orders_Events");
         await eventsCollection.InsertOneAsync(new OrderCompletedEvent

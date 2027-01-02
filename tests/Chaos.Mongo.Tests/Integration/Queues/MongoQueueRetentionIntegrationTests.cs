@@ -580,7 +580,7 @@ public class MongoQueueRetentionIntegrationTests
     }
 
     private static async Task WaitUntilAsync(Func<CancellationToken, Task<Boolean>> predicate, TimeSpan timeout)
-        => _ = await WaitUntilAsync(async cancellationToken => await predicate(cancellationToken) ? true : (Boolean?)null, timeout);
+        => _ = await WaitUntilAsync(async cancellationToken => await predicate.Invoke(cancellationToken) ? true : (Boolean?)null, timeout);
 
     private static async Task<T?> WaitUntilAsync<T>(Func<CancellationToken, Task<T?>> action, TimeSpan timeout)
     {
@@ -589,7 +589,7 @@ public class MongoQueueRetentionIntegrationTests
         {
             while (!cts.Token.IsCancellationRequested)
             {
-                var result = await action(cts.Token);
+                var result = await action.Invoke(cts.Token);
                 if (result is not null)
                 {
                     return result;
@@ -619,7 +619,7 @@ public class MongoQueueRetentionIntegrationTests
                 .WithQueue<RetentionPayload>(queue =>
                 {
                     queue.WithCollectionName(collectionName);
-                    configureQueue(queue);
+                    configureQueue.Invoke(queue);
                 });
 
         return services.BuildServiceProvider();

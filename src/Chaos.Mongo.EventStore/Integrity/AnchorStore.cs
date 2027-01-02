@@ -855,7 +855,7 @@ internal sealed class AnchorStore
     {
         try
         {
-            value = read(document);
+            value = read.Invoke(document);
             return true;
         }
         catch (Exception ex) when (ex is KeyNotFoundException or InvalidCastException or InvalidOperationException or FormatException or ArgumentException or
@@ -943,7 +943,7 @@ internal sealed class AnchorStore
         {
             foreach (var document in cursor.Current)
             {
-                yield return read(document);
+                yield return read.Invoke(document);
             }
         }
     }

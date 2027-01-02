@@ -543,7 +543,7 @@ internal sealed class GridFSDestinationWithCanWriteCallback : MemoryStream
     {
         get
         {
-            _onCanWrite();
+            _onCanWrite.Invoke();
             return base.CanWrite;
         }
     }
@@ -558,6 +558,6 @@ internal sealed class GridFSChangingDestination : MemoryStream
     public override async ValueTask WriteAsync(ReadOnlyMemory<Byte> buffer, CancellationToken cancellationToken = default)
     {
         await base.WriteAsync(buffer, cancellationToken);
-        await _afterWrite();
+        await _afterWrite.Invoke();
     }
 }

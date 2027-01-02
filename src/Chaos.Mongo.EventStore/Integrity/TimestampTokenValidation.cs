@@ -1118,7 +1118,7 @@ internal static class TimestampTokenValidation
                 certificates.Add(X509CertificateLoader.LoadCertificate(certificate));
             }
 
-            return compute(certificates);
+            return compute.Invoke(certificates);
         }
         catch (CryptographicException ex)
         {

@@ -64,7 +64,7 @@ public class MongoEventStoreBulkWriteTests
                               It.IsAny<TransactionOptions>(),
                               It.IsAny<CancellationToken>()))
                    .Returns<Func<IClientSessionHandle, CancellationToken, Task<Object?>>, TransactionOptions?, CancellationToken>((callback, _, ct) =>
-                           callback(sessionMock.Object, ct));
+                           callback.Invoke(sessionMock.Object, ct));
         sessionMock.Setup(s => s.Dispose());
 
         var clientMock = new Mock<IMongoClient>(MockBehavior.Strict);
@@ -209,7 +209,7 @@ public class MongoEventStoreBulkWriteTests
                               It.IsAny<TransactionOptions>(),
                               It.IsAny<CancellationToken>()))
                    .Returns<Func<IClientSessionHandle, CancellationToken, Task<Object?>>, TransactionOptions?, CancellationToken>((callback, _, ct) =>
-                           callback(sessionMock.Object, ct));
+                           callback.Invoke(sessionMock.Object, ct));
         sessionMock.Setup(s => s.Dispose());
 
         var clientMock = new Mock<IMongoClient>(MockBehavior.Strict);
@@ -316,7 +316,7 @@ public class MongoEventStoreBulkWriteTests
                               It.IsAny<TransactionOptions>(),
                               It.IsAny<CancellationToken>()))
                    .Returns<Func<IClientSessionHandle, CancellationToken, Task<Object?>>, TransactionOptions?, CancellationToken>((callback, _, ct) =>
-                           callback(sessionMock.Object, ct));
+                           callback.Invoke(sessionMock.Object, ct));
         sessionMock.Setup(s => s.Dispose());
 
         var clientMock = new Mock<IMongoClient>(MockBehavior.Strict);
@@ -416,7 +416,7 @@ public class MongoEventStoreBulkWriteTests
                               It.IsAny<TransactionOptions>(),
                               It.IsAny<CancellationToken>()))
                    .Returns<Func<IClientSessionHandle, CancellationToken, Task<Object?>>, TransactionOptions?, CancellationToken>((callback, _, ct) =>
-                           callback(sessionMock.Object, ct));
+                           callback.Invoke(sessionMock.Object, ct));
         sessionMock.Setup(s => s.Dispose());
 
         var clientMock = new Mock<IMongoClient>(MockBehavior.Strict);
@@ -502,7 +502,7 @@ public class MongoEventStoreBulkWriteTests
                               It.IsAny<TransactionOptions>(),
                               It.IsAny<CancellationToken>()))
                    .Returns<Func<IClientSessionHandle, CancellationToken, Task<Object?>>, TransactionOptions?, CancellationToken>((callback, _, ct) =>
-                           callback(sessionMock.Object, ct));
+                           callback.Invoke(sessionMock.Object, ct));
         sessionMock.Setup(s => s.Dispose());
 
         var clientMock = new Mock<IMongoClient>(MockBehavior.Strict);

@@ -316,7 +316,7 @@ internal sealed class GridFSBucketDownloadStream<TMetadata, TFileId> : GridFSDow
                 return null;
 
             if (_cursorHasFetched && _bucket.BetweenDownloadBatchesHook is { } hook)
-                await hook(cancellationToken).ConfigureAwait(false);
+                await hook.Invoke(cancellationToken).ConfigureAwait(false);
 
             _batch?.Dispose();
             _batch = null;

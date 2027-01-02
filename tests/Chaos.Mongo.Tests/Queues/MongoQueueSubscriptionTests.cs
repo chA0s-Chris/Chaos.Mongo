@@ -1266,7 +1266,7 @@ public partial class MongoQueueSubscriptionTests
             while (true)
             {
                 var delay = await NextDelayAsync();
-                if (predicate(delay))
+                if (predicate.Invoke(delay))
                 {
                     return delay;
                 }
@@ -1334,7 +1334,7 @@ public partial class MongoQueueSubscriptionTests
             var readResult = ReadResult;
             return readResult is null
                 ? new IdleChangeStreamCursor<TResult>(() => Interlocked.Increment(ref _disposedCursorCount))
-                : new ScriptedChangeStreamCursor<TResult>(read => readResult(attempt, read));
+                : new ScriptedChangeStreamCursor<TResult>(read => readResult.Invoke(attempt, read));
         }
     }
 
@@ -1345,7 +1345,7 @@ public partial class MongoQueueSubscriptionTests
         public ScriptedChangeStreamCursor(Func<Int32, Boolean> read) => _read = read;
         public IEnumerable<TDocument> Current => [];
         public Boolean MoveNext(CancellationToken cancellationToken = default) => throw new NotSupportedException();
-        public Task<Boolean> MoveNextAsync(CancellationToken cancellationToken = default) => Task.FromResult(_read(++_readCount));
+        public Task<Boolean> MoveNextAsync(CancellationToken cancellationToken = default) => Task.FromResult(_read.Invoke(++_readCount));
         public BsonDocument GetResumeToken() => throw new NotSupportedException();
         public void Dispose() { }
     }
@@ -1400,7 +1400,7 @@ public partial class MongoQueueSubscriptionTests
                                 Exception? exception,
                                 Func<TState, Exception?, String> formatter)
         {
-            var message = formatter(state, exception);
+            var message = formatter.Invoke(state, exception);
             lock (_gate)
             {
                 _entries.Add((logLevel, message, exception));
@@ -2241,7 +2241,7 @@ public partial class MongoQueueSubscriptionTests
 
         public StubPayloadHandler(Func<Task> handle) => _handle = handle;
 
-        public Task HandlePayloadAsync(TestPayload payload, CancellationToken cancellationToken = default) => _handle();
+        public Task HandlePayloadAsync(TestPayload payload, CancellationToken cancellationToken = default) => _handle.Invoke();
     }
 
     /// <summary>

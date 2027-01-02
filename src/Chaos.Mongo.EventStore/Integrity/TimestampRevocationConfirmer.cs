@@ -99,7 +99,7 @@ internal sealed class TimestampRevocationConfirmer
         foreach (var chain in due.GroupBy(timestamp => (timestamp.Authority, ChainKey: GetChainKey(timestamp.CertificateChainHashes))))
         {
             var timestamps = chain.OrderBy(timestamp => timestamp.TimestampUtc).ToList();
-            if (!await ensureLock(cancellationToken))
+            if (!await ensureLock.Invoke(cancellationToken))
             {
                 return;
             }
@@ -143,7 +143,7 @@ internal sealed class TimestampRevocationConfirmer
                                                                  cancellationToken);
 
             // The authority may answer after the lease ran out; another instance may then hold the lock.
-            if (!await ensureLock(cancellationToken))
+            if (!await ensureLock.Invoke(cancellationToken))
             {
                 return false;
             }
@@ -165,7 +165,7 @@ internal sealed class TimestampRevocationConfirmer
             _logger.LogWarning(ex, "Confirming the revocation status of {TimestampCount} timestamps of authority {AuthorityName} failed; " +
                                    "it is retried from {RetryUtc:O}",
                                timestamps.Count, authority.Name, now + MaximumRetryDelay);
-            if (!await ensureLock(cancellationToken))
+            if (!await ensureLock.Invoke(cancellationToken))
             {
                 return false;
             }

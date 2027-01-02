@@ -100,6 +100,11 @@ Rules that apply to this whole repository go into a section `Repository-Specific
 ### Repository-Specific Rules
 
 - Warnings are errors in Release builds and in CI, so code changes must not generate warnings.
+- Invoke delegates (`Func<…>`, `Action<…>`, custom delegate types and events) explicitly with `.Invoke(...)`, and with `?.Invoke(...)` when the delegate can be null. The call site then shows that a delegate runs. Methods and local functions are still called directly:
+  ```csharp
+  configure.Invoke(builder);   // not: configure(builder);
+  Changed?.Invoke(this, args);
+  ```
 - Expose types and members publicly when consumers need them for configuration, extension, or testing. Keep implementation details non-public, and treat every new public API as a compatibility commitment.
 
 #### Naming of Public Types

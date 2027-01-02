@@ -67,7 +67,7 @@ internal sealed class Rfc3161TimestampAuthority : ITimestampAuthority
 
         _options = options;
         _timeProvider = serviceProvider.GetService(typeof(TimeProvider)) as TimeProvider ?? TimeProvider.System;
-        _httpClient = options.HttpClientFactory(serviceProvider) ??
+        _httpClient = options.HttpClientFactory.Invoke(serviceProvider) ??
                       throw new InvalidOperationException($"The HTTP client factory of timestamp authority '{options.Name}' returned null.");
     }
 
@@ -286,7 +286,7 @@ internal sealed class Rfc3161TimestampAuthority : ITimestampAuthority
         attemptSource.CancelAfter(_options.AttemptTimeout);
         try
         {
-            return await attempt(attemptSource.Token);
+            return await attempt.Invoke(attemptSource.Token);
         }
         catch (OperationCanceledException ex) when (attemptSource.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
         {

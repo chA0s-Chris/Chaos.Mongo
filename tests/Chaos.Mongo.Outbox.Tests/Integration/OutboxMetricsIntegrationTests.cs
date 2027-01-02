@@ -131,7 +131,7 @@ public class OutboxMetricsIntegrationTests
         var watch = Stopwatch.StartNew();
         while (watch.Elapsed < TimeSpan.FromSeconds(15))
         {
-            if (await condition())
+            if (await condition.Invoke())
                 return;
             await Task.Delay(20);
         }

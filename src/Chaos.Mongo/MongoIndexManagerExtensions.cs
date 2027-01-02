@@ -309,7 +309,7 @@ public static class MongoIndexManagerExtensions
         using var cleanupCts = new CancellationTokenSource(ProbeCleanupTimeout);
         try
         {
-            await dropOneIfExists(probeName, cleanupCts.Token);
+            await dropOneIfExists.Invoke(probeName, cleanupCts.Token);
         }
         catch (Exception)
         {
@@ -452,7 +452,7 @@ public static class MongoIndexManagerExtensions
     private static async Task<List<ExistingIndex>> ListExistingIndexesAsync(Func<CancellationToken, Task<IAsyncCursor<BsonDocument>>> listIndexes,
                                                                             CancellationToken cancellationToken)
     {
-        using var cursor = await listIndexes(cancellationToken);
+        using var cursor = await listIndexes.Invoke(cancellationToken);
         var documents = await cursor.ToListAsync();
         return documents.ConvertAll(ParseExisting);
     }
@@ -694,7 +694,7 @@ public static class MongoIndexManagerExtensions
 
         try
         {
-            await createProbe(probeModel, cancellationToken);
+            await createProbe.Invoke(probeModel, cancellationToken);
             var indexes = await ListExistingIndexesAsync(listIndexes, cancellationToken);
             return indexes.FirstOrDefault(index => index.Name == probeName).Definition.Collation;
         }
@@ -776,7 +776,7 @@ public static class MongoIndexManagerExtensions
 
         if (FindIndexNameToDrop(indexes, requestedName, desired) is { } nameToDrop)
         {
-            await dropOneIfExists(nameToDrop, cancellationToken);
+            await dropOneIfExists.Invoke(nameToDrop, cancellationToken);
         }
 
         return await RetryOrRecoverAsync(createOne, listIndexes, requestedName, desired, exception, cancellationToken);
@@ -820,8 +820,8 @@ public static class MongoIndexManagerExtensions
 
         try
         {
-            await dropOneIfExists(createdName, cancellationToken);
-            return await createOne();
+            await dropOneIfExists.Invoke(createdName, cancellationToken);
+            return await createOne.Invoke();
         }
         catch (MongoCommandException e) when (IsIndexConflict(e))
         {
@@ -854,7 +854,7 @@ public static class MongoIndexManagerExtensions
         {
             try
             {
-                return await createOne();
+                return await createOne.Invoke();
             }
             catch (MongoCommandException e) when (IsIndexConflict(e))
             {

@@ -70,7 +70,7 @@ public sealed class MongoBuilder
         ArgumentNullException.ThrowIfNull(configure);
 
         _services.AddOptions<MongoOptions>()
-                 .Configure<IServiceProvider>((options, serviceProvider) => configure(serviceProvider, options));
+                 .Configure<IServiceProvider>((options, serviceProvider) => configure.Invoke(serviceProvider, options));
 
         return this;
     }

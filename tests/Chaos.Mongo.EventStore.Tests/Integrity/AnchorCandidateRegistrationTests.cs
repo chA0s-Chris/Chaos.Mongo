@@ -139,7 +139,7 @@ public class AnchorCandidateRegistrationTests
         var serviceCollection = new ServiceCollection();
         var builder = serviceCollection.AddMongo(MongoUrl.Create("mongodb://localhost:27017"), configure: options => options.DefaultDatabase = "test")
                                        .WithEventStore<LedgerAggregate>(ConfigureLedger);
-        configure(builder);
+        configure.Invoke(builder);
         return serviceCollection.BuildServiceProvider();
     }
 }

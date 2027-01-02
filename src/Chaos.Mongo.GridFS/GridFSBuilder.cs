@@ -119,7 +119,7 @@ public sealed class GridFSBuilder
         try
         {
             var bucketBuilder = new GridFSBucketBuilder();
-            configure(bucketBuilder);
+            configure.Invoke(bucketBuilder);
             _buckets.Add(bucketName, new GridFSBucketRegistration<TMetadata, TFileId>(bucketBuilder.Build(bucketName)));
         }
         catch

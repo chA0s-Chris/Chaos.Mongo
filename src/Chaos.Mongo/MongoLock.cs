@@ -113,7 +113,7 @@ internal class MongoLock : ITransactionFencedLock
 
             try
             {
-                await _releaseAction();
+                await _releaseAction.Invoke();
             }
             catch
             {
@@ -143,7 +143,7 @@ internal class MongoLock : ITransactionFencedLock
                     return false;
             }
 
-            var extendedUntilUtc = await _extendAction(requestedLeaseTime, cancellationToken);
+            var extendedUntilUtc = await _extendAction.Invoke(requestedLeaseTime, cancellationToken);
 
             lock (_stateLock)
             {
@@ -184,7 +184,7 @@ internal class MongoLock : ITransactionFencedLock
             Boolean held;
             try
             {
-                held = await _fenceAction(session, cancellationToken);
+                held = await _fenceAction.Invoke(session, cancellationToken);
             }
             catch (Exception ex) when (MongoHelper.IsTransactionWriteConflict(ex))
             {

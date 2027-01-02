@@ -72,7 +72,7 @@ internal sealed class RebuildStoreContext<TAggregate> : IAsyncDisposable
                               })
                               .WithEventStore<TAggregate>(es =>
                               {
-                                  configure(es);
+                                  configure.Invoke(es);
                                   if (bulkWrite)
                                   {
                                       es.WithBulkWriteOptimization();

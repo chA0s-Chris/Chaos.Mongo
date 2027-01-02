@@ -34,6 +34,6 @@ internal sealed class LockAcquisitionStub : IMongoHelper
     public Task<IMongoLock?> TryAcquireLockAsync(String lockName, TimeSpan? leaseTime = null, CancellationToken cancellationToken = default)
     {
         Interlocked.Increment(ref _acquisitions);
-        return _tryAcquireLock(cancellationToken);
+        return _tryAcquireLock.Invoke(cancellationToken);
     }
 }

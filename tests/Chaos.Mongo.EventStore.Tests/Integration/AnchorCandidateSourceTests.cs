@@ -301,7 +301,7 @@ public class AnchorCandidateSourceTests
     {
         var consumed = new List<AnchorCandidate>();
         var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (!isComplete(consumed))
+        while (!isComplete.Invoke(consumed))
         {
             if (DateTime.UtcNow > deadline)
             {
@@ -325,7 +325,7 @@ public class AnchorCandidateSourceTests
         {
             var batch = await source.ReadBatchAsync(batchSize, CancellationToken.None);
             candidates.AddRange(batch.Candidates);
-            if (isComplete(candidates))
+            if (isComplete.Invoke(candidates))
             {
                 return (candidates, batch);
             }
@@ -348,7 +348,7 @@ public class AnchorCandidateSourceTests
         while (true)
         {
             var batch = await source.ReadBatchAsync(BatchSize, CancellationToken.None);
-            if (isComplete(batch))
+            if (isComplete.Invoke(batch))
             {
                 return batch;
             }

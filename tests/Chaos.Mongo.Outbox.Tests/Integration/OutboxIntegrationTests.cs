@@ -474,7 +474,7 @@ public class OutboxIntegrationTests
 
         while (sw.Elapsed < timeout)
         {
-            if (await condition())
+            if (await condition.Invoke())
                 return;
 
             await Task.Delay(50);

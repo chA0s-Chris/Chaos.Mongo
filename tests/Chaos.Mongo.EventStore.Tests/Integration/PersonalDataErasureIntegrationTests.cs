@@ -844,7 +844,7 @@ public class PersonalDataErasureIntegrationTests
     private static async Task RunUntilAsync(AnchoringRun run, Func<AnchoringRunResult, Task<Boolean>> isDone)
     {
         var deadline = DateTime.UtcNow.AddSeconds(15);
-        while (!await isDone(await run.RunAsync()))
+        while (!await isDone.Invoke(await run.RunAsync()))
         {
             if (DateTime.UtcNow > deadline)
             {

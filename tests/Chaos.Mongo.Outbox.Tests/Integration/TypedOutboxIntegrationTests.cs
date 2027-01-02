@@ -463,7 +463,7 @@ public class TypedOutboxIntegrationTests
         var watch = Stopwatch.StartNew();
         while (watch.Elapsed < TimeSpan.FromSeconds(10))
         {
-            if (await condition())
+            if (await condition.Invoke())
                 return;
             await Task.Delay(20);
         }
@@ -531,7 +531,7 @@ internal sealed class TrackedAsyncOnlyPublisher : IOutboxPublisher, IAsyncDispos
     {
         _hub.Publications.Add((message.Type, _id));
         if (_hub.Handlers.TryGetValue(message.Type, out var handler))
-            await handler(cancellationToken);
+            await handler.Invoke(cancellationToken);
     }
 }
 
@@ -548,6 +548,6 @@ internal sealed class TrackedTypedPublisher : IOutboxPublisher, IDisposable
     {
         _hub.Publications.Add((message.Type, _id));
         if (_hub.Handlers.TryGetValue(message.Type, out var handler))
-            await handler(cancellationToken);
+            await handler.Invoke(cancellationToken);
     }
 }

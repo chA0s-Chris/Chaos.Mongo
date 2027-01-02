@@ -85,7 +85,7 @@ internal sealed class EventStreamAppendEngine
     {
         try
         {
-            await step();
+            await step.Invoke();
         }
         catch (MongoEventStoreException ex)
         {
@@ -152,7 +152,7 @@ internal sealed class EventStreamAppendEngine
                     // Invoke the user callback for additional transactional operations
                     if (onBeforeCommit is not null)
                     {
-                        await onBeforeCommit(session, helper, ct);
+                        await onBeforeCommit.Invoke(session, helper, ct);
                     }
                 },
                 cancellationToken: cancellationToken);

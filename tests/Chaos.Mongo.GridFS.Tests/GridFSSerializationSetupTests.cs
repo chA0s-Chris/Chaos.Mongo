@@ -432,7 +432,7 @@ public class GridFSSerializationSetupTests
             cm.SetIgnoreExtraElements(true);
             cm.MapIdMember(f => f.Id).SetElementName("_id");
             MapRemainingMembers(cm);
-            change(cm);
+            change.Invoke(cm);
         });
 }
 

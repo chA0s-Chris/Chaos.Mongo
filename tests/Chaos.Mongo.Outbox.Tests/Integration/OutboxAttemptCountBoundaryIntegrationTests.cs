@@ -165,7 +165,7 @@ public class OutboxAttemptCountBoundaryIntegrationTests
     {
         timeout ??= TimeSpan.FromSeconds(10);
         using var cts = new CancellationTokenSource(timeout.Value);
-        while (!await condition())
+        while (!await condition.Invoke())
         {
             if (cts.IsCancellationRequested)
             {

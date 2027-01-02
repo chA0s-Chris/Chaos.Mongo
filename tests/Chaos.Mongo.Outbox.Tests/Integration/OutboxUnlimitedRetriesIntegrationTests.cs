@@ -110,7 +110,7 @@ public class OutboxUnlimitedRetriesIntegrationTests
     private static async Task AdvanceUntilAsync(FakeTimeProvider timeProvider, Func<Task<Boolean>> condition, TimeSpan? timeout = null)
     {
         using var cts = new CancellationTokenSource(timeout ?? TimeSpan.FromSeconds(30));
-        while (!await condition())
+        while (!await condition.Invoke())
         {
             if (cts.IsCancellationRequested)
             {

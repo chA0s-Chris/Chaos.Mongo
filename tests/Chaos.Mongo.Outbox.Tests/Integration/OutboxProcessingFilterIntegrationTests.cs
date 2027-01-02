@@ -22,7 +22,7 @@ public class OutboxProcessingFilterIntegrationTests
         {
             OnPublish = (_, _) =>
             {
-                cancel();
+                cancel.Invoke();
                 throw new InvalidOperationException("Publish failed during shutdown");
             }
         };
@@ -378,7 +378,7 @@ public class OutboxProcessingFilterIntegrationTests
     private static async Task WaitUntilAsync(Func<Task<Boolean>> condition)
     {
         using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
-        while (!await condition())
+        while (!await condition.Invoke())
             await Task.Delay(20, timeout.Token);
     }
 }
@@ -396,6 +396,6 @@ internal sealed class ProcessingFilterPublisher : IOutboxPublisher
     {
         _messages.Enqueue(message);
         if (OnPublish is { } publish)
-            await publish(message, cancellationToken);
+            await publish.Invoke(message, cancellationToken);
     }
 }

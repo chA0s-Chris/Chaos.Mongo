@@ -71,7 +71,7 @@ internal sealed class AnchorCompletionNotifier
         ArgumentNullException.ThrowIfNull(ensureLockAsync);
         while (true)
         {
-            if (!await ensureLockAsync(cancellationToken))
+            if (!await ensureLockAsync.Invoke(cancellationToken))
             {
                 return false;
             }
@@ -130,7 +130,7 @@ internal sealed class AnchorCompletionNotifier
         {
             var completed = await _resolver.ResolveAsync(anchor, hookCancellation.Token);
             await using var scope = _scopeFactory.CreateAsyncScope();
-            await _hook(scope.ServiceProvider, completed, hookCancellation.Token);
+            await _hook.Invoke(scope.ServiceProvider, completed, hookCancellation.Token);
 
             // A hook that observes the cancellation and returns normally may have abandoned its work as well.
             if (hookCancellation.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
@@ -179,7 +179,7 @@ internal sealed class AnchorCompletionNotifier
             while (true)
             {
                 await Task.Delay(LeaseCheckInterval, _timeProvider, hookCompleted);
-                if (!await ensureLockAsync(hookCompleted))
+                if (!await ensureLockAsync.Invoke(hookCompleted))
                 {
                     await CancelHookLoggingFailuresAsync(hookCancellation);
                     return;

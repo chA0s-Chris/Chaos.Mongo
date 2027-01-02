@@ -413,7 +413,7 @@ public class GridFSManagementIntegrationTests
         if (dropFails)
             await drop.Should().ThrowAsync<OperationCanceledException>();
         else
-            await drop();
+            await drop.Invoke();
 
         recorder.Clear();
         await bucket.UploadFromBytesAsync("b.bin", GridFSUploads.Content(10));

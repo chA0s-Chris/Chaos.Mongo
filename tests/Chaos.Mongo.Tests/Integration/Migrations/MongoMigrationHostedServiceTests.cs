@@ -182,7 +182,7 @@ public class MongoMigrationHostedServiceTests
     private static async Task WaitUntilAsync(Func<Boolean> condition)
     {
         var deadline = DateTime.UtcNow.AddSeconds(30);
-        while (!condition() && DateTime.UtcNow < deadline)
+        while (!condition.Invoke() && DateTime.UtcNow < deadline)
         {
             await Task.Delay(TimeSpan.FromMilliseconds(20));
         }

@@ -26,7 +26,7 @@ public static class SimultaneousCalls
                                     ((Barrier)start!).SignalAndWait();
                                     try
                                     {
-                                        action();
+                                        action.Invoke();
                                     }
                                     catch (Exception exception)
                                     {

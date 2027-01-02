@@ -448,7 +448,7 @@ public class EventStoreIntegrationTests
             }
         ]);
 
-        await append();
+        await append.Invoke();
 
         // Resubmitting an already stored event is an idempotent retry, not a conflict
         await append.Should().ThrowAsync<MongoDuplicateEventException>();

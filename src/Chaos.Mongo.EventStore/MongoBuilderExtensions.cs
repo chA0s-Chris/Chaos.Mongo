@@ -56,7 +56,7 @@ public static class MongoBuilderExtensions
         }
 
         var esBuilder = new MongoEventStoreBuilder<TAggregate>();
-        configure(esBuilder);
+        configure.Invoke(esBuilder);
 
         var options = esBuilder.Options;
         ValidateIntegrityOptions(options);
@@ -200,7 +200,7 @@ public static class MongoBuilderExtensions
         // on the registration order.
         configured?.RestoreDefaultAnchorCollections();
         var anchoring = new IntegrityAnchoringBuilder(options);
-        configure(anchoring);
+        configure.Invoke(anchoring);
         anchoring.Validate();
         configured?.EnsureAnchorCollectionsMatch();
 
