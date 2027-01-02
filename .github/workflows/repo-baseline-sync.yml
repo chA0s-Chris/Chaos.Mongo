@@ -1,0 +1,172 @@
+# Managed by repo-baseline (https://github.com/chA0s-Chris/repo-baseline). Do not edit; change it there.
+name: Sync repo-baseline
+on: pull_request
+
+permissions:
+  contents: read
+
+concurrency:
+  group: repo-baseline-sync-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+env:
+  SOURCE_SHA: ${{ github.event.pull_request.head.sha }}
+  BRANCH: refs/heads/${{ github.head_ref }}
+
+jobs:
+  prepare:
+    if: github.event.pull_request.head.repo.full_name == github.repository && startsWith(github.head_ref, 'renovate/')
+    runs-on: ubuntu-latest
+    outputs:
+      changed: ${{ steps.sync.outputs.changed }}
+      artifact: ${{ steps.upload.outputs.artifact-id }}
+    steps:
+      - &checkout
+        name: Get the trusted script and SDK pin
+        uses: actions/checkout@v7
+        with:
+          ref: refs/heads/${{ github.event.repository.default_branch }}
+          persist-credentials: false
+          path: trusted
+          sparse-checkout: .repo-baseline
+
+      - name: Check the exact branch prefix and first adoption
+        id: setup
+        shell: bash
+        run: |
+          [[ $BRANCH == refs/heads/renovate/?* ]] || exit 0
+          if [[ ! -f trusted/.repo-baseline/sync-renovate-branch.sh ]]; then
+            echo "First adoption: run dotnet repo-baseline sync . manually and merge the trusted script."
+            exit 0
+          fi
+          sdk=10.0.x
+          if [[ -f trusted/global.json ]]; then
+            pin=$(jq -r '.sdk.version // ""' trusted/global.json 2>/dev/null) || pin=''
+            # A major version of 10 or later has at least two digits and no leading zero.
+            if [[ $pin =~ ^[1-9][0-9]+\.[0-9]+\.[0-9]+([+-][A-Za-z0-9.-]+)?$ ]]; then
+              sdk=$pin
+            fi
+          fi
+          echo "sdk=$sdk" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-dotnet@v6
+        if: steps.setup.outputs.sdk != ''
+        env:
+          DOTNET_INSTALL_DIR: ${{ runner.temp }}/repo-baseline-dotnet
+        with:
+          dotnet-version: ${{ steps.setup.outputs.sdk }}
+
+      - name: Verify the SDK outside the checkout
+        if: steps.setup.outputs.sdk != ''
+        env:
+          EXPECTED_SDK: ${{ steps.setup.outputs.sdk }}
+        shell: bash
+        run: |
+          cd "$RUNNER_TEMP"
+          actual=$(dotnet --version)
+          if [[ $actual == "$EXPECTED_SDK" || ( $EXPECTED_SDK == 10.0.x && $actual == 10.0.* ) ]]; then
+            exit 0
+          fi
+          echo "Expected .NET SDK $EXPECTED_SDK, found $actual." >&2
+          exit 2
+
+      - name: Fetch the pull request head as data
+        if: steps.setup.outputs.sdk != ''
+        env: &read
+          READ_TOKEN: ${{ github.token }}
+        shell: bash
+        run: &fetch |
+          git init -q --bare source
+          url="$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
+          read_git() {
+            # shellcheck disable=SC2016 # Git runs the helper in a separate shell.
+            git --git-dir=source -c credential.helper= -c credential.username=x-access-token \
+              -c 'credential.helper=!f() { if test "$1" = get; then printf "password=%s\n" "$READ_TOKEN"; fi; }; f' \
+              "$@"
+          }
+          superseded() {
+            echo "Superseded by a branch update or deletion. Nothing pushed." >&2
+            exit 2
+          }
+          if ! read_git fetch --no-tags --depth=1 "$url" "$BRANCH"; then
+            status=0
+            read_git ls-remote --exit-code --refs "$url" "$BRANCH" >/dev/null || status=$?
+            if [[ $status == 2 ]]; then superseded; fi
+            exit 2
+          fi
+          tip=$(git --git-dir=source rev-parse FETCH_HEAD)
+          [[ $tip == "$SOURCE_SHA" ]] || superseded
+
+      - name: Prepare the sync
+        if: steps.setup.outputs.sdk != ''
+        id: sync
+        shell: bash
+        run: |
+          trusted/.repo-baseline/sync-renovate-branch.sh prepare \
+            --repository "$GITHUB_REPOSITORY" --branch "$BRANCH" --sha "$SOURCE_SHA" \
+            --source "$PWD/source" --result "$PWD/result"
+          if jq -e '.state == "changed"' result/metadata.json >/dev/null; then
+            echo 'changed=true' >> "$GITHUB_OUTPUT"
+          fi
+
+      - uses: actions/upload-artifact@v7
+        if: steps.sync.outputs.changed == 'true'
+        id: upload
+        with:
+          name: repo-baseline-${{ github.run_attempt }}
+          path: result/
+          if-no-files-found: error
+          retention-days: 1
+
+  publish:
+    needs: prepare
+    if: needs.prepare.outputs.changed == 'true'
+    runs-on: ubuntu-latest
+    environment: repo-baseline-sync
+    steps:
+      - *checkout
+      - name: Fetch the exact base for publication
+        env: *read
+        shell: bash
+        run: *fetch
+      - name: Require this run's preparation artifact
+        env:
+          ARTIFACT: ${{ needs.prepare.outputs.artifact }}
+        run: '[[ $ARTIFACT =~ ^[1-9][0-9]*$ ]]'
+
+      - uses: actions/download-artifact@v8
+        with:
+          artifact-ids: ${{ needs.prepare.outputs.artifact }}
+          path: result
+
+      - name: Select push credentials
+        id: auth
+        env:
+          CLIENT_ID: ${{ vars.REPO_BASELINE_SYNC_APP_CLIENT_ID }}
+          PRIVATE_KEY: ${{ secrets.REPO_BASELINE_SYNC_APP_PRIVATE_KEY }}
+        shell: bash
+        run: |
+          if [[ -n $CLIENT_ID && -n $PRIVATE_KEY ]]; then
+            echo 'app=true' >> "$GITHUB_OUTPUT"
+          elif [[ -n $CLIENT_ID || -n $PRIVATE_KEY ]]; then
+            echo "Set both REPO_BASELINE_SYNC_APP_CLIENT_ID and REPO_BASELINE_SYNC_APP_PRIVATE_KEY or neither."
+            exit 2
+          fi
+
+      - uses: actions/create-github-app-token@v3.5.0
+        if: steps.auth.outputs.app == 'true'
+        id: app
+        with:
+          client-id: ${{ vars.REPO_BASELINE_SYNC_APP_CLIENT_ID }}
+          private-key: ${{ secrets.REPO_BASELINE_SYNC_APP_PRIVATE_KEY }}
+          permission-contents: write
+          permission-workflows: write
+
+      - name: Publish to the original branch
+        env:
+          REPO_BASELINE_SYNC_TOKEN: ${{ steps.app.outputs.token || (steps.auth.outputs.app != 'true' && secrets.REPO_BASELINE_SYNC_TOKEN) || '' }}
+        shell: bash
+        run: |
+          trusted/.repo-baseline/sync-renovate-branch.sh publish \
+            --repository "$GITHUB_REPOSITORY" --branch "$BRANCH" --sha "$SOURCE_SHA" \
+            --source "$PWD/source" --result "$PWD/result" --push-url "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git"
